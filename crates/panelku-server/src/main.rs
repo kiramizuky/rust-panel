@@ -203,7 +203,11 @@ async fn main() -> anyhow::Result<()> {
     let socketio_layer = init_socketio(state.processes.clone(), config.app_secret.clone());
     let sec_mw_state = SecurityMiddlewareState::new(state.db.clone());
     start_fim_watcher(state.db.clone());
-    jobs::start_background_jobs(state.db.clone());
+    jobs::start_background_jobs(
+        state.db.clone(),
+        state.config.storage_dir.clone(),
+        state.processes.clone(),
+    );
 
     let app = Router::new()
         .route("/health", get(health))

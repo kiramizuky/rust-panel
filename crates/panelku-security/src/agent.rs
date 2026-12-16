@@ -31,12 +31,35 @@ pub async fn stats(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("monitor", "read")?;
     let data = tokio::task::spawn_blocking(|| {
         let mut sys = System::new_all();
+        std::thread::sleep(std::time::Duration::from_millis(120));
         sys.refresh_cpu_all();
         sys.refresh_memory();
+        let disks = sysinfo::Disks::new_with_refreshed_list();
+        let disk_list: Vec<serde_json::Value> = disks
+            .list()
+            .iter()
+            .map(|d| {
+                let total = d.total_space();
+                let used = total.saturating_sub(d.available_space());
+                let used_pct = if total > 0 {
+                    ((used as f64 / total as f64) * 100.0 * 10.0).round() / 10.0
+                } else {
+                    0.0
+                };
+                json!({
+                    "mount": d.mount_point().to_string_lossy(),
+                    "fs": d.file_system().to_string_lossy(),
+                    "total": total,
+                    "used": used,
+                    "usedPercent": used_pct,
+                })
+            })
+            .collect();
         json!({
             "cpuPercent": sys.global_cpu_usage(),
             "memoryTotal": sys.total_memory(),
             "memoryUsed": sys.used_memory(),
+            "disk": disk_list,
             "uptime": System::uptime(),
             "hostname": System::host_name(),
         })

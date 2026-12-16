@@ -42,6 +42,12 @@ pub async fn get_config(
             "thresholds": serde_json::from_str::<Value>(&th).unwrap_or_else(|_| json!({})),
         }),
         None => json!({
+            "telegram": { "enabled": false, "botToken": "", "chatId": "" },
+            "email": { "enabled": false, "smtpHost": "", "smtpPort": 587, "smtpUser": "", "smtpPass": "", "fromAddress": "", "toAddress": "" },
+            "discord": { "enabled": false, "webhookUrl": "" },
+            "slack": { "enabled": false, "webhookUrl": "" },
+            "webhook": { "enabled": false, "url": "" },
+            "whatsapp": { "enabled": false },
             "thresholds": { "cpuPercent": 90, "ramPercent": 90, "diskPercent": 90 }
         }),
     };
@@ -162,4 +168,163 @@ pub async fn webpush_unsubscribe(
         .execute(&ctx.db)
         .await?;
     Ok(ok(json!({ "unsubscribed": true }), "WebPush subscription removed"))
+}
+
+async fn post_json_curl(url: &str, payload: &Value) -> Result<(), String> {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+
+    let mut child = tokio::process::Command::new("curl")
+        .args([
+            "-sS",
+            "-f",
+            "--max-time",
+            "10",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "--data-binary",
+            "@-",
+            url,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn curl: {e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(payload.to_string().as_bytes())
+            .await
+            .map_err(|e| format!("Failed to write request body: {e}"))?;
+    }
+
+    let out = child
+        .wait_with_output()
+        .await
+        .map_err(|e| format!("Failed awaiting curl: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            format!("HTTP status error ({:?})", out.status.code())
+        } else {
+            err
+        });
+    }
+    Ok(())
+}
+
+pub async fn test_alert(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("alerts", "manage")?;
+
+    let row: Option<(String, String, String, String, String, String)> = sqlx::query_as(
+        "SELECT telegram, email, discord, slack, webhook, whatsapp
+         FROM alert_configs WHERE singleton = 'global'",
+    )
+    .fetch_optional(&ctx.db)
+    .await?;
+
+    let (tg_raw, _em_raw, dc_raw, sl_raw, wh_raw, _wa_raw) = row.ok_or_else(|| {
+        AppError::BadRequest("No alert channels are enabled or configured".into())
+    })?;
+
+    let tg: Value = serde_json::from_str(&tg_raw).unwrap_or_else(|_| json!({}));
+    let dc: Value = serde_json::from_str(&dc_raw).unwrap_or_else(|_| json!({}));
+    let sl: Value = serde_json::from_str(&sl_raw).unwrap_or_else(|_| json!({}));
+    let wh: Value = serde_json::from_str(&wh_raw).unwrap_or_else(|_| json!({}));
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let msg = format!(
+        "[PanelKu Test Alert] Dispatched by {} at {}",
+        user.username, now
+    );
+
+    let mut results: Vec<Value> = Vec::new();
+    let mut sent_count = 0usize;
+
+    if tg["enabled"].as_bool() == Some(true) {
+        let token = tg["botToken"].as_str().unwrap_or("").trim();
+        let chat_id = tg["chatId"]
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| tg["chatId"].as_i64().map(|n| n.to_string()))
+            .unwrap_or_default();
+        if !token.is_empty() && !chat_id.is_empty() {
+            let url = format!("https://api.telegram.org/bot{token}/sendMessage");
+            let res = post_json_curl(&url, &json!({ "chat_id": chat_id, "text": msg })).await;
+            if res.is_ok() {
+                sent_count += 1;
+            }
+            results.push(json!({
+                "channel": "telegram",
+                "ok": res.is_ok(),
+                "error": res.err(),
+            }));
+        }
+    }
+
+    if dc["enabled"].as_bool() == Some(true) {
+        let url = dc["webhookUrl"].as_str().unwrap_or("").trim();
+        if !url.is_empty() {
+            let res = post_json_curl(url, &json!({ "content": msg })).await;
+            if res.is_ok() {
+                sent_count += 1;
+            }
+            results.push(json!({
+                "channel": "discord",
+                "ok": res.is_ok(),
+                "error": res.err(),
+            }));
+        }
+    }
+
+    if sl["enabled"].as_bool() == Some(true) {
+        let url = sl["webhookUrl"].as_str().unwrap_or("").trim();
+        if !url.is_empty() {
+            let res = post_json_curl(url, &json!({ "text": msg })).await;
+            if res.is_ok() {
+                sent_count += 1;
+            }
+            results.push(json!({
+                "channel": "slack",
+                "ok": res.is_ok(),
+                "error": res.err(),
+            }));
+        }
+    }
+
+    if wh["enabled"].as_bool() == Some(true) {
+        let url = wh["url"].as_str().unwrap_or("").trim();
+        if !url.is_empty() {
+            let res = post_json_curl(
+                url,
+                &json!({ "event": "alert.test", "message": msg, "timestamp": now }),
+            )
+            .await;
+            if res.is_ok() {
+                sent_count += 1;
+            }
+            results.push(json!({
+                "channel": "webhook",
+                "ok": res.is_ok(),
+                "error": res.err(),
+            }));
+        }
+    }
+
+    if results.is_empty() {
+        return Err(AppError::BadRequest(
+            "No alert channels are enabled or configured".into(),
+        ));
+    }
+
+    Ok(ok(
+        json!({ "dispatched": results, "sentCount": sent_count }),
+        format!("Test alert dispatched ({sent_count}/{} channels succeeded)", results.len()),
+    ))
 }

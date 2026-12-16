@@ -559,15 +559,88 @@ pub async fn whatsapp_sessions(
     Ok(ok(json!({ "sessions": sessions }), "WhatsApp sessions retrieved"))
 }
 
+#[derive(Deserialize)]
+pub struct TasksQuery {
+    pub limit: Option<usize>,
+}
+
 pub async fn list_tasks(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    axum::extract::Query(q): axum::extract::Query<TasksQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let limit = q.limit.unwrap_or(50).min(200);
+    let mut all = ctx.processes.list_all();
+    all.truncate(limit);
+    let jobs: Vec<Value> = all
+        .into_iter()
+        .map(|p| {
+            let mapped_status = match p.status.as_str() {
+                "running" => "active",
+                other => other,
+            };
+            json!({
+                "id": p.id,
+                "name": p.title,
+                "queueName": "process",
+                "status": mapped_status,
+                "progress": p.progress,
+                "progressMessage": p.subtitle,
+                "failedReason": p.error,
+                "timestamp": p.started_at,
+                "finishedAt": p.finished_at,
+            })
+        })
+        .collect();
+    Ok(ok(
+        json!({ "jobs": jobs, "tasks": jobs, "engine": "ProcessRunner" }),
+        "Tasks list retrieved",
+    ))
+}
+
+pub async fn tasks_metrics(
     user: AuthUser,
     State(ctx): State<PluginsCtx>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
-    let _ = &ctx.processes;
+    let all = ctx.processes.list_all();
+    let active = all.iter().filter(|p| p.status == "running").count();
+    let completed = all.iter().filter(|p| p.status == "completed").count();
+    let failed = all
+        .iter()
+        .filter(|p| p.status == "failed" || p.status == "cancelled")
+        .count();
     Ok(ok(
-        json!({ "tasks": [], "engine": "ProcessRunner" }),
-        "Tasks list retrieved",
+        json!({
+            "metrics": {
+                "process": {
+                    "waiting": 0,
+                    "active": active,
+                    "completed": completed,
+                    "failed": failed,
+                }
+            }
+        }),
+        "Tasks metrics retrieved",
+    ))
+}
+
+pub async fn cancel_task(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    Path((_queue, job_id)): Path<(String, String)>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let cancelled = ctx.processes.cancel(&job_id);
+    if !cancelled {
+        return Err(AppError::NotFound(
+            "Task not found or already finished".into(),
+        ));
+    }
+    Ok(ok(
+        json!({ "cancelled": true, "jobId": job_id }),
+        "Task cancelled",
     ))
 }
 
@@ -638,6 +711,115 @@ pub async fn ai_chat(
     ))
 }
 
+async fn sample_system_metrics() -> (f64, f64, f64) {
+    tokio::task::spawn_blocking(|| {
+        let mut sys = sysinfo::System::new_all();
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        sys.refresh_cpu_all();
+        sys.refresh_memory();
+        let cpu = ((sys.global_cpu_usage() as f64) * 10.0).round() / 10.0;
+        let mem_pct =
+            ((sys.used_memory() as f64 / sys.total_memory().max(1) as f64) * 100.0 * 10.0).round()
+                / 10.0;
+        let disks = sysinfo::Disks::new_with_refreshed_list();
+        let disk_pct = disks
+            .list()
+            .first()
+            .map(|d| {
+                let tot = d.total_space().max(1) as f64;
+                let used = d.total_space().saturating_sub(d.available_space()) as f64;
+                ((used / tot) * 100.0 * 10.0).round() / 10.0
+            })
+            .unwrap_or(0.0);
+        (cpu, mem_pct, disk_pct)
+    })
+    .await
+    .unwrap_or((0.0, 0.0, 0.0))
+}
+
+async fn collect_diagnostic_snapshot(db: &sqlx::SqlitePool) -> (Vec<Value>, f64, f64, f64, Vec<Value>, Vec<String>) {
+    let mut services = Vec::new();
+    let mut issues = Vec::new();
+    let mut recommendations = Vec::new();
+
+    for svc in ["nginx", "caddy", "apache", "mariadb", "postgresql", "redis", "docker", "fail2ban"] {
+        let (unit, active, state) = panelku_core::distro::service_is_active(svc).await;
+        let has_unit = panelku_core::guard::run_safe_command("systemctl", &["cat", &unit], 1500)
+            .await
+            .ok
+            || std::path::Path::new(&format!("/etc/init.d/{unit}")).exists();
+        if !has_unit {
+            continue;
+        }
+        services.push(json!({
+            "name": unit,
+            "service": unit,
+            "status": if active { "running" } else { "stopped" },
+            "state": state,
+        }));
+        if !active {
+            issues.push(json!({
+                "name": format!("Service {unit} is stopped"),
+                "type": "service_down",
+                "severity": "high",
+            }));
+            recommendations.push(format!("Restart stopped service `{unit}` or run Auto-Heal."));
+        }
+    }
+
+    let (cpu, ram, disk) = sample_system_metrics().await;
+    if cpu > 90.0 {
+        issues.push(json!({
+            "name": "High CPU Usage",
+            "type": "cpu_high",
+            "severity": "critical",
+            "value": cpu,
+        }));
+        recommendations.push("Inspect top CPU processes under Analytics -> Processes.".to_string());
+    } else if cpu > 75.0 {
+        issues.push(json!({
+            "name": "Elevated CPU Usage",
+            "type": "cpu_elevated",
+            "severity": "medium",
+            "value": cpu,
+        }));
+    }
+    if ram > 90.0 {
+        issues.push(json!({
+            "name": "Critical RAM Pressure",
+            "type": "ram_high",
+            "severity": "critical",
+            "value": ram,
+        }));
+        recommendations.push("Reclaim page cache with `drop_mem_cache` or check memory-heavy services.".to_string());
+    }
+    if disk > 85.0 {
+        issues.push(json!({
+            "name": "High Disk Utilization",
+            "type": "disk_high",
+            "severity": if disk > 95.0 { "critical" } else { "high" },
+            "value": disk,
+        }));
+        recommendations.push("Clean package caches (`clean_pkg_cache`) and vacuum old journals (`vacuum_journal`).".to_string());
+    }
+
+    let recent_incidents: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT title, severity, status FROM incident_reports WHERE status != 'resolved' ORDER BY created_at DESC LIMIT 5",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    for (title, severity, _) in recent_incidents {
+        issues.push(json!({
+            "name": title,
+            "type": "incident",
+            "severity": severity,
+        }));
+    }
+
+    (services, cpu, ram, disk, issues, recommendations)
+}
+
 pub async fn ai_repair_anomalies(
     user: AuthUser,
     State(ctx): State<PluginsCtx>,
@@ -663,6 +845,582 @@ pub async fn ai_repair_anomalies(
         .collect();
 
     Ok(ok(json!({ "anomalies": anomalies }), "Anomalies retrieved"))
+}
+
+pub async fn ai_repair_get_config(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "read")?;
+    let setting_row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'ai_repair_config'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let user_row: Option<(String,)> =
+        sqlx::query_as("SELECT ai_settings FROM users WHERE id = ?1")
+            .bind(&user.id)
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let user_ai: Value = user_row
+        .and_then(|(s,)| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+
+    let mut cfg: Value = setting_row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| {
+            json!({
+                "provider": user_ai.get("provider").and_then(|v| v.as_str()).unwrap_or("openai"),
+                "model": user_ai.get("model").and_then(|v| v.as_str()).unwrap_or("gpt-4o-mini"),
+                "autoFix": false,
+                "checkIntervalMinutes": 15,
+            })
+        });
+
+    if cfg.get("provider").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+        cfg["provider"] = user_ai
+            .get("provider")
+            .cloned()
+            .unwrap_or_else(|| json!("openai"));
+    }
+    if cfg.get("model").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+        cfg["model"] = user_ai
+            .get("model")
+            .cloned()
+            .unwrap_or_else(|| json!("gpt-4o-mini"));
+    }
+
+    Ok(ok(cfg, "AI Auto-Repair configuration retrieved"))
+}
+
+pub async fn ai_repair_save_config(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "manage")?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'ai_repair_config', ?2, 'json', 'ai_repair', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(body.to_string())
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    Ok(ok(
+        json!({ "saved": true, "config": body }),
+        "AI Auto-Repair configuration saved",
+    ))
+}
+
+pub async fn ai_repair_diagnostic(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "read")?;
+    let (services, cpu, ram, disk, issues, recommendations) =
+        collect_diagnostic_snapshot(&ctx.db).await;
+
+    Ok(ok(
+        json!({
+            "services": services,
+            "resources": { "cpu": cpu, "ram": ram, "disk": disk },
+            "issues": issues,
+            "recommendations": recommendations,
+        }),
+        "System diagnostic completed",
+    ))
+}
+
+pub async fn ai_repair_health_score(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "read")?;
+    let (services, cpu, ram, disk, issues, recommendations) =
+        collect_diagnostic_snapshot(&ctx.db).await;
+
+    let services_down = services
+        .iter()
+        .filter(|s| s["status"].as_str() == Some("stopped"))
+        .count();
+
+    let mut score: i32 = 100;
+    score -= (services_down as i32) * 12;
+    if cpu > 90.0 {
+        score -= 20;
+    } else if cpu > 75.0 {
+        score -= 10;
+    }
+    if ram > 90.0 {
+        score -= 20;
+    } else if ram > 80.0 {
+        score -= 10;
+    }
+    if disk > 95.0 {
+        score -= 25;
+    } else if disk > 85.0 {
+        score -= 15;
+    }
+    let score = score.clamp(0, 100);
+    let level = if score >= 90 {
+        "Healthy"
+    } else if score >= 70 {
+        "Good"
+    } else if score >= 50 {
+        "Warning"
+    } else {
+        "Critical"
+    };
+
+    Ok(ok(
+        json!({
+            "score": score,
+            "level": level,
+            "issues": issues.len(),
+            "servicesDown": services_down,
+            "recommendations": recommendations.len(),
+        }),
+        "Health score calculated",
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct TrendsQuery {
+    pub hours: Option<i64>,
+}
+
+pub async fn ai_repair_trends(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    axum::extract::Query(q): axum::extract::Query<TrendsQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "read")?;
+    let hours = q.hours.unwrap_or(24).clamp(1, 720);
+    let cutoff = (chrono::Utc::now() - chrono::Duration::hours(hours)).to_rfc3339();
+
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT timestamp, metrics FROM monitor_history WHERE timestamp >= ?1 ORDER BY timestamp ASC LIMIT 240",
+    )
+    .bind(&cutoff)
+    .fetch_all(&ctx.db)
+    .await
+    .unwrap_or_default();
+
+    let mut cpu_vals = Vec::new();
+    let mut ram_vals = Vec::new();
+    let mut disk_vals = Vec::new();
+
+    for (_ts, raw) in rows {
+        let m: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+        let cpu = m["cpuPercent"]
+            .as_f64()
+            .or_else(|| m["cpu"]["usage"].as_f64())
+            .or_else(|| m["cpu"].as_f64());
+        let ram = m["memory"]["percent"]
+            .as_f64()
+            .or_else(|| m["ramPercent"].as_f64())
+            .or_else(|| {
+                let u = m["memUsed"].as_f64()?;
+                let t = m["memTotal"].as_f64()?;
+                if t > 0.0 { Some((u / t) * 100.0) } else { None }
+            });
+        let disk = m["diskPercent"].as_f64().or_else(|| {
+            m["disk"]
+                .as_array()
+                .and_then(|a| a.first())
+                .and_then(|d| d["usedPercent"].as_f64())
+        });
+        if let Some(v) = cpu {
+            cpu_vals.push(v);
+        }
+        if let Some(v) = ram {
+            ram_vals.push(v);
+        }
+        if let Some(v) = disk {
+            disk_vals.push(v);
+        }
+    }
+
+    if cpu_vals.is_empty() || ram_vals.is_empty() || disk_vals.is_empty() {
+        let (live_cpu, live_ram, live_disk) = sample_system_metrics().await;
+        if cpu_vals.is_empty() {
+            cpu_vals.push(live_cpu);
+        }
+        if ram_vals.is_empty() {
+            ram_vals.push(live_ram);
+        }
+        if disk_vals.is_empty() {
+            disk_vals.push(live_disk);
+        }
+    }
+
+    let summarize = |vals: &[f64], label: &str| -> (Value, Option<String>) {
+        let current = *vals.last().unwrap_or(&0.0);
+        let avg = vals.iter().sum::<f64>() / vals.len().max(1) as f64;
+        let trend = if vals.len() >= 4 {
+            let mid = vals.len() / 2;
+            let first_avg = vals[..mid].iter().sum::<f64>() / mid as f64;
+            let second_avg = vals[mid..].iter().sum::<f64>() / (vals.len() - mid) as f64;
+            if second_avg - first_avg > 3.0 {
+                "increasing"
+            } else if first_avg - second_avg > 3.0 {
+                "decreasing"
+            } else {
+                "stable"
+            }
+        } else {
+            "stable"
+        };
+        let prediction = match trend {
+            "increasing" => format!("{label} load is trending upward"),
+            "decreasing" => format!("{label} load is cooling down"),
+            _ => format!("{label} utilization is stable"),
+        };
+        let warning = if current > 85.0 {
+            Some(format!("{label} utilization is high at {:.1}%", current))
+        } else {
+            None
+        };
+        (
+            json!({
+                "current": (current * 10.0).round() / 10.0,
+                "average": (avg * 10.0).round() / 10.0,
+                "samples": vals.len(),
+                "trend": trend,
+                "prediction": prediction,
+            }),
+            warning,
+        )
+    };
+
+    let (cpu_stat, w_cpu) = summarize(&cpu_vals, "CPU");
+    let (ram_stat, w_ram) = summarize(&ram_vals, "RAM");
+    let (disk_stat, w_disk) = summarize(&disk_vals, "Disk");
+    let warnings: Vec<String> = [w_cpu, w_ram, w_disk].into_iter().flatten().collect();
+
+    Ok(ok(
+        json!({
+            "hours": hours,
+            "cpu": cpu_stat,
+            "ram": ram_stat,
+            "disk": disk_stat,
+            "warnings": warnings,
+        }),
+        "Resource trends analyzed",
+    ))
+}
+
+pub async fn ai_repair_fix_patterns(
+    user: AuthUser,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "read")?;
+    let patterns = json!([
+        {
+            "id": "restart_nginx",
+            "name": "Test & Reload Nginx",
+            "severity": "high",
+            "description": "Validate nginx -t configuration syntax and gracefully reload or restart Nginx.",
+        },
+        {
+            "id": "clean_pkg_cache",
+            "name": "Clean Package Manager Cache",
+            "severity": "medium",
+            "description": "Free up /var cache space using the distro package manager cleanup command.",
+        },
+        {
+            "id": "drop_mem_cache",
+            "name": "Reclaim Linux Page/Inode Cache",
+            "severity": "medium",
+            "description": "Flush dirty buffers (sync) and drop clean kernel page/dentry/inode caches.",
+        },
+        {
+            "id": "restart_docker",
+            "name": "Restart Docker Daemon",
+            "severity": "high",
+            "description": "Restart Docker service when container runtime sockets stop responding.",
+        },
+        {
+            "id": "vacuum_journal",
+            "name": "Vacuum Systemd Journal Logs",
+            "severity": "medium",
+            "description": "Shrink systemd journal logs older than 7 days to recover root disk space.",
+        }
+    ]);
+    Ok(ok(patterns, "Fix patterns retrieved"))
+}
+
+#[derive(Deserialize)]
+pub struct AnalyzeLogBody {
+    pub log: String,
+    pub lines: Option<usize>,
+}
+
+fn match_log_issue(lower: &str) -> (&'static str, &'static str, &'static str, &'static str, bool) {
+    if lower.contains("no space left") || lower.contains("enospc") || lower.contains("disk full") {
+        (
+            "vacuum_journal",
+            "Disk Space Exhausted (ENOSPC)",
+            "critical",
+            "Filesystem ran out of free blocks or inodes.",
+            true,
+        )
+    } else if lower.contains("out of memory") || lower.contains("oom-killer") || lower.contains("cannot allocate memory") {
+        (
+            "drop_mem_cache",
+            "Memory Exhaustion / OOM Event",
+            "critical",
+            "Kernel or process failed to allocate memory.",
+            true,
+        )
+    } else if lower.contains("nginx") && (lower.contains("502") || lower.contains("504") || lower.contains("failed")) {
+        (
+            "restart_nginx",
+            "Nginx Upstream / Reload Error",
+            "high",
+            "Nginx reported upstream gateway or worker failure.",
+            true,
+        )
+    } else if lower.contains("docker") && (lower.contains("daemon") || lower.contains("cannot connect")) {
+        (
+            "restart_docker",
+            "Docker Daemon Unreachable",
+            "high",
+            "Docker socket or runtime daemon is unresponsive.",
+            true,
+        )
+    } else if lower.contains("permission denied") || lower.contains("eacces") {
+        (
+            "clean_pkg_cache",
+            "Permission Denied Error",
+            "medium",
+            "Service or process lacks filesystem/SELinux permissions on the target path.",
+            false,
+        )
+    } else {
+        (
+            "vacuum_journal",
+            "General Service Warning / Error",
+            "medium",
+            "Log contains warning/error signatures that should be inspected.",
+            false,
+        )
+    }
+}
+
+pub async fn ai_repair_analyze(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    Json(body): Json<AnalyzeLogBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "read")?;
+    let raw = body.log.trim();
+    if raw.is_empty() {
+        return Err(AppError::BadRequest("Log content cannot be empty".into()));
+    }
+    let max_lines = body.lines.unwrap_or(200).min(500);
+    let snippet: String = raw.lines().take(max_lines).collect::<Vec<_>>().join("\n");
+    let lower = snippet.to_lowercase();
+
+    let patterns = [
+        ("Out of Memory", "out of memory", "critical", "drop_mem_cache", true),
+        ("No Space Left", "no space left", "critical", "vacuum_journal", true),
+        ("Permission Denied", "permission denied", "high", "", false),
+        ("Connection Refused", "connection refused", "high", "restart_nginx", true),
+        ("502/504 Gateway Error", "502", "high", "restart_nginx", true),
+        ("Timeout", "timed out", "medium", "", false),
+        ("Segfault", "segfault", "critical", "", false),
+    ];
+
+    let mut issues = Vec::new();
+    let mut error_counts = serde_json::Map::new();
+    for (label, needle, sev, _fix_id, auto_fix) in patterns {
+        let cnt = lower.matches(needle).count();
+        if cnt > 0 {
+            error_counts.insert(label.to_string(), json!(cnt));
+            issues.push(json!({
+                "name": label,
+                "severity": sev,
+                "autoFixable": auto_fix,
+                "diagnosis": format!("Detected {cnt} occurrence(s) of '{needle}' in provided logs."),
+            }));
+        }
+    }
+
+    let prompt = format!(
+        "Analyze these Linux server logs concisely and provide root cause + exact remediation steps:\n\n{}",
+        snippet.chars().take(6000).collect::<String>()
+    );
+    let ai_analysis = match panelku_core::ai::ask_user_ai(
+        &ctx.db,
+        &ctx.vault,
+        &user.id,
+        "You are a senior Linux SRE. Diagnose logs accurately and suggest safe, actionable fixes.",
+        &prompt,
+    )
+    .await
+    {
+        Ok(ans) => Some(ans),
+        Err(e) => Some(format!("Heuristic analysis completed ({e}).")),
+    };
+
+    Ok(ok(
+        json!({
+            "issues": issues,
+            "errorCounts": error_counts,
+            "aiAnalysis": ai_analysis,
+            "summary": format!("Scanned {} lines; matched {} issue signature(s).", snippet.lines().count(), error_counts.len()),
+        }),
+        "Log analysis completed",
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct SuggestFixBody {
+    pub log: String,
+}
+
+pub async fn ai_repair_suggest_fix(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    Json(body): Json<SuggestFixBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "read")?;
+    let raw = body.log.trim();
+    if raw.is_empty() {
+        return Err(AppError::BadRequest("Log content cannot be empty".into()));
+    }
+    let lower = raw.to_lowercase();
+    let (fix_id, name, severity, diagnosis, auto_fixable) = match_log_issue(&lower);
+
+    let prompt = format!(
+        "Suggest the safest fix for this Linux log excerpt (candidate action: {fix_id}):\n\n{}",
+        raw.chars().take(4000).collect::<String>()
+    );
+    let ai_analysis = panelku_core::ai::ask_user_ai(
+        &ctx.db,
+        &ctx.vault,
+        &user.id,
+        "You are a Linux auto-repair assistant. Recommend concrete root-cause fixes.",
+        &prompt,
+    )
+    .await
+    .ok();
+
+    Ok(ok(
+        json!({
+            "matched": true,
+            "fixId": fix_id,
+            "name": name,
+            "severity": severity,
+            "diagnosis": diagnosis,
+            "autoFixable": auto_fixable,
+            "aiAnalysis": ai_analysis,
+            "message": if auto_fixable {
+                format!("Recommended automated action: {name} ({fix_id})")
+            } else {
+                format!("Manual inspection recommended for: {name}")
+            },
+        }),
+        "Fix suggestion generated",
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyFixBody {
+    pub fix_id: String,
+}
+
+pub async fn ai_repair_apply_fix(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    Json(body): Json<ApplyFixBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "manage")?;
+    let fix_id = body.fix_id.trim();
+
+    let (diagnosis, out) = match fix_id {
+        "restart_nginx" => {
+            let test = panelku_core::guard::run_safe_command("nginx", &["-t"], 5000).await;
+            if !test.ok {
+                return Err(AppError::BadRequest(format!("Nginx config test failed: {}", test.stderr)));
+            }
+            let res = panelku_core::distro::service_control("nginx", "restart").await;
+            ("Validated nginx -t and restarted nginx service", res)
+        }
+        "clean_pkg_cache" => {
+            let clean_cmd = panelku_core::distro::pkg_clean_cmd().await;
+            let res = panelku_core::guard::run_safe_command("bash", &["-c", &clean_cmd], 15_000).await;
+            ("Executed distro package manager cache cleanup", res)
+        }
+        "drop_mem_cache" => {
+            let res = panelku_core::guard::run_safe_command(
+                "bash",
+                &["-c", "sync && echo 3 > /proc/sys/vm/drop_caches"],
+                5000,
+            )
+            .await;
+            ("Synchronized buffers and reclaimed kernel caches", res)
+        }
+        "restart_docker" => {
+            let res = panelku_core::distro::service_control("docker", "restart").await;
+            ("Restarted Docker daemon service", res)
+        }
+        "vacuum_journal" => {
+            let res = panelku_core::guard::run_safe_command(
+                "journalctl",
+                &["--vacuum-time=7d"],
+                15_000,
+            )
+            .await;
+            ("Vacuumed systemd journal logs older than 7 days", res)
+        }
+        _ => return Err(AppError::BadRequest("Unknown or disallowed fixId".into())),
+    };
+
+    let inc_id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let _ = sqlx::query(
+        "INSERT INTO incident_reports (id, title, incident_type, severity, summary, root_cause, remediation_action, status, created_at, updated_at)
+         VALUES (?1, ?2, 'ai_repair', 'medium', ?3, 'AI Auto-Repair Fix', ?4, ?5, ?6, ?6)",
+    )
+    .bind(&inc_id)
+    .bind(format!("AI Auto-Repair: {fix_id}"))
+    .bind(diagnosis)
+    .bind(fix_id)
+    .bind(if out.ok { "resolved" } else { "failed" })
+    .bind(&now)
+    .execute(&ctx.db)
+    .await;
+
+    if !out.ok {
+        return Err(AppError::Internal(format!(
+            "Auto-fix '{fix_id}' failed: {}",
+            if out.stderr.trim().is_empty() { &out.stdout } else { &out.stderr }
+        )));
+    }
+
+    let result_text = if out.stdout.trim().is_empty() {
+        format!("{diagnosis} (completed)")
+    } else {
+        out.stdout.trim().to_string()
+    };
+
+    Ok(ok(
+        json!({
+            "fixId": fix_id,
+            "diagnosis": diagnosis,
+            "result": result_text,
+        }),
+        "Auto-fix applied",
+    ))
 }
 
 pub async fn api_docs_spec(user: AuthUser) -> Result<impl IntoResponse, AppError> {

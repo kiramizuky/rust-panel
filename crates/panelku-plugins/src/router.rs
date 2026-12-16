@@ -60,7 +60,7 @@ where
             "/api/alerts/config",
             get(alerts::get_config).post(alerts::update_config),
         )
-        .route("/api/alerts/test", post(alerts::get_config))
+        .route("/api/alerts/test", post(alerts::test_alert))
         .route("/api/alerts/webpush/vapid-public-key", get(alerts::get_vapid_public_key))
         .route("/api/alerts/webpush/subscribe", post(alerts::webpush_subscribe))
         .route("/api/alerts/webpush/unsubscribe", post(alerts::webpush_unsubscribe))
@@ -81,21 +81,24 @@ where
         .route("/api/analytics/processes", get(advanced::analytics_processes))
         .route("/api/analytics/network", get(advanced::analytics_network))
         .route("/api/tasks", get(advanced::list_tasks))
-        .route("/api/tasks/metrics", get(advanced::list_tasks))
+        .route("/api/tasks/metrics", get(advanced::tasks_metrics))
         .route("/api/tasks/{id}", get(advanced::get_task))
-        .route("/api/tasks/{id}/{job_id}/cancel", post(advanced::list_tasks))
+        .route("/api/tasks/{id}/{job_id}/cancel", post(advanced::cancel_task))
         .route("/api/ai/status", get(advanced::ai_status))
         .route("/api/ai/chat", post(advanced::ai_chat))
         .route("/api/ai/exec", post(advanced::ai_chat))
         .route("/api/ai-repair/anomalies", get(advanced::ai_repair_anomalies))
-        .route("/api/ai-repair/health-score", get(advanced::ai_repair_anomalies))
-        .route("/api/ai-repair/diagnostic", get(advanced::ai_repair_anomalies))
-        .route("/api/ai-repair/trends", get(advanced::ai_repair_anomalies))
-        .route("/api/ai-repair/config", get(advanced::ai_repair_anomalies).post(advanced::ai_repair_anomalies))
-        .route("/api/ai-repair/fix-patterns", get(advanced::ai_repair_anomalies))
-        .route("/api/ai-repair/analyze", post(advanced::ai_repair_anomalies))
-        .route("/api/ai-repair/suggest-fix", post(advanced::ai_repair_anomalies))
-        .route("/api/ai-repair/apply-fix", post(advanced::ai_repair_anomalies))
+        .route("/api/ai-repair/health-score", get(advanced::ai_repair_health_score))
+        .route("/api/ai-repair/diagnostic", get(advanced::ai_repair_diagnostic))
+        .route("/api/ai-repair/trends", get(advanced::ai_repair_trends))
+        .route(
+            "/api/ai-repair/config",
+            get(advanced::ai_repair_get_config).post(advanced::ai_repair_save_config),
+        )
+        .route("/api/ai-repair/fix-patterns", get(advanced::ai_repair_fix_patterns))
+        .route("/api/ai-repair/analyze", post(advanced::ai_repair_analyze))
+        .route("/api/ai-repair/suggest-fix", post(advanced::ai_repair_suggest_fix))
+        .route("/api/ai-repair/apply-fix", post(advanced::ai_repair_apply_fix))
         .route("/api/api-docs", get(advanced::api_docs_spec))
         // Plugin-moved module endpoints
         .route("/api/mail/status", get(advanced::mail_status))

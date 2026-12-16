@@ -93,7 +93,7 @@ where
         .route("/api/cluster/fleet-summary", get(cluster::fleet_summary))
         .route("/api/cluster/k8s/summary", get(cluster::k8s_summary))
         .route("/api/cluster/pairing-token", post(cluster::create_pairing_token))
-        .route("/api/cluster/exec", post(agent::exec))
+        .route("/api/cluster/exec", post(cluster::exec_cluster))
         .route("/api/cluster/nodes/{id}", delete(cluster::remove_node))
         .route("/api/cluster/nodes/{id}/metrics", get(cluster::get_node_metrics))
         .route("/api/cluster/nodes/{id}/ping", post(cluster::ping_node))

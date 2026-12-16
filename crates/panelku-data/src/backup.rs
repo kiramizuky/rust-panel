@@ -585,9 +585,27 @@ pub async fn rollback_snapshot(
     ))
 }
 
-pub async fn queue_metrics(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn queue_metrics(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
     user.require_permission("backup", "read")?;
-    Ok(ok(json!({ "active": 0, "waiting": 0, "completed": 0 }), "Backup queue metrics"))
+    let all = ctx.processes.list_all();
+    let active = all.iter().filter(|p| p.status == "running").count();
+    let completed = all.iter().filter(|p| p.status == "completed").count();
+    let failed = all
+        .iter()
+        .filter(|p| p.status == "failed" || p.status == "cancelled")
+        .count();
+    Ok(ok(
+        json!({
+            "active": active,
+            "waiting": 0,
+            "completed": completed,
+            "failed": failed,
+        }),
+        "Backup queue metrics",
+    ))
 }
 
 pub async fn list_local_backups(
@@ -774,17 +792,195 @@ pub async fn get_queue_job(
     Ok(ok(status, "Queue job status"))
 }
 
+fn backup_shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+async fn get_rclone_config_flag(db: &sqlx::SqlitePool) -> Option<String> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'rclone_config_path'")
+            .fetch_optional(db)
+            .await
+            .ok()?;
+    row.and_then(|(v,)| v)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 pub async fn run_backup_job(
     user: AuthUser,
+    State(ctx): State<DataCtx>,
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("backup", "manage")?;
-    Ok(ok(json!({ "id": id, "status": "completed" }), "Backup job triggered"))
+
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'backup_jobs'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let mut jobs: Vec<Value> = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+
+    let idx = jobs
+        .iter()
+        .position(|j| j.get("id").and_then(|v| v.as_str()) == Some(id.as_str()))
+        .ok_or_else(|| AppError::NotFound("Backup job tidak ditemukan".into()))?;
+
+    let name = jobs[idx]["name"]
+        .as_str()
+        .unwrap_or("backup-job")
+        .to_string();
+    let safe_name: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let source = jobs[idx]["source"]
+        .as_str()
+        .or_else(|| jobs[idx]["target"].as_str())
+        .unwrap_or("/var/www")
+        .trim()
+        .to_string();
+    let remote = jobs[idx]["remote"].as_str().unwrap_or("").trim().to_string();
+    let dest_path = jobs[idx]["destPath"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .trim_start_matches('/')
+        .to_string();
+
+    let backups_dir = ctx.storage_dir.join("backups");
+    tokio::fs::create_dir_all(&backups_dir)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let ts = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
+    let dest_file = backups_dir.join(format!("job-{safe_name}-{ts}.tar.gz"));
+    let dest_str = dest_file.to_string_lossy().into_owned();
+
+    let mut cmd_str = format!(
+        "tar -czf {} {}",
+        backup_shell_quote(&dest_str),
+        backup_shell_quote(&source)
+    );
+    if !remote.is_empty() && remote != "local" {
+        let cfg_flag = match get_rclone_config_flag(&ctx.db).await {
+            Some(p) => format!("--config {} ", backup_shell_quote(&p)),
+            None => String::new(),
+        };
+        let remote_spec = if dest_path.is_empty() {
+            format!("{}:", remote.trim_end_matches(':'))
+        } else {
+            format!("{}:{dest_path}", remote.trim_end_matches(':'))
+        };
+        cmd_str.push_str(&format!(
+            " && rclone copy {cfg_flag}{} {}",
+            backup_shell_quote(&dest_str),
+            backup_shell_quote(&remote_spec)
+        ));
+    }
+
+    let process_id = ctx
+        .processes
+        .spawn_command(
+            format!("Backup Job: {name}"),
+            "bash",
+            vec!["-c".into(), cmd_str],
+            None,
+        )
+        .await;
+
+    let now = chrono::Utc::now().to_rfc3339();
+    if let Some(obj) = jobs[idx].as_object_mut() {
+        obj.insert("lastRunAt".into(), Value::String(now.clone()));
+        obj.insert("lastStatus".into(), Value::String("running".into()));
+        obj.insert("lastProcessId".into(), Value::String(process_id.clone()));
+    }
+    let _ = sqlx::query("UPDATE settings SET value = ?1, updated_at = ?2 WHERE key = 'backup_jobs'")
+        .bind(serde_json::to_string(&jobs).unwrap_or_else(|_| "[]".into()))
+        .bind(&now)
+        .execute(&ctx.db)
+        .await;
+
+    Ok(ok(
+        json!({
+            "id": process_id,
+            "processId": process_id,
+            "jobId": id,
+            "status": "running",
+        }),
+        "Backup job started",
+    ))
 }
 
-pub async fn rclone_list_files(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+#[derive(Deserialize)]
+pub struct RcloneListQuery {
+    pub remote: Option<String>,
+    pub path: Option<String>,
+}
+
+pub async fn rclone_list_files(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    axum::extract::Query(q): axum::extract::Query<RcloneListQuery>,
+) -> Result<impl IntoResponse, AppError> {
     user.require_permission("backup", "read")?;
-    Ok(ok(json!({ "files": [] }), "Rclone files retrieved"))
+
+    let mut remote = q.remote.unwrap_or_default().trim().to_string();
+    if remote.is_empty() {
+        let cfg_row: Option<(Option<String>,)> =
+            sqlx::query_as("SELECT value FROM settings WHERE key = 'backup_remote_rclone'")
+                .fetch_optional(&ctx.db)
+                .await?;
+        if let Some((Some(raw),)) = cfg_row {
+            if let Ok(meta) = serde_json::from_str::<Value>(&raw) {
+                remote = meta["bucketOrRemote"].as_str().unwrap_or("").trim().to_string();
+            }
+        }
+    }
+    if remote.is_empty() {
+        return Ok(ok(
+            json!({ "files": [], "remote": "" }),
+            "Remote rclone belum dikonfigurasi",
+        ));
+    }
+
+    let sub = q.path.unwrap_or_default().trim().trim_start_matches('/').to_string();
+    let target = if remote.contains(':') {
+        if sub.is_empty() {
+            remote.clone()
+        } else if remote.ends_with(':') || remote.ends_with('/') {
+            format!("{remote}{sub}")
+        } else {
+            format!("{remote}/{sub}")
+        }
+    } else if sub.is_empty() {
+        format!("{remote}:")
+    } else {
+        format!("{remote}:{sub}")
+    };
+
+    let mut args: Vec<String> = vec!["lsjson".into()];
+    if let Some(cfg_path) = get_rclone_config_flag(&ctx.db).await {
+        args.push("--config".into());
+        args.push(cfg_path);
+    }
+    args.push(target.clone());
+
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = panelku_core::guard::run_safe_command("rclone", &arg_refs, 15_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(format!(
+            "Gagal menjalankan rclone lsjson: {}",
+            out.stderr.trim()
+        )));
+    }
+
+    let files: Value = serde_json::from_str(&out.stdout).unwrap_or_else(|_| json!([]));
+    Ok(ok(
+        json!({ "files": files, "remote": target }),
+        "Rclone files retrieved",
+    ))
 }
 
 pub async fn rclone_config_path(
@@ -819,12 +1015,160 @@ pub async fn rclone_test_config_path(
     Ok(ok(json!({ "valid": valid, "path": path }), "Rclone config path checked"))
 }
 
-pub async fn s3_download_backup(user: AuthUser) -> Result<impl IntoResponse, AppError> {
-    user.require_permission("backup", "read")?;
-    Ok(ok(json!({ "downloaded": true }), "S3 backup download queued"))
+pub async fn s3_download_backup(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+
+    let key = body["key"]
+        .as_str()
+        .or_else(|| body["filename"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::BadRequest("S3 object key / filename wajib diisi".into()))?;
+
+    let s3_row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'backup_remote_s3'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let rclone_row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'backup_remote_rclone'")
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let backups_dir = ctx.storage_dir.join("backups");
+    tokio::fs::create_dir_all(&backups_dir)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+
+    let file_name = std::path::Path::new(key)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "s3-backup.tar.gz".into());
+    let dest = backups_dir.join(&file_name);
+    let dest_str = dest.to_string_lossy().into_owned();
+
+    let process_id = if let Some((Some(raw),)) = s3_row {
+        let meta: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+        let bucket = meta["bucketOrRemote"].as_str().unwrap_or("").trim();
+        if bucket.is_empty() {
+            return Err(AppError::BadRequest("Bucket S3 belum dikonfigurasi".into()));
+        }
+        let s3_src = if key.starts_with("s3://") {
+            key.to_string()
+        } else {
+            format!("s3://{}/{}", bucket.trim_end_matches('/'), key.trim_start_matches('/'))
+        };
+        ctx.processes
+            .spawn_command(
+                format!("S3 Download {file_name}"),
+                "aws",
+                vec!["s3".into(), "cp".into(), s3_src, dest_str],
+                None,
+            )
+            .await
+    } else if let Some((Some(raw),)) = rclone_row {
+        let meta: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+        let remote = meta["bucketOrRemote"].as_str().unwrap_or("").trim();
+        if remote.is_empty() {
+            return Err(AppError::BadRequest("Remote S3/Rclone belum dikonfigurasi".into()));
+        }
+        let src = format!("{}:{}", remote.trim_end_matches(':'), key.trim_start_matches('/'));
+        let mut args = vec!["copy".into()];
+        if let Some(cfg_path) = get_rclone_config_flag(&ctx.db).await {
+            args.push("--config".into());
+            args.push(cfg_path);
+        }
+        args.push(src);
+        args.push(backups_dir.to_string_lossy().into_owned());
+        ctx.processes
+            .spawn_command(format!("Rclone Download {file_name}"), "rclone", args, None)
+            .await
+    } else {
+        return Err(AppError::BadRequest(
+            "Konfigurasi remote S3 / Rclone belum diatur".into(),
+        ));
+    };
+
+    Ok(ok(
+        json!({ "downloaded": true, "id": process_id, "processId": process_id }),
+        "Remote S3 download started",
+    ))
 }
 
-pub async fn remote_restore_backup(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn remote_restore_backup(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
     user.require_permission("backup", "manage")?;
-    Ok(ok(json!({ "restored": true }), "Remote restore queued"))
+
+    let remote_file = body["remotePath"]
+        .as_str()
+        .or_else(|| body["remoteFile"].as_str())
+        .or_else(|| body["filename"].as_str())
+        .or_else(|| body["path"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::BadRequest("Path file remote wajib diisi".into()))?;
+
+    let mut remote = body["remote"].as_str().unwrap_or("").trim().to_string();
+    if remote.is_empty() {
+        let cfg_row: Option<(Option<String>,)> =
+            sqlx::query_as("SELECT value FROM settings WHERE key = 'backup_remote_rclone'")
+                .fetch_optional(&ctx.db)
+                .await?;
+        if let Some((Some(raw),)) = cfg_row {
+            if let Ok(meta) = serde_json::from_str::<Value>(&raw) {
+                remote = meta["bucketOrRemote"].as_str().unwrap_or("").trim().to_string();
+            }
+        }
+    }
+    if remote.is_empty() && !remote_file.contains(':') {
+        return Err(AppError::BadRequest(
+            "Remote rclone belum dipilih atau dikonfigurasi".into(),
+        ));
+    }
+
+    let local_target = body["localTarget"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| ctx.storage_dir.join("backups").join("restored"));
+
+    tokio::fs::create_dir_all(&local_target)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+
+    let src = if remote_file.contains(':') {
+        remote_file.to_string()
+    } else {
+        format!("{}:{}", remote.trim_end_matches(':'), remote_file.trim_start_matches('/'))
+    };
+
+    let mut args = vec!["copy".into()];
+    if let Some(cfg_path) = get_rclone_config_flag(&ctx.db).await {
+        args.push("--config".into());
+        args.push(cfg_path);
+    }
+    args.push(src.clone());
+    args.push(local_target.to_string_lossy().into_owned());
+
+    let process_id = ctx
+        .processes
+        .spawn_command(format!("Remote Restore {src}"), "rclone", args, None)
+        .await;
+
+    Ok(ok(
+        json!({
+            "restored": true,
+            "id": process_id,
+            "processId": process_id,
+            "localTarget": local_target.to_string_lossy(),
+        }),
+        "Remote restore started",
+    ))
 }

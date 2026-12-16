@@ -43,6 +43,7 @@ pub struct ProcessState {
 #[derive(Clone)]
 pub struct ProcessRunner {
     processes: Arc<DashMap<String, Arc<RwLock<ProcessState>>>>,
+    cancel_txs: Arc<DashMap<String, tokio::sync::oneshot::Sender<()>>>,
     tx: broadcast::Sender<ProcessState>,
 }
 
@@ -57,6 +58,7 @@ impl ProcessRunner {
         let (tx, _) = broadcast::channel(256);
         Self {
             processes: Arc::new(DashMap::new()),
+            cancel_txs: Arc::new(DashMap::new()),
             tx,
         }
     }
@@ -110,6 +112,45 @@ impl ProcessRunner {
             .and_then(|entry| entry.read().ok().map(|s| s.clone()))
     }
 
+    pub fn list_all(&self) -> Vec<ProcessState> {
+        let mut list: Vec<ProcessState> = self
+            .processes
+            .iter()
+            .filter_map(|entry| entry.value().read().ok().map(|s| s.clone()))
+            .collect();
+        list.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+        list
+    }
+
+    pub fn cancel(&self, id: &str) -> bool {
+        if let Some((_, tx)) = self.cancel_txs.remove(id) {
+            let _ = tx.send(());
+            return true;
+        }
+        if let Some(entry) = self.processes.get(id) {
+            if let Ok(mut s) = entry.write() {
+                if s.status == "running" {
+                    for step in &mut s.steps {
+                        if step.status == "running" {
+                            step.status = "failed".to_string();
+                        }
+                    }
+                    s.status = "cancelled".to_string();
+                    s.error = Some("Process cancelled by user".to_string());
+                    s.finished_at = Some(Utc::now().to_rfc3339());
+                    s.logs.push(ProcessLogLine {
+                        ts: Utc::now().format("%H:%M:%S").to_string(),
+                        stream: "info".to_string(),
+                        text: "Process cancelled by user".to_string(),
+                    });
+                    let _ = self.tx.send(s.clone());
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// Spawn a background command, streaming stdout/stderr into ProcessState
     /// and holding the optional OwnedLockGuard until the command exits.
     pub async fn spawn_command(
@@ -127,6 +168,10 @@ impl ProcessRunner {
             vec![format!("Execute {prog_str}"), "Complete".to_string()],
         );
         let id = proc_handle.id();
+        let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel::<()>();
+        self.cancel_txs.insert(id.clone(), cancel_tx);
+        let cancel_map = self.cancel_txs.clone();
+        let task_id = id.clone();
 
         tokio::spawn(async move {
             let _guard = lock_guard;
@@ -160,30 +205,46 @@ impl ProcessRunner {
                         })
                     });
 
-                    let status = child.wait().await;
-                    if let Some(t) = stdout_task {
-                        let _ = t.await;
-                    }
-                    if let Some(t) = stderr_task {
-                        let _ = t.await;
-                    }
+                    tokio::select! {
+                        status = child.wait() => {
+                            cancel_map.remove(&task_id);
+                            if let Some(t) = stdout_task {
+                                let _ = t.await;
+                            }
+                            if let Some(t) = stderr_task {
+                                let _ = t.await;
+                            }
 
-                    match status {
-                        Ok(s) if s.success() => {
-                            proc_handle.complete_step(0, "Exited with code 0");
-                            proc_handle.start_step(1, "Finalizing");
-                            proc_handle.finish(format!("{title_str} completed successfully"));
+                            match status {
+                                Ok(s) if s.success() => {
+                                    proc_handle.complete_step(0, "Exited with code 0");
+                                    proc_handle.start_step(1, "Finalizing");
+                                    proc_handle.finish(format!("{title_str} completed successfully"));
+                                }
+                                Ok(s) => {
+                                    let code = s.code().unwrap_or(1);
+                                    proc_handle.fail(format!("Process exited with code {code}"));
+                                }
+                                Err(e) => {
+                                    proc_handle.fail(format!("Failed waiting for process: {e}"));
+                                }
+                            }
                         }
-                        Ok(s) => {
-                            let code = s.code().unwrap_or(1);
-                            proc_handle.fail(format!("Process exited with code {code}"));
-                        }
-                        Err(e) => {
-                            proc_handle.fail(format!("Failed waiting for process: {e}"));
+                        _ = &mut cancel_rx => {
+                            cancel_map.remove(&task_id);
+                            let _ = child.kill().await;
+                            if let Some(t) = stdout_task {
+                                let _ = t.await;
+                            }
+                            if let Some(t) = stderr_task {
+                                let _ = t.await;
+                            }
+                            proc_handle.cancel("Process cancelled by user");
                         }
                     }
                 }
                 Err(e) => {
+                    cancel_map.remove(&task_id);
                     proc_handle.fail(format!("Failed to spawn {prog_str}: {e}"));
                 }
             }
@@ -307,6 +368,26 @@ impl ProcessHandle {
             self.emit(&s);
         }
     }
+
+    pub fn cancel(&self, reason: impl Into<String>) {
+        let msg = reason.into();
+        if let Ok(mut s) = self.state.write() {
+            for step in &mut s.steps {
+                if step.status == "running" {
+                    step.status = "failed".to_string();
+                }
+            }
+            s.status = "cancelled".to_string();
+            s.error = Some(msg.clone());
+            s.finished_at = Some(Utc::now().to_rfc3339());
+            s.logs.push(ProcessLogLine {
+                ts: Utc::now().format("%H:%M:%S").to_string(),
+                stream: "info".to_string(),
+                text: msg,
+            });
+            self.emit(&s);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -328,5 +409,18 @@ mod tests {
         assert_eq!(state.steps[0].status, "done");
         assert_eq!(state.steps[1].status, "done");
         assert_eq!(state.logs.len(), 2);
+    }
+
+    #[test]
+    fn process_runner_lists_and_cancels() {
+        let runner = ProcessRunner::new();
+        let h1 = runner.create("Job 1", "Sub 1", vec!["Step".into()]);
+        let h2 = runner.create("Job 2", "Sub 2", vec!["Step".into()]);
+        assert_eq!(runner.list_all().len(), 2);
+        assert!(runner.cancel(&h1.id()));
+        assert_eq!(runner.get(&h1.id()).unwrap().status, "cancelled");
+        assert!(!runner.cancel(&h1.id()));
+        h2.finish("Done");
+        assert!(!runner.cancel(&h2.id()));
     }
 }
