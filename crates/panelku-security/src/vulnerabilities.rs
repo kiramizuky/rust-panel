@@ -242,6 +242,7 @@ pub async fn export_report(
 
 pub async fn ask_ai(
     user: AuthUser,
+    State(ctx): State<SecurityCtx>,
     Json(body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("vulnerabilities", "read")?;
@@ -249,13 +250,32 @@ pub async fn ask_ai(
         .as_str()
         .or_else(|| body["findingId"].as_str())
         .unwrap_or("Security Finding");
+    let description = body["description"].as_str().unwrap_or("");
     let remediation = body["remediation"]
         .as_str()
         .unwrap_or("Review service configuration, apply least privilege, and restrict network exposure.");
+
+    let user_prompt = format!(
+        "Vulnerability: {title}\nDescription: {description}\nSuggested remediation: {remediation}\nExplain the risk briefly and provide safe Linux shell verification/remediation steps."
+    );
+
+    let advice = match panelku_core::ai::ask_user_ai(
+        &ctx.db,
+        &ctx.vault,
+        &user.id,
+        "You are a Linux server security auditor. Provide concise, safe, actionable remediation guidance.",
+        &user_prompt,
+    )
+    .await
+    {
+        Ok(reply) => reply,
+        Err(_) => format!(
+            "Analysis for '{title}': {remediation}\n\nVerify configuration syntax (e.g. `nginx -t` / `sshd -t`) before reloading services. (Configure your AI Key in Settings -> Profile for deeper AI analysis.)"
+        ),
+    };
+
     Ok(ok(
-        json!({
-            "advice": format!("Analysis for '{title}': {remediation}\n\nVerify changes using `nginx -t` / `sshd -t` before reloading services."),
-        }),
+        json!({ "advice": advice }),
         "AI remediation guidance generated",
     ))
 }

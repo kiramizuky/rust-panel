@@ -64,9 +64,33 @@ pub async fn get_recording(
     Err::<(), AppError>(AppError::NotFound(format!("Recording {id} not found")))
 }
 
-pub async fn copilot_stub(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn copilot_stub(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Result<impl IntoResponse, AppError> {
     user.require_permission("terminal", "execute")?;
-    Ok(ok(json!({ "suggestion": "", "explanation": "AI Copilot integration scheduled in R5" }), "Copilot response"))
+    let prompt = body["prompt"]
+        .as_str()
+        .or_else(|| body["command"].as_str())
+        .or_else(|| body["query"].as_str())
+        .unwrap_or("")
+        .trim();
+    if prompt.is_empty() {
+        return Err(AppError::BadRequest("Prompt or command is required".into()));
+    }
+    let reply = panelku_core::ai::ask_user_ai(
+        &ctx.db,
+        &ctx.vault,
+        &user.id,
+        "You are a Linux terminal copilot. If asked to generate a command, return the exact safe shell command and a 1-line explanation. If asked to explain a command, explain clearly.",
+        prompt,
+    )
+    .await?;
+    Ok(ok(
+        json!({ "suggestion": reply, "explanation": reply }),
+        "Copilot response",
+    ))
 }
 
 pub async fn terminal_ws(

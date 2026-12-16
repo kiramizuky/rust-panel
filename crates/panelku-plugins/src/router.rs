@@ -7,7 +7,7 @@ use axum::{
 };
 use sqlx::SqlitePool;
 
-use panelku_core::{ProcessRunner, ResourceLocks};
+use panelku_core::{ProcessRunner, ResourceLocks, SecretVault};
 
 use crate::{advanced, alerts, loader, notifications, plugins, settings};
 
@@ -16,6 +16,7 @@ pub struct PluginsCtx {
     pub db: SqlitePool,
     pub locks: Arc<ResourceLocks>,
     pub processes: ProcessRunner,
+    pub vault: Arc<SecretVault>,
     pub plugins_dir: PathBuf,
 }
 

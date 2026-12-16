@@ -110,6 +110,7 @@ impl FromRef<AppState> for PluginsCtx {
             db: state.db.clone(),
             locks: state.locks.clone(),
             processes: state.processes.clone(),
+            vault: state.vault.clone(),
             plugins_dir: state.config.plugins_dir.clone(),
         }
     }

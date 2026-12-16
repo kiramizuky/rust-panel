@@ -619,15 +619,24 @@ pub async fn ai_status(
 
 pub async fn ai_chat(
     user: AuthUser,
+    State(ctx): State<PluginsCtx>,
     Json(body): Json<AiChatBody>,
 ) -> Result<impl IntoResponse, AppError> {
     if body.prompt.trim().is_empty() {
         return Err(AppError::BadRequest("Prompt cannot be empty".into()));
     }
+    let reply = panelku_core::ai::ask_user_ai(
+        &ctx.db,
+        &ctx.vault,
+        &user.id,
+        "You are PanelKu AI, a helpful Linux server administration and security assistant.",
+        body.prompt.trim(),
+    )
+    .await?;
     Ok(ok(
         json!({
             "user": user.username,
-            "reply": "AI assistant provider dispatch ready; configure your provider API key in Profile -> AI Settings.",
+            "reply": reply,
         }),
         "AI response",
     ))
