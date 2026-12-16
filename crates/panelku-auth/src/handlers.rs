@@ -59,9 +59,12 @@ pub struct CreateUserRequest {
     pub username: String,
     pub email: String,
     pub password: String,
-    pub role_id: String,
+    #[serde(alias = "role")]
+    pub role_id: Option<String>,
     pub first_name: Option<String>,
     pub last_name: Option<String>,
+    pub status: Option<String>,
+    pub is_active: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -561,28 +564,92 @@ pub async fn revoke_session(
     Ok(ok(json!({}), "Session revoked"))
 }
 
+pub(crate) async fn resolve_role_id(
+    db: &sqlx::SqlitePool,
+    role_input: Option<&str>,
+) -> Result<String, AppError> {
+    if let Some(raw) = role_input.map(str::trim).filter(|s| !s.is_empty()) {
+        let found: Option<(String,)> = sqlx::query_as(
+            "SELECT id FROM roles WHERE id = ?1 OR slug = ?1 OR LOWER(name) = LOWER(?1) LIMIT 1",
+        )
+        .bind(raw)
+        .fetch_optional(db)
+        .await?;
+        return found
+            .map(|(id,)| id)
+            .ok_or_else(|| AppError::BadRequest(format!("Role '{}' not found", raw)));
+    }
+
+    let default_role: Option<(String,)> = sqlx::query_as(
+        "SELECT id FROM roles WHERE slug IN ('viewer', 'user', 'member', 'operator') LIMIT 1",
+    )
+    .fetch_optional(db)
+    .await?;
+    if let Some((id,)) = default_role {
+        return Ok(id);
+    }
+
+    let any_role: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM roles ORDER BY created_at ASC LIMIT 1")
+            .fetch_optional(db)
+            .await?;
+    any_role
+        .map(|(id,)| id)
+        .ok_or_else(|| AppError::BadRequest("No roles configured".into()))
+}
+
 pub async fn list_users(State(ctx): State<AuthCtx>, user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("users", "read")?;
-    let rows: Vec<(String, String, String, String, Option<String>, Option<String>, i64, i64, i64)> =
-        sqlx::query_as(
-            "SELECT id, username, email, role_id, first_name, last_name, two_factor_enabled, is_active, is_super_admin
-             FROM users ORDER BY created_at DESC",
-        )
-        .fetch_all(&ctx.db)
-        .await?;
+    let rows: Vec<(
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        i64,
+        i64,
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT u.id, u.username, u.email, u.role_id, u.first_name, u.last_name,
+                u.two_factor_enabled, u.is_active, u.is_super_admin,
+                r.name, r.slug, r.color
+         FROM users u
+         LEFT JOIN roles r ON r.id = u.role_id
+         ORDER BY u.created_at DESC",
+    )
+    .fetch_all(&ctx.db)
+    .await?;
 
-    let users: Vec<SafeUser> = rows
+    let users: Vec<serde_json::Value> = rows
         .into_iter()
-        .map(|r| SafeUser {
-            id: r.0,
-            username: r.1,
-            email: r.2,
-            role_id: r.3,
-            first_name: r.4,
-            last_name: r.5,
-            two_factor_enabled: r.6 != 0,
-            is_active: r.7 != 0,
-            is_super_admin: r.8 != 0,
+        .map(|r| {
+            let active = r.7 != 0;
+            let role_id = r.3;
+            let role_name = r.9.unwrap_or_else(|| role_id.clone());
+            let role_slug = r.10.unwrap_or_else(|| role_id.clone());
+            let role_color = r.11.unwrap_or_else(|| "#6c757d".into());
+            json!({
+                "id": r.0,
+                "username": r.1,
+                "email": r.2,
+                "roleId": role_id,
+                "firstName": r.4,
+                "lastName": r.5,
+                "twoFactorEnabled": r.6 != 0,
+                "isActive": active,
+                "status": if active { "active" } else { "inactive" },
+                "isSuperAdmin": r.8 != 0,
+                "role": {
+                    "id": role_id,
+                    "name": role_name,
+                    "slug": role_slug,
+                    "color": role_color,
+                }
+            })
         })
         .collect();
     Ok(ok(users, "Users retrieved"))
@@ -594,28 +661,61 @@ pub async fn create_user(
     axum::Json(body): axum::Json<CreateUserRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("users", "create")?;
-    let hashed = hash_password(&body.password)?;
+
+    let username = body.username.trim();
+    let email = body.email.trim();
+    let password = body.password.trim();
+    if username.is_empty() || email.is_empty() || password.is_empty() {
+        return Err(AppError::BadRequest(
+            "Username, email, and password are required".into(),
+        ));
+    }
+
+    let dup: Option<(String,)> = sqlx::query_as(
+        "SELECT id FROM users WHERE LOWER(username) = LOWER(?1) OR LOWER(email) = LOWER(?2) LIMIT 1",
+    )
+    .bind(username)
+    .bind(email)
+    .fetch_optional(&ctx.db)
+    .await?;
+    if dup.is_some() {
+        return Err(AppError::Conflict("Username or email already exists".into()));
+    }
+
+    let role_id = resolve_role_id(&ctx.db, body.role_id.as_deref()).await?;
+    let is_active = body.is_active.unwrap_or_else(|| {
+        body.status
+            .as_deref()
+            .map(|s| {
+                let s = s.trim();
+                !s.eq_ignore_ascii_case("inactive") && !s.eq_ignore_ascii_case("disabled")
+            })
+            .unwrap_or(true)
+    });
+
+    let hashed = hash_password(password)?;
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
 
     sqlx::query(
-        "INSERT INTO users (id, username, email, password, role_id, first_name, last_name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO users (id, username, email, password, role_id, first_name, last_name, is_active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
-    .bind(&body.username)
-    .bind(&body.email)
+    .bind(username)
+    .bind(email)
     .bind(hashed)
-    .bind(&body.role_id)
+    .bind(&role_id)
     .bind(&body.first_name)
     .bind(&body.last_name)
+    .bind(if is_active { 1_i64 } else { 0_i64 })
     .bind(&now)
     .bind(&now)
     .execute(&ctx.db)
     .await?;
 
-    write_audit(&ctx, Some(&user.id), Some(&user.username), "users.create", "users", "success", json!({"target": body.username})).await;
-    Ok(ok(json!({ "id": id, "username": body.username }), "User created"))
+    write_audit(&ctx, Some(&user.id), Some(&user.username), "users.create", "users", "success", json!({"target": username})).await;
+    Ok(ok(json!({ "id": id, "username": username, "roleId": role_id, "isActive": is_active }), "User created"))
 }
 
 pub async fn update_my_profile(

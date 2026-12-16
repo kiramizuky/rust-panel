@@ -16,11 +16,15 @@ use crate::router::AuthCtx;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateUserBody {
+    pub username: Option<String>,
     pub email: Option<String>,
+    pub password: Option<String>,
+    #[serde(alias = "role")]
     pub role_id: Option<String>,
     pub first_name: Option<String>,
     pub last_name: Option<String>,
     pub is_active: Option<bool>,
+    pub status: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -66,17 +70,52 @@ pub async fn get_user(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("users", "read")?;
 
-    let row: Option<(String, String, String, String, Option<String>, Option<String>, i64, i64, i64, String)> =
-        sqlx::query_as(
-            "SELECT id, username, email, role_id, first_name, last_name, is_active, is_super_admin, two_factor_enabled, created_at
-             FROM users WHERE id = ?1",
-        )
-        .bind(&id)
-        .fetch_optional(&ctx.db)
-        .await?;
+    let row: Option<(
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        i64,
+        i64,
+        i64,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT u.id, u.username, u.email, u.role_id, u.first_name, u.last_name,
+                u.is_active, u.is_super_admin, u.two_factor_enabled, u.created_at,
+                r.name, r.slug, r.color
+         FROM users u
+         LEFT JOIN roles r ON r.id = u.role_id
+         WHERE u.id = ?1",
+    )
+    .bind(&id)
+    .fetch_optional(&ctx.db)
+    .await?;
 
-    let (uid, username, email, role_id, first_name, last_name, is_active, is_super_admin, tfa, created_at) =
-        row.ok_or_else(|| AppError::NotFound("User not found".into()))?;
+    let (
+        uid,
+        username,
+        email,
+        role_id,
+        first_name,
+        last_name,
+        is_active,
+        is_super_admin,
+        tfa,
+        created_at,
+        role_name,
+        role_slug,
+        role_color,
+    ) = row.ok_or_else(|| AppError::NotFound("User not found".into()))?;
+
+    let active = is_active != 0;
+    let r_name = role_name.unwrap_or_else(|| role_id.clone());
+    let r_slug = role_slug.unwrap_or_else(|| role_id.clone());
+    let r_color = role_color.unwrap_or_else(|| "#6c757d".into());
 
     Ok(ok(
         json!({
@@ -84,9 +123,16 @@ pub async fn get_user(
             "username": username,
             "email": email,
             "roleId": role_id,
+            "role": {
+                "id": role_id,
+                "name": r_name,
+                "slug": r_slug,
+                "color": r_color,
+            },
             "firstName": first_name,
             "lastName": last_name,
-            "isActive": is_active != 0,
+            "isActive": active,
+            "status": if active { "active" } else { "inactive" },
             "isSuperAdmin": is_super_admin != 0,
             "twoFactorEnabled": tfa != 0,
             "createdAt": created_at,
@@ -112,6 +158,14 @@ pub async fn update_user(
     }
 
     let now = Utc::now().to_rfc3339();
+    if let Some(username) = body.username.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        sqlx::query("UPDATE users SET username = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(username)
+            .bind(&now)
+            .bind(&id)
+            .execute(&ctx.db)
+            .await?;
+    }
     if let Some(email) = &body.email {
         sqlx::query("UPDATE users SET email = ?1, updated_at = ?2 WHERE id = ?3")
             .bind(email.trim())
@@ -120,9 +174,10 @@ pub async fn update_user(
             .execute(&ctx.db)
             .await?;
     }
-    if let Some(role_id) = &body.role_id {
+    if let Some(role_raw) = body.role_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let resolved_role_id = crate::handlers::resolve_role_id(&ctx.db, Some(role_raw)).await?;
         sqlx::query("UPDATE users SET role_id = ?1, updated_at = ?2 WHERE id = ?3")
-            .bind(role_id.trim())
+            .bind(&resolved_role_id)
             .bind(&now)
             .bind(&id)
             .execute(&ctx.db)
@@ -144,9 +199,25 @@ pub async fn update_user(
             .execute(&ctx.db)
             .await?;
     }
-    if let Some(active) = body.is_active {
+    let active_opt = body.is_active.or_else(|| {
+        body.status.as_deref().map(|s| {
+            let s = s.trim();
+            !s.eq_ignore_ascii_case("inactive") && !s.eq_ignore_ascii_case("disabled")
+        })
+    });
+    if let Some(active) = active_opt {
         sqlx::query("UPDATE users SET is_active = ?1, updated_at = ?2 WHERE id = ?3")
-            .bind(if active { 1 } else { 0 })
+            .bind(if active { 1_i64 } else { 0_i64 })
+            .bind(&now)
+            .bind(&id)
+            .execute(&ctx.db)
+            .await?;
+    }
+    if let Some(pw) = body.password.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let hashed = crate::password::hash_password(pw)?;
+        sqlx::query("UPDATE users SET password = ?1, password_changed_at = ?2, updated_at = ?3 WHERE id = ?4")
+            .bind(hashed)
+            .bind(&now)
             .bind(&now)
             .bind(&id)
             .execute(&ctx.db)
