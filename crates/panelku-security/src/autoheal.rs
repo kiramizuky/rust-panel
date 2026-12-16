@@ -282,7 +282,7 @@ pub async fn heal_module(
     user: AuthUser,
     State(ctx): State<SecurityCtx>,
     Json(body): Json<HealModuleBody>,
-) -> Result<impl IntoResponse, AppError> {
+) -> Result<axum::response::Response, AppError> {
     user.require_permission("autoheal", "manage")?;
     match body.module.as_str() {
         "disk" => {
@@ -300,18 +300,22 @@ pub async fn heal_module(
                 "resolved",
             )
             .await;
-            Ok(ok(json!({ "module": "disk", "healed": true }), "Disk cleanup completed"))
+            Ok(ok(json!({ "module": "disk", "healed": true }), "Disk cleanup completed").into_response())
         }
         "memory" => {
             let _ = run_safe_command("bash", &["-c", "sync && echo 3 > /proc/sys/vm/drop_caches"], 5000).await;
             record_incident(&ctx.db, "Memory Cache Drop", "memory_reclaim", "medium", "Dropped page/dentry/inode caches", "High memory pressure", "drop_caches=3", "resolved").await;
-            Ok(ok(json!({ "module": "memory", "healed": true }), "Memory caches reclaimed"))
+            Ok(ok(json!({ "module": "memory", "healed": true }), "Memory caches reclaimed").into_response())
         }
         _ => {
             if let Some(svc) = body.target {
-                heal_service(user, State(ctx), Json(HealServiceBody { name: svc })).await
+                heal_service(user, State(ctx), Json(HealServiceBody { name: svc }))
+                    .await
+                    .map(IntoResponse::into_response)
             } else {
-                heal_all(user, State(ctx)).await
+                heal_all(user, State(ctx))
+                    .await
+                    .map(IntoResponse::into_response)
             }
         }
     }

@@ -241,7 +241,7 @@ pub async fn run_scan(
         let risky_ports = [("3306", "MySQL/MariaDB"), ("5432", "PostgreSQL"), ("6379", "Redis"), ("27017", "MongoDB")];
         for (port, svc_name) in risky_ports {
             let exposed = ss_out.stdout.lines().any(|l| {
-                (l.contains(&format!("0.0.0.0:{port}")) || l.contains(&format!("*:{port}")) || l.contains(&format!("[::]:{port}")))
+                l.contains(&format!("0.0.0.0:{port}")) || l.contains(&format!("*:{port}")) || l.contains(&format!("[::]:{port}"))
             });
             if exposed {
                 score -= 10;
