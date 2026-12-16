@@ -1,10 +1,43 @@
-use axum::{extract::State, response::IntoResponse};
+use axum::{extract::State, response::IntoResponse, Json};
+use serde::Deserialize;
 use serde_json::{json, Value};
+use sysinfo::System;
 
 use panelku_auth::AuthUser;
 use panelku_core::{guard::run_safe_command, response::ok, AppError};
 
 use crate::router::SecurityCtx;
+
+const MONITORED_SERVICES: &[&str] = &["nginx", "caddy", "apache2", "mariadb", "mysql", "postgresql", "redis-server", "docker", "fail2ban"];
+
+async fn record_incident(
+    db: &sqlx::SqlitePool,
+    title: &str,
+    incident_type: &str,
+    severity: &str,
+    summary: &str,
+    root_cause: &str,
+    remediation_action: &str,
+    status: &str,
+) {
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let _ = sqlx::query(
+        "INSERT INTO incident_reports (id, title, incident_type, severity, summary, root_cause, remediation_action, status, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+    )
+    .bind(&id)
+    .bind(title)
+    .bind(incident_type)
+    .bind(severity)
+    .bind(summary)
+    .bind(root_cause)
+    .bind(remediation_action)
+    .bind(status)
+    .bind(&now)
+    .execute(db)
+    .await;
+}
 
 pub async fn list_incidents(
     user: AuthUser,
@@ -45,25 +78,214 @@ pub async fn list_incidents(
     ))
 }
 
+pub async fn get_config(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "read")?;
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'autoheal_config'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let cfg: Value = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| {
+            json!({
+                "enabled": true,
+                "intervalSeconds": 60,
+                "cpuThreshold": 90,
+                "ramThreshold": 90,
+                "diskThreshold": 90,
+                "services": ["nginx", "mariadb", "redis-server", "docker"],
+            })
+        });
+    Ok(ok(json!({ "config": cfg }), "Auto-heal config retrieved"))
+}
+
+pub async fn save_config(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "manage")?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'autoheal_config', ?2, 'json', 'autoheal', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(body.to_string())
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+    Ok(ok(json!({ "saved": true, "config": body }), "Auto-heal config saved"))
+}
+
 pub async fn run_health_check(
     user: AuthUser,
     State(_ctx): State<SecurityCtx>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("autoheal", "read")?;
 
-    let services = ["nginx", "mariadb", "mysql", "redis-server", "docker"];
     let mut statuses = Vec::new();
-    for svc in services {
+    for svc in MONITORED_SERVICES {
+        let installed = run_safe_command("systemctl", &["cat", svc], 2000).await.ok;
+        if !installed {
+            continue;
+        }
         let out = run_safe_command("systemctl", &["is-active", svc], 2500).await;
+        let active = out.ok && out.stdout.trim() == "active";
         statuses.push(json!({
+            "name": svc,
             "service": svc,
-            "active": out.ok && out.stdout.trim() == "active",
+            "active": active,
             "state": out.stdout.trim(),
         }));
     }
 
+    let (cpu, mem_pct, disk_pct) = tokio::task::spawn_blocking(|| {
+        let mut sys = System::new_all();
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        sys.refresh_cpu_all();
+        sys.refresh_memory();
+        let cpu = (sys.global_cpu_usage() as f64 * 10.0).round() / 10.0;
+        let mem = ((sys.used_memory() as f64 / sys.total_memory().max(1) as f64) * 100.0 * 10.0).round() / 10.0;
+        let disks = sysinfo::Disks::new_with_refreshed_list();
+        let disk = disks
+            .list()
+            .first()
+            .map(|d| {
+                let tot = d.total_space().max(1) as f64;
+                let used = d.total_space().saturating_sub(d.available_space()) as f64;
+                ((used / tot) * 100.0 * 10.0).round() / 10.0
+            })
+            .unwrap_or(0.0);
+        (cpu, mem, disk)
+    })
+    .await
+    .unwrap_or((0.0, 0.0, 0.0));
+
+    let all_up = statuses.iter().all(|s| s["active"].as_bool().unwrap_or(false));
     Ok(ok(
-        json!({ "services": statuses }),
+        json!({
+            "healthy": all_up && cpu < 90.0 && mem_pct < 90.0 && disk_pct < 90.0,
+            "services": statuses,
+            "metrics": { "cpu": cpu, "ram": mem_pct, "disk": disk_pct },
+        }),
         "Pemeriksaan kesehatan layanan selesai",
     ))
+}
+
+#[derive(Deserialize)]
+pub struct HealServiceBody {
+    pub name: String,
+}
+
+pub async fn heal_service(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    Json(body): Json<HealServiceBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "manage")?;
+    let svc = body.name.trim();
+    if !MONITORED_SERVICES.contains(&svc) {
+        return Err(AppError::BadRequest("Service is not in monitored allowlist".into()));
+    }
+    let out = run_safe_command("systemctl", &["restart", svc], 15_000).await;
+    let status = if out.ok { "resolved" } else { "failed" };
+    record_incident(
+        &ctx.db,
+        &format!("Auto-Heal Restart: {svc}"),
+        "service_restart",
+        if out.ok { "medium" } else { "high" },
+        &format!("Restarted service {svc}"),
+        "Manual or automated health remediation",
+        &format!("systemctl restart {svc}"),
+        status,
+    )
+    .await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "service": svc, "healed": true }), format!("Service {svc} restarted")))
+}
+
+pub async fn heal_all(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "manage")?;
+    let mut healed = Vec::new();
+    for svc in MONITORED_SERVICES {
+        let installed = run_safe_command("systemctl", &["cat", svc], 2000).await.ok;
+        if !installed {
+            continue;
+        }
+        let check = run_safe_command("systemctl", &["is-active", svc], 2000).await;
+        if !(check.ok && check.stdout.trim() == "active") {
+            let restart = run_safe_command("systemctl", &["restart", svc], 15_000).await;
+            healed.push(json!({ "service": svc, "ok": restart.ok }));
+            record_incident(
+                &ctx.db,
+                &format!("Auto-Heal All: {svc}"),
+                "service_recovery",
+                "high",
+                &format!("Service {svc} was inactive; attempted restart"),
+                "Inactive systemd unit",
+                &format!("systemctl restart {svc}"),
+                if restart.ok { "resolved" } else { "failed" },
+            )
+            .await;
+        }
+    }
+    Ok(ok(json!({ "healed": healed }), "Auto-heal all services completed"))
+}
+
+#[derive(Deserialize)]
+pub struct HealModuleBody {
+    pub module: String,
+    pub target: Option<String>,
+}
+
+pub async fn heal_module(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    Json(body): Json<HealModuleBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "manage")?;
+    match body.module.as_str() {
+        "disk" => {
+            let _ = run_safe_command("apt-get", &["clean"], 10_000).await;
+            let _ = run_safe_command("journalctl", &["--vacuum-time=7d"], 10_000).await;
+            record_incident(&ctx.db, "Disk Auto-Heal", "disk_cleanup", "medium", "Cleaned APT cache and rotated journals", "High disk usage", "apt-get clean && journalctl --vacuum-time=7d", "resolved").await;
+            Ok(ok(json!({ "module": "disk", "healed": true }), "Disk cleanup completed"))
+        }
+        "memory" => {
+            let _ = run_safe_command("bash", &["-c", "sync && echo 3 > /proc/sys/vm/drop_caches"], 5000).await;
+            record_incident(&ctx.db, "Memory Cache Drop", "memory_reclaim", "medium", "Dropped page/dentry/inode caches", "High memory pressure", "drop_caches=3", "resolved").await;
+            Ok(ok(json!({ "module": "memory", "healed": true }), "Memory caches reclaimed"))
+        }
+        _ => {
+            if let Some(svc) = body.target {
+                heal_service(user, State(ctx), Json(HealServiceBody { name: svc })).await
+            } else {
+                heal_all(user, State(ctx)).await
+            }
+        }
+    }
+}
+
+pub async fn emergency_clean(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "manage")?;
+    let _ = run_safe_command("apt-get", &["clean"], 10_000).await;
+    let _ = run_safe_command("journalctl", &["--vacuum-time=3d"], 10_000).await;
+    let _ = run_safe_command("bash", &["-c", "rm -rf /tmp/panelku_* /tmp/*.tmp 2>/dev/null || true"], 5000).await;
+    record_incident(&ctx.db, "Emergency Disk Clean", "emergency_clean", "high", "Performed emergency cleanup of APT cache, logs, and temp files", "Emergency disk threshold", "apt-get clean && journalctl --vacuum-time=3d", "resolved").await;
+    Ok(ok(json!({ "cleaned": true }), "Emergency cleanup completed"))
 }

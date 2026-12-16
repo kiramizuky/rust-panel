@@ -35,11 +35,11 @@ where
         )
         .route(
             "/api/vulnerabilities/summary",
-            get(vulnerabilities::get_history),
+            get(vulnerabilities::get_summary),
         )
         .route(
             "/api/vulnerabilities/findings",
-            get(vulnerabilities::get_history),
+            get(vulnerabilities::get_findings),
         )
         .route(
             "/api/vulnerabilities/export",
@@ -76,27 +76,27 @@ where
         .route("/api/waf/honeypot", get(waf::list_honeypot_hits))
         .route("/api/waf/honeypot/hits", get(waf::list_honeypot_hits))
         .route("/api/waf/honeypot/clear", post(waf::clear_honeypot_hits))
-        .route("/api/waf/fail2ban/logs", get(waf::list_honeypot_hits))
+        .route("/api/waf/fail2ban/logs", get(waf::fail2ban_logs))
         .route("/api/waf/geo-block", post(waf::add_rule))
-        .route("/api/waf/crowdsec/status", get(waf::list_rules))
-        .route("/api/waf/crowdsec/decisions", get(waf::list_rules).post(waf::add_rule))
-        .route("/api/waf/crowdsec/decisions/{id}", delete(waf::delete_rule))
-        .route("/api/waf/crowdsec/sync", post(waf::list_rules))
+        .route("/api/waf/crowdsec/status", get(waf::crowdsec_status))
+        .route("/api/waf/crowdsec/decisions", get(waf::crowdsec_decisions).post(waf::crowdsec_add_decision))
+        .route("/api/waf/crowdsec/decisions/{id}", delete(waf::crowdsec_delete_decision))
+        .route("/api/waf/crowdsec/sync", post(waf::crowdsec_sync))
         .route("/api/waf/harden", post(hardening::apply_profile))
-        .route("/api/waf/security/scan", get(vulnerabilities::get_history).post(vulnerabilities::run_scan))
+        .route("/api/waf/security/scan", get(vulnerabilities::get_findings).post(vulnerabilities::run_scan))
         .route("/api/waf/security/fix", post(vulnerabilities::remediate))
         // Cluster Zero-Trust mTLS
         .route(
             "/api/cluster/nodes",
             get(cluster::list_nodes).post(cluster::add_node),
         )
-        .route("/api/cluster/fleet-summary", get(cluster::list_nodes))
-        .route("/api/cluster/k8s/summary", get(cluster::list_nodes))
-        .route("/api/cluster/pairing-token", post(cluster::init_mtls_ca))
+        .route("/api/cluster/fleet-summary", get(cluster::fleet_summary))
+        .route("/api/cluster/k8s/summary", get(cluster::k8s_summary))
+        .route("/api/cluster/pairing-token", post(cluster::create_pairing_token))
         .route("/api/cluster/exec", post(agent::exec))
         .route("/api/cluster/nodes/{id}", delete(cluster::remove_node))
-        .route("/api/cluster/nodes/{id}/metrics", get(cluster::list_nodes))
-        .route("/api/cluster/nodes/{id}/ping", post(cluster::list_nodes))
+        .route("/api/cluster/nodes/{id}/metrics", get(cluster::get_node_metrics))
+        .route("/api/cluster/nodes/{id}/ping", post(cluster::ping_node))
         .route("/api/cluster/nodes/{id}/cert", post(cluster::issue_node_cert))
         .route("/api/cluster/mtls", get(cluster::get_mtls_status))
         .route("/api/cluster/mtls/init", post(cluster::init_mtls_ca))
@@ -111,11 +111,11 @@ where
         .route("/api/autoheal/status", get(autoheal::run_health_check))
         .route("/api/autoheal/services", get(autoheal::run_health_check))
         .route("/api/autoheal/diagnose-all", post(autoheal::run_health_check))
-        .route("/api/autoheal/config", get(autoheal::list_incidents).post(autoheal::list_incidents))
-        .route("/api/autoheal/heal", post(autoheal::run_health_check))
-        .route("/api/autoheal/heal-all", post(autoheal::run_health_check))
-        .route("/api/autoheal/heal-module", post(autoheal::run_health_check))
-        .route("/api/autoheal/emergency-clean", post(autoheal::run_health_check))
+        .route("/api/autoheal/config", get(autoheal::get_config).post(autoheal::save_config))
+        .route("/api/autoheal/heal", post(autoheal::heal_service))
+        .route("/api/autoheal/heal-all", post(autoheal::heal_all))
+        .route("/api/autoheal/heal-module", post(autoheal::heal_module))
+        .route("/api/autoheal/emergency-clean", post(autoheal::emergency_clean))
         .route(
             "/api/autoheal/check",
             get(autoheal::run_health_check).post(autoheal::run_health_check),

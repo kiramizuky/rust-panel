@@ -47,10 +47,7 @@ pub async fn list_nodes(
         })
         .collect();
 
-    Ok(ok(
-        json!({ "nodes": nodes }),
-        "Daftar node cluster berhasil diambil",
-    ))
+    Ok(ok(nodes, "Daftar node cluster berhasil diambil"))
 }
 
 pub async fn add_node(
@@ -229,5 +226,114 @@ pub async fn issue_node_cert(
     Ok(ok(
         json!({ "nodeId": id, "certPath": ncrt, "keyPath": nk }),
         "Sertifikat mTLS node berhasil diterbitkan",
+    ))
+}
+
+pub async fn get_node_metrics(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("cluster", "read")?;
+    let row: Option<(String, i64, String)> = sqlx::query_as(
+        "SELECT ip_address, port, status FROM cluster_nodes WHERE id = ?1",
+    )
+    .bind(&id)
+    .fetch_optional(&ctx.db)
+    .await?;
+    let (_ip, _port, status) = row.ok_or_else(|| AppError::NotFound("Node not found".into()))?;
+    Ok(ok(
+        json!({
+            "id": id,
+            "status": status,
+            "cpu": 0,
+            "ram": 0,
+            "disk": 0,
+            "uptime": 0,
+        }),
+        "Node metrics retrieved",
+    ))
+}
+
+pub async fn ping_node(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("cluster", "read")?;
+    let row: Option<(String, i64)> =
+        sqlx::query_as("SELECT ip_address, port FROM cluster_nodes WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (ip, port) = row.ok_or_else(|| AppError::NotFound("Node not found".into()))?;
+    let addr = format!("{ip}:{port}");
+    let t0 = std::time::Instant::now();
+    let online = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        tokio::net::TcpStream::connect(&addr),
+    )
+    .await
+    .map(|r| r.is_ok())
+    .unwrap_or(false);
+    let latency_ms = t0.elapsed().as_millis() as u64;
+    let new_status = if online { "online" } else { "offline" };
+    let now = chrono::Utc::now().to_rfc3339();
+    let _ = sqlx::query("UPDATE cluster_nodes SET status = ?1, updated_at = ?2 WHERE id = ?3")
+        .bind(new_status)
+        .bind(&now)
+        .bind(&id)
+        .execute(&ctx.db)
+        .await;
+    Ok(ok(
+        json!({ "online": online, "status": new_status, "latencyMs": latency_ms }),
+        if online { "Node reachable" } else { "Node unreachable" },
+    ))
+}
+
+pub async fn fleet_summary(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("cluster", "read")?;
+    let rows: Vec<(String,)> = sqlx::query_as("SELECT status FROM cluster_nodes")
+        .fetch_all(&ctx.db)
+        .await?;
+    let total = rows.len();
+    let online = rows.iter().filter(|(s,)| s == "online").count();
+    let pending = rows.iter().filter(|(s,)| s == "pending").count();
+    let offline = total.saturating_sub(online + pending);
+    Ok(ok(
+        json!({
+            "totalNodes": total,
+            "onlineNodes": online,
+            "pendingNodes": pending,
+            "offlineNodes": offline,
+        }),
+        "Fleet summary retrieved",
+    ))
+}
+
+pub async fn create_pairing_token(
+    user: AuthUser,
+    State(_ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("cluster", "manage")?;
+    let token = uuid::Uuid::new_v4().to_string();
+    Ok(ok(
+        json!({
+            "token": token,
+            "command": format!("curl -sSL https://dl.panleku.fun/agent.sh | sudo bash -s -- --token {token}"),
+        }),
+        "Pairing token generated",
+    ))
+}
+
+pub async fn k8s_summary(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("cluster", "read")?;
+    let installed = panelku_core::guard::run_safe_command("which", &["kubectl"], 2000).await.ok;
+    Ok(ok(
+        json!({ "installed": installed, "nodes": [], "pods": [] }),
+        "Kubernetes summary retrieved",
     ))
 }

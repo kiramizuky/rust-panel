@@ -75,7 +75,25 @@ pub async fn run_scan(
                 "cvss": 7.5,
                 "component": "OpenSSH Server",
                 "remediable": true,
+                "remediation": "Set `PermitRootLogin prohibit-password` in /etc/ssh/sshd_config and reload sshd.",
                 "description": "Login root langsung via SSH diizinkan di /etc/ssh/sshd_config.",
+            }));
+        }
+        let pw_auth_yes = sshd.lines().any(|l| {
+            let t = l.trim();
+            !t.starts_with('#') && t.eq_ignore_ascii_case("PasswordAuthentication yes")
+        });
+        if pw_auth_yes {
+            score -= 10;
+            findings.push(json!({
+                "id": "ssh_password_auth",
+                "title": "SSH Password Authentication Enabled",
+                "severity": "medium",
+                "cvss": 5.8,
+                "component": "OpenSSH Server",
+                "remediable": true,
+                "remediation": "Disable PasswordAuthentication in /etc/ssh/sshd_config once SSH keys are configured.",
+                "description": "Autentikasi password SSH aktif; rentan terhadap brute-force jika tidak dibatasi key-only.",
             }));
         }
     }
@@ -161,8 +179,100 @@ pub async fn run_scan(
             "cvss": 6.1,
             "component": "Malware / File Scanner",
             "remediable": false,
+            "remediation": "Inspect listed binaries/scripts in /tmp and /dev/shm and remove unauthorized executables.",
             "description": format!("File executable terdeteksi di direktori sementara: {}", sample.join(", ")),
         }));
+    }
+
+    // 7. Kernel SYN Cookies & ASLR check
+    let syncookies = run_safe_command("sysctl", &["-n", "net.ipv4.tcp_syncookies"], 2000).await;
+    if syncookies.ok && syncookies.stdout.trim() != "1" {
+        score -= 5;
+        findings.push(json!({
+            "id": "kernel_syncookies",
+            "title": "TCP SYN Cookies Disabled",
+            "severity": "medium",
+            "cvss": 5.0,
+            "component": "Linux Kernel sysctl",
+            "remediable": true,
+            "remediation": "sysctl -w net.ipv4.tcp_syncookies=1",
+            "description": "Proteksi SYN flood (net.ipv4.tcp_syncookies) tidak aktif.",
+        }));
+    }
+    let aslr = run_safe_command("sysctl", &["-n", "kernel.randomize_va_space"], 2000).await;
+    if aslr.ok && aslr.stdout.trim() != "2" {
+        score -= 10;
+        findings.push(json!({
+            "id": "kernel_aslr",
+            "title": "Full ASLR Disabled (kernel.randomize_va_space != 2)",
+            "severity": "high",
+            "cvss": 7.0,
+            "component": "Linux Kernel sysctl",
+            "remediable": true,
+            "remediation": "sysctl -w kernel.randomize_va_space=2",
+            "description": "Address Space Layout Randomization penuh tidak aktif.",
+        }));
+    }
+
+    // 8. Unattended Security Updates check
+    let auto_upg = tokio::fs::read_to_string("/etc/apt/apt.conf.d/20auto-upgrades")
+        .await
+        .unwrap_or_default();
+    if !auto_upg.contains("\"1\"") {
+        score -= 5;
+        findings.push(json!({
+            "id": "auto_updates_disabled",
+            "title": "Automatic Security Updates Not Enabled",
+            "severity": "low",
+            "cvss": 3.7,
+            "component": "APT Package Manager",
+            "remediable": true,
+            "remediation": "Enable Auto-Update in System -> Package Manager or /etc/apt/apt.conf.d/20auto-upgrades.",
+            "description": "Pembaruan keamanan otomatis APT belum diaktifkan.",
+        }));
+    }
+
+    // 9. Publicly Exposed Database / Redis Ports Check (0.0.0.0:3306, 5432, 6379, 27017)
+    let ss_out = run_safe_command("ss", &["-tuln"], 3000).await;
+    if ss_out.ok {
+        let risky_ports = [("3306", "MySQL/MariaDB"), ("5432", "PostgreSQL"), ("6379", "Redis"), ("27017", "MongoDB")];
+        for (port, svc_name) in risky_ports {
+            let exposed = ss_out.stdout.lines().any(|l| {
+                (l.contains(&format!("0.0.0.0:{port}")) || l.contains(&format!("*:{port}")) || l.contains(&format!("[::]:{port}")))
+            });
+            if exposed {
+                score -= 10;
+                findings.push(json!({
+                    "id": format!("exposed_port_{port}"),
+                    "title": format!("{svc_name} Port {port} Listening on All Interfaces"),
+                    "severity": "medium",
+                    "cvss": 6.5,
+                    "component": format!("{svc_name} Network Binding"),
+                    "remediable": false,
+                    "remediation": format!("Bind {svc_name} to 127.0.0.1 or restrict port {port} via UFW/nftables."),
+                    "description": format!("Port {port} ({svc_name}) terbuka di seluruh interface publik (0.0.0.0 / ::)."),
+                }));
+            }
+        }
+    }
+
+    // 10. Pending OS Security Updates count
+    let apt_list = run_safe_command("apt", &["list", "--upgradable"], 8000).await;
+    if apt_list.ok {
+        let upg_count = apt_list.stdout.lines().filter(|l| l.contains("[upgradable")).count();
+        if upg_count > 0 {
+            score -= 5;
+            findings.push(json!({
+                "id": "os_packages_outdated",
+                "title": format!("{upg_count} OS Packages Have Pending Updates"),
+                "severity": "low",
+                "cvss": 4.0,
+                "component": "OS Packages (APT)",
+                "remediable": true,
+                "remediation": "Run `apt-get update && apt-get upgrade -y` or use System -> Upgrade.",
+                "description": format!("Terdapat {upg_count} paket sistem operasi yang belum diperbarui."),
+            }));
+        }
     }
 
     let final_score = score.max(0);
@@ -229,6 +339,133 @@ pub async fn get_history(
     ))
 }
 
+#[derive(Deserialize)]
+pub struct FindingsQuery {
+    pub severity: Option<String>,
+    pub search: Option<String>,
+}
+
+fn score_rating(score: i64) -> Value {
+    if score >= 90 {
+        json!({ "grade": "A", "label": "Secure", "color": "#10b981" })
+    } else if score >= 75 {
+        json!({ "grade": "B", "label": "Good", "color": "#3b82f6" })
+    } else if score >= 60 {
+        json!({ "grade": "C", "label": "Fair", "color": "#f59e0b" })
+    } else {
+        json!({ "grade": "D", "label": "At Risk", "color": "#ef4444" })
+    }
+}
+
+pub async fn get_summary(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("vulnerabilities", "read")?;
+    let row: Option<(i64, String, String, String)> = sqlx::query_as(
+        "SELECT score, summary, findings, created_at FROM security_scans ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_optional(&ctx.db)
+    .await?;
+
+    if let Some((score, summary_str, findings_str, created_at)) = row {
+        let summary: Value = serde_json::from_str(&summary_str).unwrap_or_else(|_| json!({}));
+        let findings: Vec<Value> = serde_json::from_str(&findings_str).unwrap_or_default();
+        return Ok(ok(
+            json!({
+                "score": score,
+                "rating": score_rating(score),
+                "lastScan": {
+                    "completedAt": created_at,
+                    "totalFindings": findings.len(),
+                },
+                "counts": {
+                    "critical": findings.iter().filter(|f| f["severity"] == "critical").count(),
+                    "high": summary["high"].as_u64().unwrap_or(0),
+                    "medium": summary["medium"].as_u64().unwrap_or(0),
+                    "low": summary["low"].as_u64().unwrap_or(0),
+                },
+            }),
+            "Vulnerability summary retrieved",
+        ));
+    }
+
+    Ok(ok(
+        json!({
+            "score": 100,
+            "rating": score_rating(100),
+            "lastScan": Value::Null,
+            "counts": { "critical": 0, "high": 0, "medium": 0, "low": 0 },
+        }),
+        "No scans yet",
+    ))
+}
+
+pub async fn get_findings(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    axum::extract::Query(q): axum::extract::Query<FindingsQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("vulnerabilities", "read")?;
+    let row: Option<(i64, String)> = sqlx::query_as(
+        "SELECT score, findings FROM security_scans ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_optional(&ctx.db)
+    .await?;
+
+    let ignored_rows: Vec<(String,)> =
+        sqlx::query_as("SELECT key FROM settings WHERE key LIKE 'vuln_ignored_%'")
+            .fetch_all(&ctx.db)
+            .await
+            .unwrap_or_default();
+    let ignored: std::collections::HashSet<String> = ignored_rows
+        .into_iter()
+        .map(|(k,)| k.trim_start_matches("vuln_ignored_").to_string())
+        .collect();
+
+    let (score, mut findings) = match row {
+        Some((s, f_str)) => (
+            s,
+            serde_json::from_str::<Vec<Value>>(&f_str).unwrap_or_default(),
+        ),
+        None => (100, Vec::new()),
+    };
+
+    findings.retain(|f| {
+        let fid = f["id"].as_str().unwrap_or("");
+        if ignored.contains(fid) {
+            return false;
+        }
+        if let Some(ref sev) = q.severity {
+            let s = sev.trim().to_lowercase();
+            if !s.is_empty() && s != "all" && f["severity"].as_str().unwrap_or("") != s {
+                return false;
+            }
+        }
+        if let Some(ref term) = q.search {
+            let t = term.trim().to_lowercase();
+            if !t.is_empty() {
+                let hay = format!(
+                    "{} {} {}",
+                    f["title"].as_str().unwrap_or(""),
+                    f["component"].as_str().unwrap_or(""),
+                    f["description"].as_str().unwrap_or("")
+                )
+                .to_lowercase();
+                if !hay.contains(&t) {
+                    return false;
+                }
+            }
+        }
+        true
+    });
+
+    Ok(ok(
+        json!({ "findings": findings, "total": findings.len(), "score": score }),
+        "Vulnerability findings retrieved",
+    ))
+}
+
 pub async fn remediate(
     user: AuthUser,
     State(ctx): State<SecurityCtx>,
@@ -261,6 +498,26 @@ pub async fn remediate(
         "kernel_suid_dumpable" => (
             "Hardening fs.suid_dumpable=0",
             "sysctl -w fs.suid_dumpable=0 && (grep -q '^fs.suid_dumpable' /etc/sysctl.conf && sed -i 's/^fs.suid_dumpable.*/fs.suid_dumpable = 0/' /etc/sysctl.conf || echo 'fs.suid_dumpable = 0' >> /etc/sysctl.conf)",
+        ),
+        "ssh_password_auth" => (
+            "Disable SSH PasswordAuthentication",
+            "sed -i 's/^PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config && sshd -t && (systemctl reload ssh || systemctl reload sshd)",
+        ),
+        "kernel_syncookies" => (
+            "Enable net.ipv4.tcp_syncookies=1",
+            "sysctl -w net.ipv4.tcp_syncookies=1",
+        ),
+        "kernel_aslr" => (
+            "Enable full ASLR (randomize_va_space=2)",
+            "sysctl -w kernel.randomize_va_space=2",
+        ),
+        "auto_updates_disabled" => (
+            "Enable APT Unattended Security Updates",
+            "printf 'APT::Periodic::Update-Package-Lists \"1\";\\nAPT::Periodic::Unattended-Upgrade \"1\";\\n' > /etc/apt/apt.conf.d/20auto-upgrades",
+        ),
+        "os_packages_outdated" => (
+            "Upgrade Outdated OS Packages",
+            "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y",
         ),
         _ => return Err(AppError::BadRequest("ID temuan remediasi tidak dikenal".into())),
     };
