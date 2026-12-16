@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::{
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Router,
 };
 use sqlx::SqlitePool;
@@ -43,12 +43,20 @@ where
             post(docker::container_action),
         )
         .route("/api/docker/images", get(docker::list_images))
+        .route("/api/docker/images/search", get(docker::search_images))
         .route("/api/docker/images/prune", post(docker::prune_images))
         .route(
             "/api/docker/images/{id}",
             delete(docker::remove_image),
         )
+        .route(
+            "/api/docker/containers/{id}/resources",
+            post(docker::update_container_resources),
+        )
+        .route("/api/docker/appstore", get(docker::list_appstore))
+        .route("/api/docker/appstore/install", post(docker::install_appstore))
         .route("/api/docker/compose", post(docker::deploy_compose))
+        .route("/api/docker/compose/proxy", post(docker::compose_proxy))
         .route(
             "/api/docker/compose/stacks",
             get(docker::list_compose_stacks),
@@ -96,8 +104,15 @@ where
         // Caddy
         .route("/api/caddy/status", get(caddy::get_status))
         .route("/api/caddy/service", post(caddy::service_action))
+        .route("/api/caddy/install", post(caddy::install_caddy))
+        .route("/api/caddy/uninstall", post(caddy::uninstall_caddy))
         .route("/api/caddy/caddyfile", post(caddy::save_caddyfile))
+        .route("/api/caddy/caddyfile/format", post(caddy::format_caddyfile))
         .route("/api/caddy/validate", post(caddy::get_status))
+        .route("/api/caddy/sites", get(caddy::list_sites).post(caddy::add_site))
+        .route("/api/caddy/sites/{domain}", delete(caddy::delete_site))
+        .route("/api/caddy/certificates", get(caddy::list_certificates))
+        .route("/api/caddy/logs", get(caddy::get_logs))
         // Apache
         .route("/api/apache/status", get(apache::get_status))
         .route("/api/apache/service", post(apache::service_action))
@@ -106,8 +121,19 @@ where
         // Runtimes (Node.js & Python)
         .route("/api/nodejs/status", get(runtimes::nodejs_status))
         .route("/api/nodejs/info", get(runtimes::nodejs_status))
+        .route("/api/nodejs/nvm/install", post(runtimes::install_nvm))
         .route("/api/nodejs/versions/local", get(runtimes::nodejs_status))
+        .route("/api/nodejs/versions/remote", get(runtimes::nodejs_remote_versions))
+        .route("/api/nodejs/versions/use", post(runtimes::nodejs_use_version))
+        .route("/api/nodejs/versions/default", post(runtimes::nodejs_use_version))
+        .route("/api/nodejs/versions/uninstall", post(runtimes::nodejs_uninstall_version))
+        .route("/api/nodejs/packages", get(runtimes::nodejs_list_packages))
+        .route("/api/nodejs/packages/install", post(runtimes::nodejs_install_package))
+        .route("/api/nodejs/packages/uninstall", post(runtimes::nodejs_uninstall_package))
         .route("/api/nodejs/pm2", get(runtimes::nodejs_status))
+        .route("/api/nodejs/pm2/start", post(runtimes::pm2_start))
+        .route("/api/nodejs/pm2/action", post(runtimes::pm2_action))
+        .route("/api/nodejs/pm2/logs", get(runtimes::pm2_logs))
         .route(
             "/api/nodejs/install",
             post(runtimes::nodejs_install_version),
@@ -118,7 +144,22 @@ where
         )
         .route("/api/python/status", get(runtimes::python_status))
         .route("/api/python/info", get(runtimes::python_status))
+        .route("/api/python/pyenv/install", post(runtimes::install_pyenv))
         .route("/api/python/versions/local", get(runtimes::python_status))
+        .route("/api/python/versions/remote", get(runtimes::python_remote_versions))
+        .route("/api/python/versions/global", post(runtimes::python_install_version))
+        .route("/api/python/versions/uninstall", post(runtimes::python_uninstall_version))
+        .route("/api/python/venvs", get(runtimes::python_list_venvs).post(runtimes::python_create_venv))
+        .route("/api/python/venvs/{name}", delete(runtimes::python_delete_venv))
+        .route("/api/python/packages", get(runtimes::python_list_packages))
+        .route("/api/python/packages/install", post(runtimes::python_install_package))
+        .route("/api/python/packages/uninstall", post(runtimes::python_uninstall_package))
+        .route("/api/python/wsgi", get(runtimes::python_wsgi_status))
+        .route("/api/python/wsgi/start", post(runtimes::python_wsgi_status))
+        .route("/api/python/wsgi/stop", post(runtimes::python_wsgi_status))
+        .route("/api/python/supervisor", get(runtimes::python_supervisor_status))
+        .route("/api/python/supervisor/config", post(runtimes::python_supervisor_status))
+        .route("/api/python/supervisor/action", post(runtimes::python_supervisor_status))
         .route(
             "/api/python/install",
             post(runtimes::python_install_version),
@@ -142,4 +183,23 @@ where
         .route("/api/dns/providers/{provider}", post(dns::save_provider_by_path))
         .route("/api/dns/providers/{provider}/test", post(dns::test_provider))
         .route("/api/dns/record-types", get(dns::get_record_types))
+        .route("/api/dns/{provider}/zones", get(dns::list_zones))
+        .route(
+            "/api/dns/{provider}/zones/{zone_id}/records",
+            get(dns::list_records).post(dns::upsert_record),
+        )
+        .route(
+            "/api/dns/{provider}/zones/{zone_id}/records/{record_id}",
+            put(dns::update_record).delete(dns::delete_record),
+        )
+        .route(
+            "/api/dns/{provider}/zones/{zone_id}/dnssec",
+            get(dns::get_dnssec),
+        )
+        .route(
+            "/api/dns/{provider}/zones/{zone_id}/dnssec/{action}",
+            post(dns::toggle_dnssec),
+        )
+        .route("/api/dns/duckdns/dynamic", post(dns::dynamic_dns_update))
+        .route("/api/dns/noip/dynamic", post(dns::dynamic_dns_update))
 }

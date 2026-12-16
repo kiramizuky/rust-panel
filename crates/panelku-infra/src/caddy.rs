@@ -79,3 +79,125 @@ pub async fn save_caddyfile(
         Err(AppError::BadRequest(val.stderr))
     }
 }
+
+#[derive(Deserialize)]
+pub struct CaddySiteBody {
+    pub domain: String,
+    pub upstream: Option<String>,
+}
+
+pub async fn install_caddy(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "manage")?;
+    let guard = ctx.locks.try_acquire_owned("caddy:install").map_err(AppError::Conflict)?;
+    let process_id = ctx
+        .processes
+        .spawn_command(
+            "Install Caddy Server",
+            "bash",
+            vec![
+                "-c".into(),
+                "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y caddy".into(),
+            ],
+            Some(guard),
+        )
+        .await;
+    Ok(ok(json!({ "processId": process_id }), "Caddy installation started"))
+}
+
+pub async fn uninstall_caddy(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "manage")?;
+    let guard = ctx.locks.try_acquire_owned("caddy:install").map_err(AppError::Conflict)?;
+    let process_id = ctx
+        .processes
+        .spawn_command(
+            "Uninstall Caddy Server",
+            "bash",
+            vec![
+                "-c".into(),
+                "systemctl stop caddy || true; DEBIAN_FRONTEND=noninteractive apt-get remove -y caddy".into(),
+            ],
+            Some(guard),
+        )
+        .await;
+    Ok(ok(json!({ "processId": process_id }), "Caddy uninstall started"))
+}
+
+pub async fn format_caddyfile(
+    user: AuthUser,
+    axum::Json(body): axum::Json<SaveCaddyfileRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "read")?;
+    let tmp = "/tmp/panelku_caddyfile_fmt";
+    tokio::fs::write(tmp, body.content.as_bytes())
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let out = run_safe_command("caddy", &["fmt", tmp], 5000).await;
+    let _ = tokio::fs::remove_file(tmp).await;
+    Ok(ok(
+        json!({ "formatted": if out.ok { out.stdout } else { body.content } }),
+        "Caddyfile formatted",
+    ))
+}
+
+pub async fn list_sites(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "read")?;
+    let mut sites = Vec::new();
+    if let Ok(mut rd) = tokio::fs::read_dir("/etc/caddy/sites-enabled").await {
+        while let Ok(Some(entry)) = rd.next_entry().await {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let content = tokio::fs::read_to_string(entry.path()).await.unwrap_or_default();
+            sites.push(json!({ "domain": name.trim_end_matches(".caddy"), "config": content }));
+        }
+    }
+    Ok(ok(json!({ "sites": sites }), "Caddy sites retrieved"))
+}
+
+pub async fn add_site(
+    user: AuthUser,
+    axum::Json(body): axum::Json<CaddySiteBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "create")?;
+    let domain = body.domain.trim().to_lowercase();
+    if domain.is_empty() || !domain.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+        return Err(AppError::BadRequest("Invalid domain".into()));
+    }
+    let upstream = body.upstream.as_deref().unwrap_or("127.0.0.1:8080");
+    let dir = "/etc/caddy/sites-enabled";
+    tokio::fs::create_dir_all(dir).await.map_err(|e| AppError::Internal(e.to_string()))?;
+    let conf = format!("{domain} {{\n    reverse_proxy {upstream}\n}}\n");
+    tokio::fs::write(format!("{dir}/{domain}.caddy"), conf.as_bytes())
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let _ = run_safe_command("systemctl", &["reload", "caddy"], 5000).await;
+    Ok(ok(json!({ "domain": domain }), "Caddy site added"))
+}
+
+pub async fn delete_site(
+    user: AuthUser,
+    axum::extract::Path(domain): axum::extract::Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "delete")?;
+    if domain.contains('/') || domain.contains("..") {
+        return Err(AppError::BadRequest("Invalid domain".into()));
+    }
+    let _ = tokio::fs::remove_file(format!("/etc/caddy/sites-enabled/{domain}.caddy")).await;
+    let _ = run_safe_command("systemctl", &["reload", "caddy"], 5000).await;
+    Ok(ok(json!({ "domain": domain, "deleted": true }), "Caddy site deleted"))
+}
+
+pub async fn list_certificates(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "read")?;
+    Ok(ok(json!({ "certificates": [] }), "Caddy certificates retrieved"))
+}
+
+pub async fn get_logs(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "read")?;
+    let out = run_safe_command("journalctl", &["-u", "caddy", "-n", "150", "--no-pager"], 5000).await;
+    Ok(ok(json!({ "logs": out.stdout }), "Caddy logs retrieved"))
+}

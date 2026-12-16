@@ -291,3 +291,143 @@ pub async fn get_compose_stack_logs(
     let out = run_safe_command("docker", &["compose", "-p", &name, "logs", "--tail", "200"], 10_000).await;
     Ok(ok(json!({ "stack": name, "logs": out.stdout }), "Stack logs retrieved"))
 }
+
+#[derive(Deserialize)]
+pub struct ImageSearchQuery {
+    pub q: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContainerResourcesBody {
+    pub cpus: Option<String>,
+    pub memory: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppStoreInstallBody {
+    pub id: String,
+    pub project_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComposeProxyBody {
+    pub domain: String,
+    pub port: u16,
+}
+
+pub async fn search_images(
+    user: AuthUser,
+    axum::extract::Query(query): axum::extract::Query<ImageSearchQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "read")?;
+    let term = query.q.trim();
+    if term.is_empty() || term.len() > 64 || term.contains(char::is_whitespace) {
+        return Err(AppError::BadRequest("Invalid search term".into()));
+    }
+    let out = run_safe_command("docker", &["search", "--limit", "20", "--format", "{{json .}}", term], 10_000).await;
+    let results: Vec<serde_json::Value> = if out.ok {
+        out.stdout.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    } else {
+        Vec::new()
+    };
+    Ok(ok(json!({ "results": results }), "Image search completed"))
+}
+
+pub async fn update_container_resources(
+    user: AuthUser,
+    Path(id): Path<String>,
+    axum::Json(body): axum::Json<ContainerResourcesBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "execute")?;
+    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return Err(AppError::BadRequest("Invalid container id".into()));
+    }
+    let mut args: Vec<String> = vec!["update".into()];
+    if let Some(cpus) = &body.cpus {
+        if !cpus.trim().is_empty() {
+            args.push("--cpus".into());
+            args.push(cpus.trim().to_string());
+        }
+    }
+    if let Some(mem) = &body.memory {
+        if !mem.trim().is_empty() {
+            args.push("--memory".into());
+            args.push(mem.trim().to_string());
+        }
+    }
+    args.push(id.clone());
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = run_safe_command("docker", &arg_refs, 10_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "id": id, "updated": true }), "Container resources updated"))
+}
+
+pub async fn list_appstore(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "read")?;
+    Ok(ok(
+        json!({
+            "apps": [
+                { "id": "portainer", "name": "Portainer CE", "image": "portainer/portainer-ce:latest", "port": 9443, "category": "management" },
+                { "id": "uptime-kuma", "name": "Uptime Kuma", "image": "louislam/uptime-kuma:1", "port": 3001, "category": "monitoring" },
+                { "id": "gitea", "name": "Gitea", "image": "gitea/gitea:latest", "port": 3000, "category": "devtools" },
+                { "id": "minio", "name": "MinIO S3", "image": "minio/minio:latest", "port": 9001, "category": "storage" },
+                { "id": "vaultwarden", "name": "Vaultwarden", "image": "vaultwarden/server:latest", "port": 8080, "category": "security" }
+            ]
+        }),
+        "Docker App Store catalog retrieved",
+    ))
+}
+
+pub async fn install_appstore(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    axum::Json(body): axum::Json<AppStoreInstallBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "execute")?;
+    let (image, port) = match body.id.as_str() {
+        "portainer" => ("portainer/portainer-ce:latest", 9443),
+        "uptime-kuma" => ("louislam/uptime-kuma:1", 3001),
+        "gitea" => ("gitea/gitea:latest", 3000),
+        "minio" => ("minio/minio:latest", 9001),
+        "vaultwarden" => ("vaultwarden/server:latest", 8080),
+        _ => return Err(AppError::NotFound("App not found in store".into())),
+    };
+    let project = body.project_name.unwrap_or_else(|| body.id.clone());
+    let yaml = format!(
+        "services:\n  {project}:\n    image: {image}\n    restart: unless-stopped\n    ports:\n      - \"{port}:{port}\"\n"
+    );
+    deploy_compose(
+        State(ctx),
+        user,
+        axum::Json(DeployComposeRequest { project_name: project, yaml }),
+    )
+    .await
+}
+
+pub async fn compose_proxy(
+    user: AuthUser,
+    axum::Json(body): axum::Json<ComposeProxyBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "create")?;
+    let domain = body.domain.trim().to_lowercase();
+    if domain.is_empty() || !domain.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+        return Err(AppError::BadRequest("Invalid domain".into()));
+    }
+    let conf = format!(
+        "server {{\n    listen 80;\n    server_name {domain};\n    location / {{\n        proxy_pass http://127.0.0.1:{};\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n    }}\n}}\n",
+        body.port
+    );
+    let path = format!("/etc/nginx/sites-available/{domain}.conf");
+    tokio::fs::write(&path, conf.as_bytes())
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let _ = run_safe_command("ln", &["-sf", &path, &format!("/etc/nginx/sites-enabled/{domain}.conf")], 3000).await;
+    let _ = run_safe_command("nginx", &["-t"], 5000).await;
+    let _ = run_safe_command("systemctl", &["reload", "nginx"], 5000).await;
+    Ok(ok(json!({ "domain": domain, "port": body.port }), "Reverse proxy configured"))
+}
