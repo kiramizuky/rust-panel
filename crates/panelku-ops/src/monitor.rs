@@ -21,11 +21,20 @@ pub async fn get_stats(user: AuthUser) -> Result<impl IntoResponse, AppError> {
             .list()
             .iter()
             .map(|d| {
+                let total = d.total_space();
+                let avail = d.available_space();
+                let used = total.saturating_sub(avail);
+                let used_pct = if total > 0 { (used as f64 / total as f64) * 100.0 } else { 0.0 };
                 json!({
                     "name": d.name().to_string_lossy(),
+                    "fs": d.name().to_string_lossy(),
                     "mount": d.mount_point().to_string_lossy(),
-                    "totalBytes": d.total_space(),
-                    "availableBytes": d.available_space(),
+                    "totalBytes": total,
+                    "availableBytes": avail,
+                    "total": total,
+                    "used": used,
+                    "available": avail,
+                    "usedPercent": used_pct,
                 })
             })
             .collect();
@@ -38,18 +47,26 @@ pub async fn get_stats(user: AuthUser) -> Result<impl IntoResponse, AppError> {
             tx_bytes += net.total_transmitted();
         }
 
+        let cores = sys.cpus().len();
         json!({
+            "cpu": {
+                "usage": cpu_usage,
+                "cores": cores,
+            },
             "cpuPercent": cpu_usage,
-            "cpuCores": sys.cpus().len(),
+            "cpuCores": cores,
             "memory": {
                 "total": total_mem,
                 "used": used_mem,
                 "percent": if total_mem > 0 { (used_mem as f64 / total_mem as f64) * 100.0 } else { 0.0 }
             },
             "loadAvg": [load.one, load.five, load.fifteen],
+            "loadavg": [load.one, load.five, load.fifteen],
             "uptimeSeconds": System::uptime(),
+            "uptime": System::uptime(),
             "hostname": System::host_name(),
             "os": System::long_os_version(),
+            "disk": disks,
             "disks": disks,
             "network": { "rxBytes": rx_bytes, "txBytes": tx_bytes }
         })

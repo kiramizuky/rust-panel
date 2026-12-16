@@ -47,8 +47,13 @@ where
         .route("/api/dashboard/info", get(monitor::get_dashboard))
         .route("/api/dashboard/metrics", get(monitor::get_stats))
         .route("/api/monitor", get(monitor::get_stats))
+        .route("/api/monitor/current", get(monitor::get_stats))
+        .route("/api/monitor/metrics", get(monitor::get_stats))
+        .route("/api/monitor/sysinfo", get(monitor::get_stats))
         .route("/api/monitor/stats", get(monitor::get_stats))
         .route("/api/monitor/system", get(monitor::get_stats))
+        .route("/api/monitor/disk", get(monitor::get_stats))
+        .route("/api/monitor/network", get(monitor::get_stats))
         .route("/api/monitor/history", get(monitor::get_history))
         .route("/api/monitor/processes", get(monitor::get_processes))
         // System Services
@@ -58,6 +63,8 @@ where
         .route("/api/system/services/{service}/logs", get(system::get_service_logs))
         .route("/api/system/sysctl", get(system::get_sysctl))
         .route("/api/system/panel/version", get(system::get_panel_version))
+        .route("/api/system/panel/check-update", get(system::check_panel_update))
+        .route("/api/system/check-install", get(system::check_install))
         .route("/api/system/locale", get(system::get_locale))
         // Terminal PTY
         .route(

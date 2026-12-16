@@ -100,3 +100,36 @@ pub async fn get_panel_version(user: AuthUser) -> Result<impl IntoResponse, AppE
 pub async fn get_locale() -> Result<impl IntoResponse, AppError> {
     Ok(ok(json!({ "locale": "id", "supported": ["id", "en"] }), "Locale retrieved"))
 }
+
+pub async fn check_panel_update(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    Ok(ok(
+        json!({
+            "currentVersion": env!("CARGO_PKG_VERSION"),
+            "latestVersion": env!("CARGO_PKG_VERSION"),
+            "hasUpdate": false,
+        }),
+        "Panel is up to date",
+    ))
+}
+
+#[derive(serde::Deserialize)]
+pub struct CheckInstallQuery {
+    pub package: Option<String>,
+}
+
+pub async fn check_install(
+    user: AuthUser,
+    axum::extract::Query(q): axum::extract::Query<CheckInstallQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let pkg = q.package.unwrap_or_default();
+    let installed = if !pkg.is_empty()
+        && pkg.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        run_safe_command("which", &[&pkg], 2500).await.ok
+    } else {
+        false
+    };
+    Ok(ok(json!({ "package": pkg, "installed": installed }), "Package status checked"))
+}

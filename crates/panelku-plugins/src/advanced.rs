@@ -44,6 +44,20 @@ pub async fn analytics_overview(
     ))
 }
 
+pub async fn analytics_services(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("analytics", "read")?;
+    let mut services = Vec::new();
+    for svc in ["nginx", "caddy", "apache2", "mariadb", "mysql", "postgresql", "redis-server", "docker", "ssh"] {
+        let out = panelku_core::guard::run_safe_command("systemctl", &["is-active", svc], 2000).await;
+        services.push(json!({
+            "name": svc,
+            "active": out.ok && out.stdout.trim() == "active",
+            "status": out.stdout.trim(),
+        }));
+    }
+    Ok(ok(json!({ "services": services }), "Analytics services retrieved"))
+}
+
 pub async fn list_tasks(
     user: AuthUser,
     State(ctx): State<PluginsCtx>,

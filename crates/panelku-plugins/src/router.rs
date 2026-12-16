@@ -64,6 +64,7 @@ where
         .route("/api/settings/changelog", get(settings::get_changelog))
         // Analytics, Tasks, AI, AI-Repair, API Docs
         .route("/api/analytics/overview", get(advanced::analytics_overview))
+        .route("/api/analytics/services", get(advanced::analytics_services))
         .route("/api/analytics/metrics/history", get(advanced::analytics_overview))
         .route("/api/analytics/metrics/realtime", get(advanced::analytics_overview))
         .route("/api/tasks", get(advanced::list_tasks))
