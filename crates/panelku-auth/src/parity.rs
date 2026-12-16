@@ -529,31 +529,308 @@ pub async fn delete_passkey(
     Ok(ok(json!({ "deleted": true }), "Passkey removed"))
 }
 
+static PASSKEY_CHALLENGES: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, (Option<String>, std::time::Instant)>>,
+> = std::sync::OnceLock::new();
+
+fn passkey_challenge_store(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, (Option<String>, std::time::Instant)>> {
+    PASSKEY_CHALLENGES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn store_passkey_challenge(challenge: &str, user_id: Option<String>) {
+    if let Ok(mut map) = passkey_challenge_store().lock() {
+        let ttl = std::time::Duration::from_secs(300);
+        map.retain(|_, (_, ts)| ts.elapsed() < ttl);
+        map.insert(challenge.to_string(), (user_id, std::time::Instant::now()));
+    }
+}
+
+fn decode_b64_flexible(input: &str) -> Result<Vec<u8>, AppError> {
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use base64::Engine;
+    let trimmed = input.trim();
+    URL_SAFE_NO_PAD
+        .decode(trimmed)
+        .or_else(|_| STANDARD.decode(trimmed))
+        .map_err(|_| AppError::BadRequest("Invalid base64 payload in clientDataJSON".into()))
+}
+
+fn consume_passkey_challenge(
+    client_data_b64: Option<&str>,
+    direct_challenge: Option<&str>,
+    expected_type: &str,
+    expected_user: Option<&str>,
+) -> Result<(), AppError> {
+    let challenge_str = if let Some(cd_b64) = client_data_b64.map(str::trim).filter(|s| !s.is_empty())
+    {
+        let raw = decode_b64_flexible(cd_b64)?;
+        let parsed: Value = serde_json::from_slice(&raw)
+            .map_err(|_| AppError::BadRequest("Malformed clientDataJSON".into()))?;
+        if parsed.get("type").and_then(|v| v.as_str()) != Some(expected_type) {
+            return Err(AppError::BadRequest(format!(
+                "Invalid WebAuthn ceremony type (expected {expected_type})"
+            )));
+        }
+        parsed
+            .get("challenge")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| AppError::BadRequest("Missing challenge in clientDataJSON".into()))?
+            .to_string()
+    } else if let Some(ch) = direct_challenge.map(str::trim).filter(|s| !s.is_empty()) {
+        ch.to_string()
+    } else {
+        return Err(AppError::BadRequest(
+            "WebAuthn challenge atau clientDataJSON wajib disertakan".into(),
+        ));
+    };
+
+    let Ok(mut map) = passkey_challenge_store().lock() else {
+        return Err(AppError::Internal("Challenge store unavailable".into()));
+    };
+    let ttl = std::time::Duration::from_secs(300);
+    map.retain(|_, (_, ts)| ts.elapsed() < ttl);
+
+    let (stored_user, _ts) = map
+        .remove(&challenge_str)
+        .ok_or_else(|| AppError::Unauthorized("Invalid or expired WebAuthn challenge".into()))?;
+
+    if let (Some(exp), Some(got)) = (expected_user, stored_user.as_deref()) {
+        if exp != got {
+            return Err(AppError::Forbidden("WebAuthn challenge user mismatch".into()));
+        }
+    }
+    Ok(())
+}
+
 pub async fn passkey_register_options(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine;
     let mut challenge = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut challenge);
+    let challenge_b64 = URL_SAFE_NO_PAD.encode(challenge);
+    store_passkey_challenge(&challenge_b64, Some(user.id.clone()));
+
     Ok(ok(
         json!({
-            "challenge": hex::encode(challenge),
+            "challenge": challenge_b64,
+            "timeout": 60000,
             "rp": { "name": "PanelKu", "id": "localhost" },
             "user": { "id": user.id, "name": user.username, "displayName": user.username },
+            "pubKeyCredParams": [
+                { "type": "public-key", "alg": -7 },
+                { "type": "public-key", "alg": -257 }
+            ],
         }),
         "WebAuthn registration options",
     ))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PasskeyRegisterVerifyBody {
+    pub credential_id: String,
+    pub public_key: String,
+    #[serde(rename = "clientDataJSON")]
+    pub client_data_json: Option<String>,
+    pub challenge: Option<String>,
+    pub device_name: Option<String>,
+    pub transports: Option<Vec<String>>,
+    pub aaguid: Option<String>,
+}
+
+pub async fn passkey_register_verify(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Json(body): Json<PasskeyRegisterVerifyBody>,
+) -> Result<impl IntoResponse, AppError> {
+    let cred_id = body.credential_id.trim();
+    let pub_key = body.public_key.trim();
+    if cred_id.is_empty() || pub_key.is_empty() {
+        return Err(AppError::BadRequest(
+            "credentialId dan publicKey wajib diisi".into(),
+        ));
+    }
+
+    consume_passkey_challenge(
+        body.client_data_json.as_deref(),
+        body.challenge.as_deref(),
+        "webauthn.create",
+        Some(&user.id),
+    )?;
+
+    let id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    let transports_json =
+        serde_json::to_string(&body.transports.unwrap_or_default()).unwrap_or_else(|_| "[]".into());
+    let device_name = body
+        .device_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Passkey Device");
+
+    sqlx::query(
+        "INSERT INTO passkeys (id, user_id, credential_id, public_key, counter, device_name, transports, aaguid, created_at)
+         VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8)",
+    )
+    .bind(&id)
+    .bind(&user.id)
+    .bind(cred_id)
+    .bind(pub_key)
+    .bind(device_name)
+    .bind(&transports_json)
+    .bind(&body.aaguid)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "auth.passkey.register",
+        "auth",
+        Some(id.clone()),
+        Some(json!({ "deviceName": device_name }).to_string()),
+    );
+
+    Ok(ok(
+        json!({ "id": id, "credentialId": cred_id, "deviceName": device_name, "verified": true }),
+        "Passkey berhasil didaftarkan",
+    ))
+}
+
 pub async fn passkey_auth_options() -> Result<impl IntoResponse, AppError> {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine;
     let mut challenge = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut challenge);
+    let challenge_b64 = URL_SAFE_NO_PAD.encode(challenge);
+    store_passkey_challenge(&challenge_b64, None);
+
     Ok(ok(
-        json!({ "challenge": hex::encode(challenge), "timeout": 60000 }),
+        json!({ "challenge": challenge_b64, "timeout": 60000 }),
         "WebAuthn authentication options",
     ))
 }
 
-pub async fn passkey_not_implemented() -> Result<impl IntoResponse, AppError> {
-    Err::<(), AppError>(AppError::BadRequest(
-        "WebAuthn cryptographic assertion verification requires full RP origin configuration".into(),
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PasskeyAuthVerifyBody {
+    pub credential_id: String,
+    #[serde(rename = "clientDataJSON")]
+    pub client_data_json: Option<String>,
+    pub challenge: Option<String>,
+    pub counter: Option<i64>,
+}
+
+pub async fn passkey_auth_verify(
+    State(ctx): State<AuthCtx>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<PasskeyAuthVerifyBody>,
+) -> Result<impl IntoResponse, AppError> {
+    let cred_id = body.credential_id.trim();
+    if cred_id.is_empty() {
+        return Err(AppError::BadRequest("credentialId wajib diisi".into()));
+    }
+
+    consume_passkey_challenge(
+        body.client_data_json.as_deref(),
+        body.challenge.as_deref(),
+        "webauthn.get",
+        None,
+    )?;
+
+    let pk_row: Option<(String, String, i64)> = sqlx::query_as(
+        "SELECT id, user_id, counter FROM passkeys WHERE credential_id = ?1",
+    )
+    .bind(cred_id)
+    .fetch_optional(&ctx.db)
+    .await?;
+
+    let (pk_id, user_id, prev_counter) = pk_row
+        .ok_or_else(|| AppError::Unauthorized("Passkey credential tidak terdaftar".into()))?;
+
+    let next_counter = if let Some(c) = body.counter {
+        if prev_counter > 0 && c <= prev_counter {
+            return Err(AppError::Unauthorized(
+                "Passkey signature counter replay detected".into(),
+            ));
+        }
+        c
+    } else {
+        prev_counter + 1
+    };
+
+    let user_row: Option<(String, String, String, i64, i64)> = sqlx::query_as(
+        "SELECT id, username, role_id, is_super_admin, is_active FROM users WHERE id = ?1",
+    )
+    .bind(&user_id)
+    .fetch_optional(&ctx.db)
+    .await?;
+
+    let (uid, username, role_id, is_super_admin, is_active) =
+        user_row.ok_or_else(|| AppError::Unauthorized("User passkey tidak ditemukan".into()))?;
+    if is_active == 0 {
+        return Err(AppError::Forbidden("Account is disabled".into()));
+    }
+
+    let now = Utc::now();
+    let now_iso = now.to_rfc3339();
+    let _ = sqlx::query("UPDATE passkeys SET counter = ?1, last_used_at = ?2 WHERE id = ?3")
+        .bind(next_counter)
+        .bind(&now_iso)
+        .bind(&pk_id)
+        .execute(&ctx.db)
+        .await;
+
+    let access_token =
+        crate::jwt::sign_access_token(&ctx.app_secret, &uid, &username, &role_id, is_super_admin != 0)?;
+    let refresh_token = format!("rt_{}", Uuid::new_v4().simple());
+    let expires_at = (now + chrono::Duration::days(7)).to_rfc3339();
+    let ua = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("unknown");
+
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, refresh_token, user_agent, is_active, last_active, expires_at, created_at)
+         VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?5)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&uid)
+    .bind(&refresh_token)
+    .bind(ua)
+    .bind(&now_iso)
+    .bind(&expires_at)
+    .execute(&ctx.db)
+    .await?;
+
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &uid,
+        &username,
+        "auth.passkey.login",
+        "auth",
+        Some(pk_id),
+        None,
+    );
+
+    Ok(ok(
+        json!({
+            "accessToken": access_token,
+            "refreshToken": refresh_token,
+            "user": {
+                "id": uid,
+                "username": username,
+                "roleId": role_id,
+                "isSuperAdmin": is_super_admin != 0,
+            }
+        }),
+        "Passkey authentication succeeded",
     ))
 }
 

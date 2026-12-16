@@ -258,6 +258,11 @@ build_binary() {
     chmod +x "$PANEL_DIR/bin/panelku-cli.new"
     mv -f "$PANEL_DIR/bin/panelku-cli.new" "$PANEL_DIR/bin/panelku-cli"
   fi
+  if [ -f "$PANEL_DIR/target/release/panelku-agent" ]; then
+    cp -f "$PANEL_DIR/target/release/panelku-agent" "$PANEL_DIR/bin/panelku-agent.new"
+    chmod +x "$PANEL_DIR/bin/panelku-agent.new"
+    mv -f "$PANEL_DIR/bin/panelku-agent.new" "$PANEL_DIR/bin/panelku-agent"
+  fi
   log "Binary siap di $PANEL_DIR/bin/panelku-server"
 }
 

@@ -35,9 +35,9 @@ where
         .route("/api/auth/passkey/list", get(parity::list_passkeys))
         .route("/api/auth/passkey/{id}", delete(parity::delete_passkey))
         .route("/api/auth/passkey/register-options", get(parity::passkey_register_options))
-        .route("/api/auth/passkey/register-verify", post(parity::passkey_not_implemented))
+        .route("/api/auth/passkey/register-verify", post(parity::passkey_register_verify))
         .route("/api/auth/passkey/auth-options", get(parity::passkey_auth_options))
-        .route("/api/auth/passkey/auth-verify", post(parity::passkey_not_implemented))
+        .route("/api/auth/passkey/auth-verify", post(parity::passkey_auth_verify))
         // SSO & LDAP
         .route("/api/auth/sso/config", get(parity::get_sso_config).post(parity::save_sso_config))
         .route("/api/auth/sso/{provider}/authorize", get(parity::sso_authorize))

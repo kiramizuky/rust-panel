@@ -350,6 +350,9 @@ pub fn start_background_jobs(
     });
 
     // 4. Backup Scheduler Loop (every 60s)
+    let db_ssl = db.clone();
+    let db_dr = db.clone();
+    let storage_dr = storage_dir.clone();
     let db_bak = db;
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
@@ -443,6 +446,179 @@ pub fn start_background_jobs(
                 .execute(&db_bak)
                 .await;
             }
+        }
+    });
+
+    // 5. SSL Expiry (H-14) Alert & Auto-Renew Loop (every 6 hours)
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(6 * 3600));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            let rows: Vec<(String, String)> = sqlx::query_as("SELECT domain, ssl FROM websites")
+                .fetch_all(&db_ssl)
+                .await
+                .unwrap_or_default();
+
+            let mut expiring = Vec::new();
+            for (domain, ssl_raw) in rows {
+                let ssl_json: Value = serde_json::from_str(&ssl_raw).unwrap_or_else(|_| json!({}));
+                if ssl_json.get("enabled").and_then(|v| v.as_bool()) != Some(true) {
+                    continue;
+                }
+                let le = format!("/etc/letsencrypt/live/{domain}/fullchain.pem");
+                let self_c = format!("/etc/nginx/ssl/{domain}/fullchain.pem");
+                let cert_path = if tokio::fs::try_exists(&le).await.unwrap_or(false) {
+                    Some(le)
+                } else if tokio::fs::try_exists(&self_c).await.unwrap_or(false) {
+                    Some(self_c)
+                } else {
+                    None
+                };
+                if let Some(p) = cert_path {
+                    let out = run_safe_command("openssl", &["x509", "-in", &p, "-noout", "-enddate"], 4000).await;
+                    if out.ok {
+                        for line in out.stdout.lines() {
+                            if let Some(raw) = line.trim().strip_prefix("notAfter=") {
+                                let norm = raw
+                                    .trim()
+                                    .trim_end_matches("GMT")
+                                    .trim()
+                                    .split_whitespace()
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(&norm, "%b %e %H:%M:%S %Y") {
+                                    let dt = DateTime::<Utc>::from_naive_utc_and_offset(ndt, Utc);
+                                    let days = (dt - Utc::now()).num_days();
+                                    if days <= 14 {
+                                        expiring.push(format!("{domain} ({days}d)"));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !expiring.is_empty() {
+                dispatch_alerts(
+                    &db_ssl,
+                    &format!(
+                        "[PanelKu SSL] {} certificate(s) expiring within 14 days: {} — running certbot renew",
+                        expiring.len(),
+                        expiring.join(", ")
+                    ),
+                )
+                .await;
+                let renew = run_safe_command("certbot", &["renew", "--non-interactive"], 60_000).await;
+                if renew.ok {
+                    let _ = distro::service_control("nginx", "reload").await;
+                }
+            }
+        }
+    });
+
+    // 6. Periodic DR Restore Drill Verification Loop (every 24 hours)
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(24 * 3600));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            let backups_dir = storage_dr.join("backups");
+            let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
+            if let Ok(mut rd) = tokio::fs::read_dir(&backups_dir).await {
+                while let Ok(Some(entry)) = rd.next_entry().await {
+                    let p = entry.path();
+                    let fname = entry.file_name().to_string_lossy().into_owned();
+                    if !(fname.ends_with(".tar.gz") || fname.ends_with(".tgz") || fname.ends_with(".gz")) {
+                        continue;
+                    }
+                    if let Ok(meta) = entry.metadata().await {
+                        if let Ok(mtime) = meta.modified() {
+                            if newest.as_ref().is_none_or(|(t, _)| mtime > *t) {
+                                newest = Some((mtime, p));
+                            }
+                        }
+                    }
+                }
+            }
+
+            let Some((_, target)) = newest else {
+                continue;
+            };
+            let t0 = Instant::now();
+            let path_clone = target.clone();
+            let sha256 = tokio::task::spawn_blocking(move || panelku_core::audit::sha256_file_hex(&path_clone))
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .unwrap_or_default();
+            let target_str = target.to_string_lossy().into_owned();
+            let low = target_str.to_ascii_lowercase();
+            let (passed, file_count, err_opt) = if low.ends_with(".tar.gz") || low.ends_with(".tgz") {
+                let out = run_safe_command("tar", &["-tzf", &target_str], 30_000).await;
+                (
+                    out.ok,
+                    if out.ok { out.stdout.lines().count() } else { 0 },
+                    if out.ok { None } else { Some(out.stderr.trim().to_string()) },
+                )
+            } else {
+                let out = run_safe_command("gzip", &["-t", &target_str], 20_000).await;
+                (
+                    out.ok,
+                    usize::from(out.ok),
+                    if out.ok { None } else { Some(out.stderr.trim().to_string()) },
+                )
+            };
+
+            let archive_name = target
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| target_str.clone());
+            let now = Utc::now().to_rfc3339();
+            let entry = json!({
+                "passed": passed,
+                "archive": archive_name,
+                "archivePath": target_str,
+                "sha256": sha256,
+                "fileCount": file_count,
+                "durationMs": t0.elapsed().as_millis() as u64,
+                "testedAt": now,
+                "scheduled": true,
+                "error": err_opt,
+            });
+
+            if !passed {
+                dispatch_alerts(
+                    &db_dr,
+                    &format!("[PanelKu DR Drill FAILED] Archive {archive_name} failed integrity check"),
+                )
+                .await;
+            }
+
+            let hist_row: Option<(Option<String>,)> = sqlx::query_as(
+                "SELECT value FROM settings WHERE key = 'backup_dr_drill_history'",
+            )
+            .fetch_optional(&db_dr)
+            .await
+            .ok()
+            .flatten();
+            let mut history: Vec<Value> = hist_row
+                .and_then(|(v,)| v)
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            history.insert(0, entry);
+            history.truncate(30);
+            let _ = sqlx::query(
+                "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+                 VALUES (?1, 'backup_dr_drill_history', ?2, 'json', 'backup', ?3, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(serde_json::to_string(&history).unwrap_or_else(|_| "[]".into()))
+            .bind(&now)
+            .execute(&db_dr)
+            .await;
         }
     });
 }

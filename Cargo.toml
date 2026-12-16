@@ -11,6 +11,7 @@ members = [
   "crates/panelku-ui",
   "crates/panelku-server",
   "crates/panelku-cli",
+  "crates/panelku-agent",
 ]
 
 [workspace.package]

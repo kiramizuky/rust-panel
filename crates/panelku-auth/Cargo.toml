@@ -7,6 +7,7 @@ edition.workspace = true
 panelku-core = { path = "../panelku-core" }
 anyhow.workspace = true
 axum.workspace = true
+base64.workspace = true
 bcrypt.workspace = true
 chrono.workspace = true
 hex.workspace = true
