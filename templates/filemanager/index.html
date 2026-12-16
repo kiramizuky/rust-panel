@@ -1,0 +1,1420 @@
+{% extends "layout.html" %}
+{% block body %}
+<!-- Page Header -->
+<div class="lp-hero-header">
+  <div class="lp-hero-title-wrap">
+    <div class="lp-hero-icon"><i class="bi bi-folder2-open"></i></div>
+    <div>
+      <h1 class="lp-page-title" style="font-size:22px;font-weight:700;margin:0;">File Manager</h1>
+      <p class="lp-page-subtitle" style="color:var(--text-muted);margin:0;font-size:13px;">Manage host files, permissions, archives &amp; split-view editor securely</p>
+    </div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <button class="btn-lp btn-lp-ghost" id="toggleViewBtn" onclick="FMPage.toggleView()" title="Toggle View"><i class="bi bi-grid"></i></button>
+    <button class="btn-lp btn-lp-primary" onclick="FMPage.createFile()"><i class="bi bi-file-earmark-plus"></i> New File</button>
+    <button class="btn-lp btn-lp-primary" onclick="FMPage.createFolder()"><i class="bi bi-folder-plus"></i> New Folder</button>
+    <button class="btn-lp btn-lp-primary" onclick="FMPage.showUploadModal()"><i class="bi bi-upload"></i> Upload</button>
+    <button class="btn-lp btn-lp-ghost text-info" onclick="FMPage.openTerminal()" title="Open Terminal at Current Path"><i class="bi bi-terminal-fill me-1"></i> Open Terminal</button>
+  </div>
+</div>
+
+<!-- Toolbar -->
+<div class="lp-glass-card" style="padding:0;">
+  <div class="lp-card-header" style="background:rgba(0,0,0,0.2); border-bottom:1px solid var(--glass-border); padding:10px 20px; display:flex; align-items:center; gap:10px;">
+    <button class="btn-lp btn-lp-ghost btn-lp-sm" id="upBtn" onclick="FMPage.goUp()" title="Go Up" disabled><i class="bi bi-arrow-up"></i></button>
+    <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FMPage.refresh()" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
+    
+    <!-- Quick Bookmarks -->
+    <div class="dropdown">
+      <button class="btn-lp btn-lp-ghost btn-lp-sm dropdown-toggle" type="button" data-bs-toggle="dropdown" title="Bookmarks">
+        <i class="bi bi-bookmark-star"></i>
+      </button>
+      <ul class="dropdown-menu dropdown-menu-dark" style="font-size:13px;">
+        <li><a class="dropdown-item" href="#" onclick="FMPage.navigate('/')"><i class="bi bi-hdd me-2"></i>Root (/)</a></li>
+        <li><a class="dropdown-item" href="#" onclick="FMPage.navigate('/var/log')"><i class="bi bi-card-text me-2"></i>/var/log</a></li>
+        <li><a class="dropdown-item" href="#" onclick="FMPage.navigate('/etc')"><i class="bi bi-gear me-2"></i>/etc</a></li>
+        <li><a class="dropdown-item" href="#" onclick="FMPage.navigate('/home')"><i class="bi bi-house me-2"></i>/home</a></li>
+      </ul>
+    </div>
+
+    <!-- Breadcrumbs / Path Input -->
+    <div style="flex:1; display:flex; flex-direction:column; gap:2px; min-width:0;">
+      <div id="fmBreadcrumbs" style="display:flex; gap:4px; font-size:11px; overflow-x:auto; padding-bottom:2px; color:var(--text-muted); font-family:monospace; white-space:nowrap; scrollbar-width:none;">
+        <!-- Breadcrumbs injected by JS -->
+      </div>
+      <input type="text" id="currentPath" class="lp-input font-mono" style="padding:4px 8px; margin:0; font-size:12px; height:28px;" onkeypress="if(event.key==='Enter') FMPage.navigate(this.value)" placeholder="/">
+    </div>
+    
+    <!-- Search Bar -->
+    <div class="input-group" style="width: 200px;">
+      <span class="input-group-text" style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-right:none; font-size:12px;"><i class="bi bi-search"></i></span>
+      <input type="text" id="fmSearchInput" class="lp-input" style="height:32px; font-size:12px; border-left:none;" placeholder="Search files..." onkeypress="if(event.key==='Enter') FMPage.searchFiles(this.value)">
+    </div>
+
+    <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" onclick="FMPage.openTerminal()" title="Open Terminal Here"><i class="bi bi-terminal-fill me-1"></i> Terminal</button>
+  </div>
+
+  <!-- Bulk Actions Bar -->
+  <div id="fmBulkBar" style="display:none; background: rgba(59,130,246,0.3); border-bottom:1px solid rgba(59,130,246,0.4); padding:8px 20px; align-items:center; gap:12px;">
+    <span class="text-white font-mono" style="font-size:12px; font-weight:600;"><i class="bi bi-check2-all me-1"></i> <span id="bulkSelectedCount">0</span> selected</span>
+    <div style="flex:1; display:flex; gap:8px; justify-content:flex-end;">
+      <button class="btn-lp btn-lp-ghost btn-lp-sm text-warning" id="fmBulkExtractBtn" onclick="FMPage.bulkExtract()" style="display:none;"><i class="bi bi-box-arrow-up-right me-1"></i> Extract</button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm text-white" onclick="FMPage.bulkCompress()"><i class="bi bi-file-zip-fill me-1"></i> Compress</button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm text-white" onclick="FMPage.bulkDownload()"><i class="bi bi-download me-1"></i> Download</button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm text-white" onclick="FMPage.bulkChmod()"><i class="bi bi-key-fill me-1"></i> Permission</button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" onclick="FMPage.bulkDelete()"><i class="bi bi-trash3-fill me-1"></i> Delete</button>
+    </div>
+  </div>
+
+  <!-- File area (grid view) -->
+  <div id="fmFileArea">
+    <div id="fmWrapper" class="lp-card-body" style="padding:10px; min-height:300px;">
+      <div id="fmGrid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap:10px;">
+        <div style="grid-column:1/-1; padding:40px; text-align:center; color:var(--text-muted)">Loading...</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Split View: File Tree + Editor ──────────────────────── -->
+<div id="fmSplitView" class="fm-split-container" style="display:none;">
+  <!-- Toolbar -->
+  <div class="fm-split-toolbar">
+    <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FM.closeSplitView()" title="Back to Grid View">
+      <i class="bi bi-arrow-left me-1"></i> Back
+    </button>
+    <div class="fm-split-tabs" id="fmSplitTabs"></div>
+  </div>
+  
+  <div class="fm-split-body">
+    <!-- Left: File Tree -->
+    <div class="fm-tree-panel" id="fmTreePanel">
+      <div class="fm-tree-header">
+        <i class="bi bi-diagram-2"></i>
+        <span id="fmTreeTitle" class="font-mono fw-semibold">Explorer</span>
+        <div class="ms-auto fm-tree-actions">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FM.refreshTree()" title="Refresh Tree" style="padding:2px 6px;">
+            <i class="bi bi-arrow-clockwise"></i>
+          </button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FM.goTreeUp()" title="Go Up" style="padding:2px 6px;">
+            <i class="bi bi-arrow-up-short"></i>
+          </button>
+        </div>
+      </div>
+      <!-- Tree search filter -->
+      <div class="fm-tree-search" id="fmTreeSearch">
+        <i class="bi bi-search fm-tree-search-icon"></i>
+        <input type="text" class="lp-input" id="fmTreeFilterInput"
+          placeholder="Filter files..."
+          oninput="FM.filterTree(this.value)"
+          style="font-size:11px; padding:5px 8px 5px 28px; margin:0; border:none; background:rgba(0,0,0,0.35); border-radius:0; width:100%;">
+        <button class="fm-tree-search-clear" id="fmTreeFilterClear" onclick="FM.clearTreeFilter()" style="display:none;">
+          <i class="bi bi-x-lg"></i>
+        </button>
+      </div>
+      <div class="fm-tree-container" id="fmTreeContainer">
+        <div style="padding:20px; text-align:center; color:var(--text-muted);">
+          <div class="spinner-border spinner-border-sm me-2"></div>Loading...
+        </div>
+      </div>
+    </div>
+    
+    <!-- Divider (draggable resize handle) -->
+    <div class="fm-split-divider" id="fmSplitDivider">
+      <div class="fm-divider-grip"></div>
+    </div>
+    
+    <!-- Right: Editor -->
+    <div class="fm-editor-panel" id="fmEditorPanel">
+      <div class="fm-editor-header" id="fmEditorHeader">
+        <i class="bi bi-file-code-fill text-primary"></i>
+        <span id="fmEditorPath" class="font-mono">No file selected</span>
+        <span id="fmEditorUnsaved" class="fm-unsaved-badge" style="display:none;">● unsaved</span>
+        <div class="ms-auto d-flex align-items-center gap-1">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FM.openSearchBar(false)" title="Find in file (Ctrl+F)" style="padding:2px 8px; font-size:12px;">
+            <i class="bi bi-search me-1"></i>Find
+          </button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FM.openSearchBar(true)" title="Replace in file (Ctrl+H)" style="padding:2px 8px; font-size:12px;">
+            <i class="bi bi-arrow-left-right me-1"></i>Replace
+          </button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FM.jumpToLinePrompt()" title="Jump to Line (Ctrl+G)" style="padding:2px 8px; font-size:12px;">
+            <i class="bi bi-arrow-return-right me-1"></i>Go to Line
+          </button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" id="fmThemeToggle" onclick="FM.toggleEditorTheme()" title="Toggle Editor Theme" style="padding:2px 8px; font-size:13px;">
+            <i class="bi bi-sun-fill" id="fmThemeIcon"></i>
+          </button>
+        </div>
+      </div>
+      
+      <!-- Modern Find & Replace Bar -->
+      <div id="fmSearchBar" class="fm-search-bar" style="display: none;">
+        <div class="fm-search-row">
+          <button class="fm-search-toggle-btn" id="fmSearchToggleReplace" onclick="FM.toggleReplaceMode()" title="Toggle Replace (Ctrl+H)">
+            <i class="bi bi-chevron-right" id="fmSearchToggleReplaceIcon"></i>
+          </button>
+          <div class="fm-search-input-wrap">
+            <input type="text" id="fmFindInput" class="fm-search-input" placeholder="Find (Ctrl+F)..." autocomplete="off" spellcheck="false">
+            <div class="fm-search-options">
+              <button class="fm-search-opt-btn" id="fmOptCase" onclick="FM.toggleSearchOption('case')" title="Match Case (Alt+C)">Aa</button>
+              <button class="fm-search-opt-btn" id="fmOptWord" onclick="FM.toggleSearchOption('word')" title="Match Whole Word (Alt+W)">\b</button>
+              <button class="fm-search-opt-btn" id="fmOptRegex" onclick="FM.toggleSearchOption('regex')" title="Use Regular Expression (Alt+R)">.*</button>
+            </div>
+          </div>
+          <span class="fm-search-count" id="fmSearchCount">No results</span>
+          <div class="fm-search-nav-btns">
+            <button class="fm-search-action-btn" onclick="FM.findPrev()" title="Previous Match (Shift+Enter / Shift+F3)">
+              <i class="bi bi-arrow-up"></i>
+            </button>
+            <button class="fm-search-action-btn" onclick="FM.findNext()" title="Next Match (Enter / F3)">
+              <i class="bi bi-arrow-down"></i>
+            </button>
+            <button class="fm-search-action-btn" onclick="FM.closeSearchBar()" title="Close (Esc)">
+              <i class="bi bi-x-lg"></i>
+            </button>
+          </div>
+        </div>
+        <div class="fm-search-row fm-replace-row" id="fmReplaceRow" style="display: none;">
+          <span style="width: 18px; flex-shrink: 0;"></span>
+          <div class="fm-search-input-wrap">
+            <input type="text" id="fmReplaceInput" class="fm-search-input" placeholder="Replace (Ctrl+H)..." autocomplete="off" spellcheck="false">
+          </div>
+          <div class="fm-replace-actions">
+            <button class="btn-lp btn-lp-ghost btn-lp-sm py-0 px-2" style="font-size: 11px; height: 26px;" onclick="FM.replaceCurrent()" title="Replace current match">Replace</button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm py-0 px-2" style="font-size: 11px; height: 26px;" onclick="FM.replaceAll()" title="Replace all occurrences (Ctrl+Alt+Enter)">Replace All</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="fm-editor-body">
+        <!-- CodeMirror replaces this textarea with its own editor widget -->
+        <textarea class="fm-editor-textarea" id="fmEditorTextarea" wrap="off" spellcheck="false"></textarea>
+        <!-- Preview container for images & PDFs -->
+        <div class="fm-preview-container" id="fmPreviewContainer">
+          <!-- Zoom Controls Toolbar -->
+          <div class="fm-zoom-toolbar" id="fmZoomToolbar">
+            <button class="fm-zoom-btn" onclick="FM.zoomOut()" title="Zoom Out" id="fmZoomOut">
+              <i class="bi bi-zoom-out"></i>
+            </button>
+            <button class="fm-zoom-btn fm-zoom-level" id="fmZoomLevel" onclick="FM.zoomReset()" title="Reset to 100% (Ctrl+0)">100%</button>
+            <button class="fm-zoom-btn" onclick="FM.zoomIn()" title="Zoom In" id="fmZoomIn">
+              <i class="bi bi-zoom-in"></i>
+            </button>
+            <span class="fm-zoom-separator"></span>
+            <button class="fm-zoom-btn" onclick="FM.zoomFitWidth()" title="Fit to Width" id="fmZoomFitWidth">
+              <i class="bi bi-arrows-angle-expand"></i>
+            </button>
+            <button class="fm-zoom-btn" onclick="FM.zoomFitPage()" title="Fit to Page" id="fmZoomFitPage">
+              <i class="bi bi-arrows-fullscreen"></i>
+            </button>
+          </div>
+          <div class="fm-preview-loading" id="fmPreviewLoading">
+            <div class="spinner-border spinner-border-sm me-2"></div>Loading preview...
+          </div>
+          <div class="fm-preview-content" id="fmPreviewContent"></div>
+        </div>
+      </div>
+      <div class="fm-editor-footer" id="fmEditorFooter">
+        <span class="fm-editor-stats" id="fmEditorStats"></span>
+        <div class="fm-editor-footer-right">
+          <small class="d-none d-md-inline text-muted" style="font-size:11px;">
+            <kbd style="background:rgba(255,255,255,0.14); color:var(--text-secondary); font-size:10px; padding:2px 5px; border-radius:3px;">Ctrl+F</kbd> Find
+            <kbd style="background:rgba(255,255,255,0.14); color:var(--text-secondary); font-size:10px; padding:2px 5px; border-radius:3px; margin-left:4px;">Ctrl+H</kbd> Replace
+            <kbd style="background:rgba(255,255,255,0.14); color:var(--text-secondary); font-size:10px; padding:2px 5px; border-radius:3px; margin-left:4px;">Ctrl+G</kbd> Line
+            <kbd style="background:rgba(255,255,255,0.14); color:var(--text-secondary); font-size:10px; padding:2px 5px; border-radius:3px; margin-left:4px;">Ctrl+S</kbd> Save
+          </small>
+          <button class="btn-lp btn-lp-primary btn-lp-sm" id="fmEditorSaveBtn" onclick="FM.saveSplitEditor()">
+            <i class="bi bi-floppy me-1"></i> Save
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Context Menu -->
+<div id="fmContextMenu" style="display:none; position:fixed; background:var(--bg-secondary); border:1px solid var(--glass-border); border-radius:8px; min-width:170px; z-index:9000; box-shadow:0 8px 24px rgba(0,0,0,0.4); padding:4px 0;">
+  <div class="fm-ctx-item" onclick="FMPage.openSelected()"><i class="bi bi-folder2-open"></i> Open</div>
+  <div class="fm-ctx-item text-warning" id="fmCtxExtract" onclick="FMPage.extractSelected()" style="display:none;"><i class="bi bi-box-arrow-up-right"></i> Extract / Unzip</div>
+  <div class="fm-ctx-item" onclick="FMPage.zipSelected()"><i class="bi bi-file-zip"></i> Compress (ZIP)</div>
+  <div class="fm-ctx-item" onclick="FMPage.renameSelected()"><i class="bi bi-pencil"></i> Rename</div>
+  <div class="fm-ctx-item" onclick="FMPage.copySelected()"><i class="bi bi-clipboard"></i> Copy</div>
+  <div class="fm-ctx-item" onclick="FMPage.moveSelected()"><i class="bi bi-scissors"></i> Cut</div>
+  <div class="fm-ctx-item" id="fmCtxPaste" onclick="FMPage.pasteItem()" style="display:none;"><i class="bi bi-clipboard-check"></i> Paste</div>
+  <div class="fm-ctx-item" onclick="FMPage.downloadSelected()"><i class="bi bi-download"></i> Download</div>
+  <div class="fm-ctx-item text-info" onclick="FMPage.openTerminal()"><i class="bi bi-terminal"></i> Open Terminal Here</div>
+  <hr style="margin:4px 0; border-color:var(--glass-border)">
+  <div class="fm-ctx-item text-primary" onclick="FMPage.showProperties()"><i class="bi bi-info-circle"></i> Properties</div>
+  <div class="fm-ctx-item text-danger" onclick="FMPage.deleteSelected()"><i class="bi bi-trash"></i> Delete</div>
+</div>
+
+<!-- File Properties / Details Modal -->
+<div class="modal fade" id="propertiesModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(20,20,28,0.98); border-radius:14px; box-shadow:0 16px 48px rgba(0,0,0,0.6);">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:16px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px; font-weight:600;">
+          <i class="bi bi-info-circle text-primary"></i> <span id="propModalTitle">Properties</span>
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:20px;">
+        <div class="d-flex align-items-center gap-3 p-3 mb-3" style="background:rgba(255,255,255,0.03); border-radius:10px; border:1px solid rgba(255,255,255,0.06);">
+          <div id="propIcon" style="font-size:38px; line-height:1;">📄</div>
+          <div style="min-width:0; flex:1;">
+            <div id="propName" class="text-white fw-bold text-truncate" style="font-size:15px;">-</div>
+            <div id="propTypeBadge" class="text-muted" style="font-size:12px;">File</div>
+          </div>
+        </div>
+
+        <table class="table table-dark table-borderless mb-0" style="font-size:12.5px; background:transparent;">
+          <tbody>
+            <tr>
+              <td class="text-muted" style="width:120px; padding:6px 0;">Location:</td>
+              <td class="text-white font-mono text-break" id="propPath" style="padding:6px 0;">-</td>
+            </tr>
+            <tr>
+              <td class="text-muted" style="padding:6px 0;">Size:</td>
+              <td class="text-white" id="propSize" style="padding:6px 0;">-</td>
+            </tr>
+            <tr>
+              <td class="text-muted" style="padding:6px 0;">Date Modified:</td>
+              <td class="text-white" id="propModified" style="padding:6px 0;">-</td>
+            </tr>
+            <tr>
+              <td class="text-muted" style="padding:6px 0;">Date Created:</td>
+              <td class="text-white" id="propCreated" style="padding:6px 0;">-</td>
+            </tr>
+            <tr>
+              <td class="text-muted" style="padding:6px 0;">Permissions:</td>
+              <td class="text-white font-mono" id="propPermissions" style="padding:6px 0;">-</td>
+            </tr>
+            <tr>
+              <td class="text-muted" style="padding:6px 0;">Owner:Group:</td>
+              <td class="text-white font-mono" id="propOwner" style="padding:6px 0;">-</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:12px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FMPage.copyPropPath()"><i class="bi bi-clipboard me-1"></i> Copy Path</button>
+        <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Drop Overlay -->
+<div id="dropOverlay" style="display:none; position:fixed; inset:0; background:rgba(99,102,241,0.35); border:3px dashed var(--accent-primary); z-index:9000; align-items:center; justify-content:center; pointer-events:none;">
+  <div style="text-align:center; color:var(--accent-primary);">
+    <i class="bi bi-cloud-upload" style="font-size:64px;"></i>
+    <h3 style="margin-top:10px; color:#fff;">Drop files to upload</h3>
+  </div>
+</div>
+
+
+
+<!-- File Upload Modal -->
+<div class="modal fade" id="uploadModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.1); background: rgba(20,20,25,0.98); border-radius:12px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.1); padding:15px 20px;">
+        <h5 class="modal-title font-mono text-white" style="font-size:15px;"><i class="bi bi-cloud-upload text-primary me-2"></i>Upload Files</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding: 20px;">
+        
+        <!-- Drag & Drop Zone inside Modal -->
+        <div id="modalDragZone" style="border: 2px dashed rgba(255,255,255,0.25); border-radius: 10px; padding: 30px 20px; text-align: center; background: rgba(0,0,0,0.3); cursor: pointer; transition: all 0.2s;" onmouseover="this.style.borderColor='var(--accent-primary)'; this.style.background='rgba(59,130,246,0.15)';" onmouseout="this.style.borderColor='rgba(255,255,255,0.25)'; this.style.background='rgba(0,0,0,0.3)';" onclick="document.getElementById('modalFileInput').click()">
+          <i class="bi bi-cloud-arrow-up-fill text-muted" style="font-size: 40px; display: block; margin-bottom: 12px; transition: color 0.2s;"></i>
+          <span class="text-white" style="font-size: 13.5px; font-weight: 600; display: block;">Drag & Drop files here</span>
+          <span style="font-size: 11.5px; color: var(--text-muted); display: block; margin-top: 4px;">or click to browse local files</span>
+          <input type="file" id="modalFileInput" style="display:none;" multiple onchange="FMPage.handleSelectedUploads(this.files)">
+        </div>
+
+        <!-- Files list preview -->
+        <div id="modalUploadFilesList" class="mt-3" style="max-height: 160px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;">
+          <!-- Items inserted via JS -->
+        </div>
+
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1); padding:15px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
+        <button type="button" id="btnStartUpload" class="btn-lp btn-lp-primary btn-lp-sm" onclick="FMPage.startSelectedUploads()" disabled><i class="bi bi-upload me-1"></i> Start Upload</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Extract Archive Modal -->
+<div class="modal fade" id="extractModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.1); background: rgba(20,20,25,0.98); border-radius:12px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.1); padding:15px 20px;">
+        <h5 class="modal-title font-mono text-white" style="font-size:15px;"><i class="bi bi-box-arrow-up-right text-warning me-2"></i>Extract Archive</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding: 20px;">
+        <div class="mb-3">
+          <label class="form-label text-muted" style="font-size:12px;">Archive File</label>
+          <div class="d-flex align-items-center gap-2 p-2 rounded" style="background:rgba(255,255,255,0.05); border:1px solid var(--glass-border);">
+            <span style="font-size:20px;">📦</span>
+            <span id="extractArchiveName" class="text-white font-mono text-truncate" style="font-size:13px;">-</span>
+          </div>
+        </div>
+        <div class="mb-3">
+          <label for="extractDestPath" class="form-label text-muted" style="font-size:12px;">Extract to Directory</label>
+          <div class="input-group">
+            <input type="text" class="lp-input font-mono" id="extractDestPath" placeholder="/" style="width:100%; border-radius:6px;" onkeypress="if(event.key==='Enter') FMPage.confirmExtract()">
+          </div>
+          <small class="text-muted" style="font-size:11px; display:block; margin-top:4px;">Files will be extracted into this directory location.</small>
+        </div>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1); padding:15px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" id="btnStartExtract" class="btn-lp btn-lp-primary btn-lp-sm" onclick="FMPage.confirmExtract()"><i class="bi bi-box-arrow-up-right me-1"></i> Extract</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+  #dropOverlay { display:none; }
+  #dropOverlay.visible { display:flex !important; }
+  .fm-item {
+    padding:12px 8px; border-radius:8px; cursor:pointer; text-align:center;
+    transition:background 0.15s; border:1px solid transparent; user-select:none;
+    position: relative;
+  }
+  .fm-item:hover { background:var(--glass-bg); }
+  .fm-item.selected { background:rgba(59,50,180,0.5); border-color:var(--accent-primary); }
+  
+  /* Checkbox styling */
+  .fm-checkbox-wrapper {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 10;
+  }
+  .fm-checkbox {
+    width: 15px;
+    height: 15px;
+    cursor: pointer;
+    border-radius: 4px;
+    border: 1px solid var(--glass-border);
+    accent-color: var(--accent-primary);
+  }
+
+  .fm-item-permissions, .fm-item-owner, .fm-item-modified, .fm-item-created { display:none; }
+  .fm-item-icon { font-size:32px; margin-bottom:4px; }
+  .fm-item-name { font-size:13px; font-weight:500; color:var(--text-primary); word-break:break-all; line-height:1.3; }
+  .fm-item-size { font-size:11px; color:var(--text-muted); margin-top:2px; }
+  .fm-item-date { font-size:10px; color:var(--text-muted); margin-top:2px; }
+  
+  .fm-list-view #fmGrid { grid-template-columns:1fr !important; }
+  .fm-list-view .fm-item { display:flex; align-items:center; gap:12px; text-align:left; padding:8px 12px; }
+  .fm-list-view .fm-checkbox-wrapper {
+    position: static;
+    margin-right: 4px;
+  }
+  .fm-list-view .fm-item-icon { font-size:18px; margin:0; }
+  .fm-list-view .fm-item-name { font-size:13.5px; flex:1; min-width:140px; }
+  .fm-list-view .fm-item-date { display:none; }
+  .fm-list-view .fm-item-modified { display: block; font-size:12px; color:var(--text-muted); width: 130px; text-align: left; }
+  .fm-list-view .fm-item-created { display: block; font-size:12px; color:var(--text-muted); width: 130px; text-align: left; }
+  .fm-list-view .fm-item-size { font-size:12px; margin:0; width: 90px; text-align: right; }
+  .fm-list-view .fm-item-permissions { display: block; font-size:12px; color:var(--text-muted); width: 75px; text-align: left; }
+  .fm-list-view .fm-item-owner { display: block; font-size:12px; color:var(--text-muted); width: 100px; text-align: left; }
+
+  .fm-sort-th { transition: color 0.15s; }
+  .fm-sort-th:hover { color: var(--text-primary) !important; }
+
+  @media (max-width: 992px) {
+    .fm-list-view .fm-item-created { display: none !important; }
+    .fm-list-view .fm-header-created { display: none !important; }
+  }
+  @media (max-width: 768px) {
+    .fm-list-view .fm-item-permissions,
+    .fm-list-view .fm-item-owner { display: none !important; }
+    .fm-list-view .fm-header-permissions,
+    .fm-list-view .fm-header-owner { display: none !important; }
+  }
+  
+  .fm-ctx-item { padding:8px 16px; cursor:pointer; font-size:13px; display:flex; align-items:center; gap:8px; color:var(--text-primary); }
+  .fm-ctx-item:hover { background:var(--glass-bg); }
+  .fm-ctx-item i { width:16px; }
+  
+  /* ── Split View Styles ───────────────────────────── */
+  .fm-split-container {
+    border-radius: 10px;
+    background: rgba(8,10,20,0.96);
+    border: 1px solid var(--glass-border);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    min-height: 500px;
+    max-height: calc(100vh - 180px);
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+  }
+  
+  .fm-split-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 16px;
+    background: rgba(0,0,0,0.45);
+    border-bottom: 1px solid var(--glass-border);
+    flex-shrink: 0;
+  }
+  
+  .fm-split-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 1;
+    overflow-x: auto;
+  }
+  
+  .fm-split-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    font-size: 12px;
+    color: var(--text-muted);
+    background: rgba(255,255,255,0.06);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.15s;
+    white-space: nowrap;
+    border: 1px solid transparent;
+  }
+  .fm-split-tab:hover {
+    background: rgba(255,255,255,0.10);
+    color: var(--text-primary);
+  }
+  .fm-split-tab.active {
+    background: rgba(59,130,246,0.25);
+    border-color: rgba(59,130,246,0.4);
+    color: #e0e7ff;
+  }
+  .fm-split-tab-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 3px;
+    font-size: 10px;
+    margin-left: 2px;
+    cursor: pointer;
+    color: var(--text-muted);
+    transition: all 0.15s;
+  }
+  .fm-split-tab-close:hover {
+    background: rgba(239,68,68,0.2);
+    color: #ef4444;
+  }
+  
+  .fm-split-body {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+  }
+  
+  .fm-tree-panel {
+    width: 260px;
+    min-width: 200px;
+    display: flex;
+    flex-direction: column;
+    background: rgba(0,0,0,0.3);
+    border-right: 1px solid var(--glass-border);
+  }
+  
+  .fm-tree-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    border-bottom: 1px solid var(--glass-border);
+    flex-shrink: 0;
+  }
+  
+  .fm-tree-actions {
+    display: flex;
+    gap: 2px;
+  }
+  
+  .fm-tree-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid var(--glass-border);
+    flex-shrink: 0;
+  }
+  .fm-tree-search-icon {
+    position: absolute;
+    left: 9px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 11px;
+    color: var(--text-muted);
+    pointer-events: none;
+    z-index: 1;
+  }
+  .fm-tree-search-clear {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 9px;
+    padding: 4px;
+    cursor: pointer;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.12s;
+    line-height: 1;
+  }
+  .fm-tree-search-clear:hover {
+    color: #ef4444;
+    background: rgba(239,68,68,0.1);
+  }
+  .fm-tree-search input::placeholder {
+    color: var(--text-muted);
+    opacity: 0.6;
+  }
+  .fm-tree-search input:focus {
+    outline: none;
+    background: rgba(255,255,255,0.08) !important;
+  }
+  
+  /* Filtered state — dim non-matching items */
+  .fm-tree-filtering .fm-tree-item.fm-tree-hidden {
+    display: none;
+  }
+  .fm-tree-filtering .fm-tree-children {
+    display: block !important;
+  }
+  .fm-tree-filtering .fm-tree-children .fm-tree-item.fm-tree-hidden {
+    display: none;
+  }
+  .fm-tree-filtering .fm-tree-toggle {
+    visibility: hidden !important;
+  }
+  
+  .fm-tree-container {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: auto;
+    padding: 6px 0;
+  }
+  
+  .fm-tree-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 8px 4px 6px;
+    font-size: 12.5px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    transition: background 0.12s, color 0.12s;
+    white-space: nowrap;
+    user-select: none;
+    border-left: 3px solid transparent;
+    border-radius: 4px;
+    margin: 1px 6px 1px 4px;
+    min-width: max-content;
+  }
+  .fm-tree-item:hover {
+    background: rgba(255,255,255,0.07);
+    color: var(--text-primary);
+  }
+  .fm-tree-item.fm-tree-active {
+    background: rgba(59,130,246,0.22);
+    color: #93c5fd;
+    border-left-color: var(--accent-primary);
+    font-weight: 500;
+  }
+  .fm-tree-item.fm-tree-active:hover {
+    background: rgba(59,130,246,0.30);
+  }
+  .fm-tree-item.fm-tree-dir {
+    font-weight: 500;
+  }
+  
+  .fm-tree-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    font-size: 8px;
+    color: var(--text-muted);
+    flex-shrink: 0;
+    transition: transform 0.18s ease;
+  }
+  .fm-tree-toggle.expanded {
+    transform: rotate(90deg);
+  }
+  
+  .fm-tree-icon {
+    font-size: 14px;
+    flex-shrink: 0;
+    margin-right: 2px;
+  }
+  
+  .fm-tree-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  
+  /* Tree Children Indentation & Visual Guide Lines */
+  .fm-tree-children {
+    display: none;
+    margin-left: 14px;
+    padding-left: 4px;
+    border-left: 1px dashed rgba(255, 255, 255, 0.14);
+    position: relative;
+  }
+  .fm-tree-children.open {
+    display: block;
+  }
+  .fm-tree-children:hover {
+    border-left-color: rgba(99, 102, 241, 0.45);
+  }
+  
+  .fm-tree-empty-folder {
+    padding: 3px 8px 3px 22px;
+    font-size: 11px;
+    color: var(--text-muted);
+    font-style: italic;
+  }
+  
+  .fm-tree-loading {
+    padding: 6px 14px 6px 24px;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  
+  .fm-tree-empty {
+    padding: 20px;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+  
+  /* ── Editor Panel ─────────────────────────────────── */
+  .fm-editor-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: #070a13;
+  }
+  /* Drag & Drop from tree — visual feedback */
+  .fm-editor-panel.fm-drag-over {
+    outline: 2px dashed rgba(99,102,241,0.5);
+    outline-offset: -4px;
+    background: rgba(99,102,241,0.04);
+  }
+  .fm-editor-panel.fm-drag-over .CodeMirror {
+    opacity: 0.85;
+  }
+  .fm-editor-light .fm-tree-children {
+    border-left-color: rgba(0, 0, 0, 0.12);
+  }
+  .fm-editor-light .fm-tree-children:hover {
+    border-left-color: rgba(99, 102, 241, 0.5);
+  }
+  .fm-editor-light .fm-tree-empty-folder {
+    color: #94a3b8;
+  }
+  .fm-editor-light .fm-tree-item:hover {
+    background: rgba(0, 0, 0, 0.05);
+    color: #0f172a;
+  }
+  .fm-editor-light .fm-tree-item.fm-tree-active {
+    background: rgba(59, 130, 246, 0.15);
+    color: #1d4ed8;
+  }
+  .fm-editor-light .fm-editor-panel.fm-drag-over {
+    outline-color: rgba(99,102,241,0.6);
+    background: rgba(99,102,241,0.06);
+  }
+  
+  .fm-editor-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--glass-border);
+    flex-shrink: 0;
+    background: rgba(0,0,0,0.35);
+  }
+  /* Theme toggle button hover states */
+  #fmThemeToggle {
+    transition: all 0.2s;
+  }
+  #fmThemeToggle:hover {
+    background: rgba(255,255,255,0.1);
+    transform: scale(1.1);
+  }
+  #fmThemeToggle:active {
+    transform: scale(0.95);
+  }
+  
+  .fm-unsaved-badge {
+    font-size: 10px;
+    color: #fbbf24;
+    margin-left: auto;
+    animation: pulse-unsaved 1.5s ease-in-out infinite;
+  }
+  
+  @keyframes pulse-unsaved {
+    0%, 100% { opacity: 0.6; }
+    50% { opacity: 1; }
+  }
+  
+  .fm-editor-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    position: relative;
+  }
+  
+  .fm-editor-textarea {
+    width: 100% !important;
+    height: 100% !important;
+    flex: 1;
+    min-width: 0;
+    resize: none;
+    border: none;
+    outline: none;
+  }
+  
+  .fm-editor-body .CodeMirror {
+    flex: 1;
+    width: 100% !important;
+    height: 100% !important;
+    min-width: 0;
+    font-size: 12.5px;
+    line-height: 1.6;
+    font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  }
+  .fm-editor-body .CodeMirror-gutters {
+    background: #080b18;
+    border-right: 1px solid rgba(255,255,255,0.08);
+  }
+  .fm-editor-body .CodeMirror-linenumber {
+    color: rgba(255,255,255,0.35);
+    padding: 0 12px 0 4px;
+    font-size: 11px;
+  }
+  .fm-editor-body .CodeMirror-cursor {
+    border-left: 2px solid #a5b4fc;
+  }
+  .fm-editor-body .CodeMirror-selected {
+    background: rgba(99,102,241,0.35) !important;
+  }
+  .fm-editor-body .CodeMirror-activeline-background {
+    background: rgba(255,255,255,0.05) !important;
+  }
+  .fm-editor-body .CodeMirror-matchingbracket {
+    color: inherit !important;
+    background: rgba(99,102,241,0.4);
+    border-bottom: 1px solid var(--accent-primary);
+  }
+  .fm-editor-body .CodeMirror-foldmarker {
+    color: var(--text-muted);
+    text-shadow: none;
+  }
+
+  /* ── Preview Container (Images & PDFs) ────────────── */
+  .fm-preview-container {
+    display: none;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: #0c0e18;
+    position: relative;
+    overflow: auto;
+  }
+  /* When showing preview — hide CodeMirror editor widget, show preview */
+  .fm-editor-body.fm-showing-preview .CodeMirror,
+  .fm-editor-body.fm-showing-preview .CodeMirror-gutters {
+    display: none !important;
+  }
+  .fm-editor-body.fm-showing-preview .fm-preview-container {
+    display: flex !important;
+  }
+  .fm-preview-loading {
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 12px;
+    padding: 40px;
+  }
+  
+  /* ── Audio / Video Media Player ────────────────── */
+  .fm-media-player {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    padding: 20px;
+    gap: 20px;
+  }
+  .fm-media-player.fm-audio-player {
+    padding: 40px 20px;
+    gap: 24px;
+  }
+  .fm-media-info {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    text-align: center;
+  }
+  .fm-media-icon {
+    font-size: 48px;
+    color: var(--accent-primary);
+    opacity: 0.7;
+    margin-bottom: 8px;
+  }
+  .fm-media-name {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-primary);
+    word-break: break-all;
+  }
+  .fm-media-path {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: 'JetBrains Mono', monospace;
+    word-break: break-all;
+    max-width: 100%;
+  }
+  .fm-media-player audio {
+    width: 100%;
+    max-width: 500px;
+    border-radius: 8px;
+  }
+  .fm-media-player video {
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    border-radius: 6px;
+    box-shadow: 0 4px 24px rgba(0,0,0,0.3);
+    background: #000;
+  }
+  /* Light theme media player */
+  .fm-editor-light .fm-media-icon {
+    opacity: 0.8;
+  }
+  .fm-editor-light .fm-media-name {
+    color: #1e293b;
+  }
+  .fm-editor-light .fm-media-player video {
+    box-shadow: 0 4px 24px rgba(0,0,0,0.1);
+  }
+  .fm-preview-content {
+    display: flex;
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    align-items: center;
+    justify-content: center;
+    overflow: auto;
+    position: relative;
+  }
+  /* Image zoom wrapper */
+  .fm-zoom-wrapper {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 100%;
+    min-height: 100%;
+    transition: transform 0.05s ease-out;
+    transform-origin: center center;
+  }
+  .fm-zoom-wrapper.fm-zoom-mode-fit {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .fm-zoom-wrapper img {
+    border-radius: 2px;
+    box-shadow: 0 4px 24px rgba(0,0,0,0.3);
+    pointer-events: none;
+    user-select: none;
+    transition: none;
+  }
+  .fm-zoom-wrapper.fm-zoom-mode-fit img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+  .fm-zoom-wrapper.fm-zoom-mode-custom img {
+    max-width: none;
+    max-height: none;
+    object-fit: none;
+  }
+  .fm-preview-content img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    border-radius: 4px;
+    box-shadow: 0 4px 24px rgba(0,0,0,0.3);
+  }
+  
+  /* ── Zoom Controls Toolbar ───────────────────── */
+  .fm-zoom-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 6px 10px;
+    background: rgba(15,17,30,0.85);
+    border-bottom: 1px solid var(--glass-border);
+    flex-shrink: 0;
+    user-select: none;
+    backdrop-filter: blur(8px);
+  }
+  .fm-zoom-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 26px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    border-radius: 5px;
+    cursor: pointer;
+    transition: all 0.12s;
+    font-size: 12px;
+  }
+  .fm-zoom-btn:hover {
+    background: rgba(255,255,255,0.08);
+    color: var(--text-primary);
+  }
+  .fm-zoom-btn:active {
+    transform: scale(0.92);
+  }
+  .fm-zoom-btn.fm-zoom-level {
+    width: auto;
+    min-width: 46px;
+    padding: 0 6px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .fm-zoom-btn.fm-zoom-level:hover {
+    background: rgba(255,255,255,0.06);
+    color: #93c5fd;
+  }
+  .fm-zoom-separator {
+    width: 1px;
+    height: 16px;
+    background: rgba(255,255,255,0.1);
+    margin: 0 4px;
+  }
+  /* Light theme zoom toolbar */
+  .fm-editor-light .fm-zoom-toolbar {
+    background: rgba(240,242,247,0.9);
+    border-bottom-color: #e2e4e8;
+  }
+  .fm-editor-light .fm-zoom-btn {
+    color: #64748b;
+  }
+  .fm-editor-light .fm-zoom-btn:hover {
+    background: rgba(0,0,0,0.04);
+    color: #1e293b;
+  }
+  .fm-editor-light .fm-zoom-btn.fm-zoom-level:hover {
+    background: rgba(0,0,0,0.04);
+    color: #6366f1;
+  }
+  .fm-editor-light .fm-zoom-separator {
+    background: rgba(0,0,0,0.1);
+  }
+  .fm-preview-content iframe {
+    width: 100%;
+    height: 100%;
+    border: none;
+    background: #fff;
+  }
+  .fm-preview-error {
+    text-align: center;
+    color: #f87171;
+    font-size: 13px;
+    padding: 40px;
+  }
+  .fm-preview-error i {
+    font-size: 40px;
+    display: block;
+    margin-bottom: 12px;
+  }
+  /* Light theme overrides */
+  .fm-editor-light .fm-preview-container {
+    background: #f0f2f5;
+  }
+  .fm-editor-light .fm-preview-content img {
+    box-shadow: 0 4px 24px rgba(0,0,0,0.1);
+  }
+
+  /* ── Editor Light Theme ─────────────────────────────── */
+  .fm-editor-light .fm-editor-panel {
+    background: #f8f9fc;
+  }
+  .fm-editor-light .fm-editor-header {
+    background: rgba(255,255,255,0.85);
+    border-bottom-color: #e2e4e8;
+    color: #334155;
+  }
+  .fm-editor-light .fm-editor-header #fmEditorPath {
+    color: #334155;
+  }
+  .fm-editor-light .fm-editor-footer {
+    background: rgba(255,255,255,0.85);
+    border-top-color: #e2e4e8;
+  }
+  .fm-editor-light .fm-editor-stats {
+    color: #64748b;
+  }
+  .fm-editor-light .fm-editor-footer-right small {
+    color: #64748b !important;
+  }
+  .fm-editor-light .fm-editor-footer-right kbd {
+    background: #e2e4e8 !important;
+    color: #475569 !important;
+  }
+  .fm-editor-light .fm-editor-body .CodeMirror-gutters {
+    background: #f1f3f5;
+    border-right-color: #e2e4e8;
+  }
+  .fm-editor-light .fm-editor-body .CodeMirror-linenumber {
+    color: rgba(0,0,0,0.35);
+  }
+  .fm-editor-light .fm-editor-body .CodeMirror-cursor {
+    border-left-color: #6366f1;
+  }
+  .fm-editor-light .fm-editor-body .CodeMirror-selected {
+    background: rgba(99,102,241,0.20) !important;
+  }
+  .fm-editor-light .fm-editor-body .CodeMirror-activeline-background {
+    background: rgba(0,0,0,0.04) !important;
+  }
+  .fm-editor-light .fm-editor-body .CodeMirror-matchingbracket {
+    background: rgba(99,102,241,0.15);
+    border-bottom-color: #6366f1;
+  }
+  .fm-editor-light .fm-unsaved-badge {
+    color: #d97706;
+  }
+  
+  /* ── Find & Replace Bar ─────────────────────────────── */
+  .fm-search-bar {
+    background: rgba(18, 22, 34, 0.96);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--glass-border);
+    padding: 8px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    z-index: 10;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+    animation: fmSlideDown 0.15s ease-out;
+  }
+  @keyframes fmSlideDown {
+    from { opacity: 0; transform: translateY(-8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .fm-search-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+  .fm-search-toggle-btn {
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 4px;
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.15s, color 0.15s;
+  }
+  .fm-search-toggle-btn:hover {
+    color: var(--text-primary);
+  }
+  .fm-search-toggle-btn.expanded i {
+    transform: rotate(90deg);
+  }
+  .fm-search-input-wrap {
+    flex: 1;
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .fm-search-input {
+    width: 100%;
+    height: 28px;
+    background: rgba(0, 0, 0, 0.4);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    padding: 2px 75px 2px 10px;
+    color: #fff;
+    font-family: var(--font-mono, monospace);
+    font-size: 12px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  .fm-search-input:focus {
+    border-color: var(--accent-primary, #6366f1);
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25);
+  }
+  .fm-search-options {
+    position: absolute;
+    right: 4px;
+    display: flex;
+    gap: 2px;
+  }
+  .fm-search-opt-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 5px;
+    cursor: pointer;
+    line-height: 1.2;
+    transition: all 0.15s;
+    user-select: none;
+  }
+  .fm-search-opt-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+  }
+  .fm-search-opt-btn.active {
+    background: rgba(99, 102, 241, 0.35);
+    border-color: rgba(99, 102, 241, 0.6);
+    color: #a5b4fc;
+  }
+  .fm-search-count {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: var(--font-mono, monospace);
+    white-space: nowrap;
+    min-width: 75px;
+    text-align: center;
+  }
+  .fm-search-count.has-matches {
+    color: #38bdf8;
+  }
+  .fm-search-count.no-matches {
+    color: #f87171;
+  }
+  .fm-search-nav-btns {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .fm-search-action-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: var(--text-secondary);
+    width: 24px;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 11px;
+    transition: all 0.15s;
+  }
+  .fm-search-action-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+  }
+  .fm-replace-actions {
+    display: flex;
+    gap: 6px;
+  }
+  .cm-searching {
+    background-color: rgba(234, 179, 8, 0.38) !important;
+    outline: 1px solid rgba(234, 179, 8, 0.7);
+    border-radius: 2px;
+  }
+  .cm-searching-current {
+    background-color: rgba(249, 115, 22, 0.65) !important;
+    outline: 2px solid #f97316 !important;
+    border-radius: 2px;
+  }
+  /* Light theme overrides for search bar */
+  .fm-editor-light .fm-search-bar {
+    background: rgba(245, 247, 250, 0.98);
+    border-bottom-color: #e2e4e8;
+  }
+  .fm-editor-light .fm-search-input {
+    background: #fff;
+    border-color: #cbd5e1;
+    color: #1e293b;
+  }
+  .fm-editor-light .fm-search-input:focus {
+    border-color: #6366f1;
+  }
+  .fm-editor-light .fm-search-action-btn {
+    color: #475569;
+  }
+  .fm-editor-light .fm-search-action-btn:hover {
+    background: #e2e4e8;
+    color: #0f172a;
+  }
+  
+  .fm-editor-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 16px;
+    border-top: 1px solid var(--glass-border);
+    background: rgba(0,0,0,0.35);
+    flex-shrink: 0;
+  }
+  
+  .fm-editor-stats {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: 'JetBrains Mono', monospace;
+  }
+  
+  .fm-editor-footer-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  
+  .fm-split-divider {
+    width: 6px;
+    background: var(--glass-border);
+    flex-shrink: 0;
+    cursor: col-resize;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    transition: background 0.15s;
+    z-index: 10;
+  }
+  .fm-split-divider:hover {
+    background: rgba(99,102,241,0.3);
+  }
+  .fm-split-divider.dragging {
+    background: var(--accent-primary);
+  }
+  
+  .fm-divider-grip {
+    width: 2px;
+    height: 32px;
+    border-radius: 3px;
+    background: rgba(255,255,255,0.15);
+    transition: all 0.15s;
+    box-shadow: 0 0 6px rgba(99,102,241,0.2);
+  }
+  .fm-split-divider:hover .fm-divider-grip {
+    background: rgba(255,255,255,0.4);
+    height: 40px;
+  }
+  .fm-split-divider.dragging .fm-divider-grip {
+    background: #fff;
+    height: 48px;
+    box-shadow: 0 0 12px rgba(99,102,241,0.5);
+  }
+  
+  /* Body dragging state */
+  body.fm-resizing {
+    cursor: col-resize !important;
+    user-select: none !important;
+  }
+  
+  /* Responsive: stack tree on top on small screens */
+  @media (max-width: 768px) {
+    .fm-split-body {
+      flex-direction: column;
+    }
+    .fm-tree-panel {
+      width: 100% !important;
+      min-width: 100%;
+      max-height: 200px;
+      border-right: none;
+      border-bottom: 1px solid var(--glass-border);
+    }
+    .fm-split-divider {
+      width: 100% !important;
+      height: 5px;
+      cursor: row-resize;
+    }
+  }
+</style>
+
+<!-- CodeMirror: Syntax Highlighting Editor (self-hosted) -->
+<link rel="stylesheet" href="/css/codemirror/codemirror.min.css">
+<link rel="stylesheet" href="/css/codemirror/material-darker.min.css">
+<link rel="stylesheet" href="/css/codemirror/material.min.css">
+<script src="/js/codemirror/codemirror.min.js"></script>
+<script src="/js/codemirror/active-line.min.js"></script>
+<script src="/js/codemirror/closebrackets.min.js"></script>
+<script src="/js/codemirror/matchbrackets.min.js"></script>
+<!-- Language Modes -->
+<script src="/js/codemirror/javascript.min.js"></script>
+<script src="/js/codemirror/xml.min.js"></script>
+<script src="/js/codemirror/css.min.js"></script>
+<script src="/js/codemirror/htmlmixed.min.js"></script>
+<script src="/js/codemirror/python.min.js"></script>
+<script src="/js/codemirror/php.min.js"></script>
+<script src="/js/codemirror/shell.min.js"></script>
+<script src="/js/codemirror/sql.min.js"></script>
+<script src="/js/codemirror/yaml.min.js"></script>
+<script src="/js/codemirror/markdown.min.js"></script>
+<script src="/js/codemirror/clike.min.js"></script>
+
+<!-- Global Drag & Drop Overlay -->
+<div id="dropOverlay" style="position: fixed; inset: 0; background: rgba(15, 23, 42, 0.85); backdrop-filter: blur(8px); z-index: 9999; display: none; align-items: center; justify-content: center; flex-direction: column; border: 3px dashed var(--accent-primary); pointer-events: none;">
+  <i class="bi bi-cloud-arrow-up text-primary mb-3" style="font-size: 64px;"></i>
+  <h3 class="text-white fw-bold">Drop files here to upload</h3>
+  <p class="text-muted">Files will be queued for upload into current directory</p>
+</div>
+<style>
+  #dropOverlay.visible { display: flex !important; }
+</style>
+
+<script src="/js/filemanager.js"></script>
+
+{% endblock %}

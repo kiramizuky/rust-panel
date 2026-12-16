@@ -1,0 +1,610 @@
+use std::process::Stdio;
+
+use axum::{
+    body::Body,
+    extract::{Query, State},
+    http::{header, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::process::Command;
+use tokio_util::io::ReaderStream;
+
+use panelku_auth::AuthUser;
+use panelku_core::{guard::run_safe_command, response::ok, AppError};
+
+use crate::router::DataCtx;
+
+#[derive(Deserialize)]
+pub struct DbEngineQuery {
+    pub engine: Option<String>,
+    pub database: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct CreateDropDbBody {
+    pub engine: Option<String>,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+pub struct QueryBody {
+    pub engine: Option<String>,
+    pub database: String,
+    pub sql: String,
+}
+
+#[derive(Deserialize)]
+pub struct BackupDbBody {
+    pub engine: Option<String>,
+    pub database: String,
+    pub description: Option<String>,
+}
+
+fn normalize_engine(engine: Option<&str>) -> Result<&'static str, AppError> {
+    match engine.unwrap_or("mysql").to_lowercase().as_str() {
+        "mysql" | "mariadb" => Ok("mysql"),
+        "postgres" | "postgresql" => Ok("postgres"),
+        "sqlite" | "sqlite3" => Ok("sqlite"),
+        _ => Err(AppError::BadRequest("Engine database tidak didukung".into())),
+    }
+}
+
+fn validate_identifier(name: &str) -> Result<(), AppError> {
+    if name.is_empty()
+        || name.len() > 64
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(AppError::BadRequest(
+            "Nama database hanya boleh berisi huruf, angka, '_' atau '-'".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub async fn get_status(
+    user: AuthUser,
+    State(_ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+
+    let mysql_bin = run_safe_command("which", &["mysql"], 3000).await.ok;
+    let mariadb_svc = run_safe_command("systemctl", &["is-active", "mariadb"], 3000).await;
+    let mysql_svc = run_safe_command("systemctl", &["is-active", "mysql"], 3000).await;
+    let pg_bin = run_safe_command("which", &["psql"], 3000).await.ok;
+    let pg_svc = run_safe_command("systemctl", &["is-active", "postgresql"], 3000).await;
+    let sqlite_bin = run_safe_command("which", &["sqlite3"], 3000).await.ok;
+
+    Ok(ok(
+        json!({
+            "mysql": {
+                "installed": mysql_bin,
+                "running": (mariadb_svc.ok && mariadb_svc.stdout.trim() == "active")
+                    || (mysql_svc.ok && mysql_svc.stdout.trim() == "active"),
+            },
+            "postgres": {
+                "installed": pg_bin,
+                "running": pg_svc.ok && pg_svc.stdout.trim() == "active",
+            },
+            "sqlite": {
+                "installed": sqlite_bin,
+            }
+        }),
+        "Status engine database berhasil diambil",
+    ))
+}
+
+pub async fn list_databases(
+    user: AuthUser,
+    State(_ctx): State<DataCtx>,
+    Query(q): Query<DbEngineQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    let engine = normalize_engine(q.engine.as_deref())?;
+
+    let dbs: Vec<String> = match engine {
+        "mysql" => {
+            let out = run_safe_command("mysql", &["-N", "-e", "SHOW DATABASES;"], 10_000).await;
+            if !out.ok {
+                return Err(AppError::Internal(format!(
+                    "Gagal mengambil daftar database MySQL: {}",
+                    out.stderr
+                )));
+            }
+            out.stdout
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect()
+        }
+        "postgres" => {
+            let out = run_safe_command(
+                "psql",
+                &[
+                    "-U",
+                    "postgres",
+                    "-Atc",
+                    "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname;",
+                ],
+                10_000,
+            )
+            .await;
+            if !out.ok {
+                return Err(AppError::Internal(format!(
+                    "Gagal mengambil daftar database PostgreSQL: {}",
+                    out.stderr
+                )));
+            }
+            out.stdout
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+
+    Ok(ok(
+        json!({ "engine": engine, "databases": dbs }),
+        "Daftar database berhasil diambil",
+    ))
+}
+
+pub async fn create_database(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<CreateDropDbBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(body.engine.as_deref())?;
+    validate_identifier(&body.name)?;
+
+    let out = match engine {
+        "mysql" => {
+            let sql = format!("CREATE DATABASE `{}`;", body.name);
+            run_safe_command("mysql", &["-e", &sql], 10_000).await
+        }
+        "postgres" => {
+            let sql = format!("CREATE DATABASE \"{}\";", body.name);
+            run_safe_command("psql", &["-U", "postgres", "-c", &sql], 10_000).await
+        }
+        _ => {
+            return Err(AppError::BadRequest(
+                "Pembuatan database tidak berlaku untuk SQLite".into(),
+            ))
+        }
+    };
+
+    if !out.ok {
+        return Err(AppError::Internal(format!(
+            "Gagal membuat database: {}",
+            out.stderr
+        )));
+    }
+
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "create",
+        "database",
+        Some(body.name.clone()),
+        Some(format!("engine={engine}")),
+    );
+
+    Ok(ok(
+        json!({ "engine": engine, "name": body.name }),
+        "Database berhasil dibuat",
+    ))
+}
+
+pub async fn drop_database(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<CreateDropDbBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(body.engine.as_deref())?;
+    validate_identifier(&body.name)?;
+
+    if matches!(
+        body.name.as_str(),
+        "mysql" | "information_schema" | "performance_schema" | "sys" | "postgres"
+    ) {
+        return Err(AppError::BadRequest(
+            "Database sistem tidak boleh dihapus".into(),
+        ));
+    }
+
+    let out = match engine {
+        "mysql" => {
+            let sql = format!("DROP DATABASE `{}`;", body.name);
+            run_safe_command("mysql", &["-e", &sql], 10_000).await
+        }
+        "postgres" => {
+            let sql = format!("DROP DATABASE \"{}\";", body.name);
+            run_safe_command("psql", &["-U", "postgres", "-c", &sql], 10_000).await
+        }
+        _ => {
+            return Err(AppError::BadRequest(
+                "Penghapusan database tidak berlaku untuk SQLite".into(),
+            ))
+        }
+    };
+
+    if !out.ok {
+        return Err(AppError::Internal(format!(
+            "Gagal menghapus database: {}",
+            out.stderr
+        )));
+    }
+
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "delete",
+        "database",
+        Some(body.name.clone()),
+        Some(format!("engine={engine}")),
+    );
+
+    Ok(ok(
+        json!({ "engine": engine, "name": body.name, "dropped": true }),
+        "Database berhasil dihapus",
+    ))
+}
+
+pub async fn list_tables(
+    user: AuthUser,
+    State(_ctx): State<DataCtx>,
+    Query(q): Query<DbEngineQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    let engine = normalize_engine(q.engine.as_deref())?;
+    let db_name = q
+        .database
+        .as_deref()
+        .ok_or_else(|| AppError::BadRequest("Parameter database wajib diisi".into()))?;
+    validate_identifier(db_name)?;
+
+    let tables: Vec<String> = match engine {
+        "mysql" => {
+            let out = run_safe_command("mysql", &["-N", db_name, "-e", "SHOW TABLES;"], 10_000).await;
+            if !out.ok {
+                return Err(AppError::Internal(format!(
+                    "Gagal mengambil daftar tabel: {}",
+                    out.stderr
+                )));
+            }
+            out.stdout
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect()
+        }
+        "postgres" => {
+            let out = run_safe_command(
+                "psql",
+                &[
+                    "-U",
+                    "postgres",
+                    "-d",
+                    db_name,
+                    "-Atc",
+                    "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename;",
+                ],
+                10_000,
+            )
+            .await;
+            if !out.ok {
+                return Err(AppError::Internal(format!(
+                    "Gagal mengambil daftar tabel PostgreSQL: {}",
+                    out.stderr
+                )));
+            }
+            out.stdout
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+
+    Ok(ok(
+        json!({ "engine": engine, "database": db_name, "tables": tables }),
+        "Daftar tabel berhasil diambil",
+    ))
+}
+
+pub async fn execute_query(
+    user: AuthUser,
+    State(_ctx): State<DataCtx>,
+    Json(body): Json<QueryBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(body.engine.as_deref())?;
+    validate_identifier(&body.database)?;
+
+    let sql = body.sql.trim();
+    if sql.is_empty() || sql.len() > 16_384 {
+        return Err(AppError::BadRequest("Query SQL tidak valid".into()));
+    }
+
+    let out = match engine {
+        "mysql" => run_safe_command("mysql", &[&body.database, "-e", sql], 15_000).await,
+        "postgres" => {
+            run_safe_command("psql", &["-U", "postgres", "-d", &body.database, "-c", sql], 15_000)
+                .await
+        }
+        _ => {
+            return Err(AppError::BadRequest(
+                "Eksekusi query langsung belum didukung untuk SQLite".into(),
+            ))
+        }
+    };
+
+    if !out.ok {
+        return Err(AppError::BadRequest(format!("Query error: {}", out.stderr)));
+    }
+
+    Ok(ok(
+        json!({
+            "engine": engine,
+            "database": body.database,
+            "output": out.stdout,
+        }),
+        "Query berhasil dieksekusi",
+    ))
+}
+
+/// Streaming dump (mysqldump / pg_dump) langsung ke HTTP chunked response
+/// tanpa buffering di RAM agar database berukuran besar tidak timeout / OOM.
+pub async fn dump_database(
+    user: AuthUser,
+    State(_ctx): State<DataCtx>,
+    Query(q): Query<DbEngineQuery>,
+) -> Result<Response, AppError> {
+    user.require_permission("database", "read")?;
+    let engine = normalize_engine(q.engine.as_deref())?;
+    let db_name = q
+        .database
+        .as_deref()
+        .ok_or_else(|| AppError::BadRequest("Parameter database wajib diisi".into()))?;
+    validate_identifier(db_name)?;
+
+    let mut cmd = match engine {
+        "mysql" => {
+            let mut c = Command::new("mysqldump");
+            c.args([
+                "--single-transaction",
+                "--quick",
+                "--routines",
+                "--triggers",
+                db_name,
+            ]);
+            c
+        }
+        "postgres" => {
+            let mut c = Command::new("pg_dump");
+            c.args(["-U", "postgres", "--no-owner", "--no-acl", db_name]);
+            c
+        }
+        _ => {
+            return Err(AppError::BadRequest(
+                "Streaming dump hanya mendukung MySQL/MariaDB dan PostgreSQL".into(),
+            ))
+        }
+    };
+
+    cmd.stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| AppError::Internal(format!("Gagal menjalankan dump process: {e}")))?;
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| AppError::Internal("Gagal membuka stdout stream dump".into()))?;
+
+    // Reap child process when stream finishes without dropping early
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+
+    let stream = ReaderStream::new(stdout);
+    let body = Body::from_stream(stream);
+    let filename = format!("{db_name}.sql");
+
+    let mut resp = Response::new(body);
+    *resp.status_mut() = StatusCode::OK;
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/sql; charset=utf-8"),
+    );
+    if let Ok(cd) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
+        headers.insert(header::CONTENT_DISPOSITION, cd);
+    }
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+
+    Ok(resp)
+}
+
+/// Async background backup ke file .sql.gz + pencatatan ke tabel backup_snapshots.
+pub async fn backup_database_to_file(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<BackupDbBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(body.engine.as_deref())?;
+    validate_identifier(&body.database)?;
+
+    let lock_key = format!("db_backup:{}:{}", engine, body.database);
+    let guard = ctx
+        .locks
+        .try_acquire_owned(&lock_key)
+        .map_err(AppError::Conflict)?;
+
+    let backup_dir = ctx.storage_dir.join("backups").join("databases");
+    tokio::fs::create_dir_all(&backup_dir)
+        .await
+        .map_err(|e| AppError::Internal(format!("Gagal membuat direktori backup: {e}")))?;
+
+    let ts = chrono::Utc::now().format("%Y%m%d_%H%M%S");
+    let filename = format!("{}_{}_{}.sql.gz", engine, body.database, ts);
+    let dest_path = backup_dir.join(&filename);
+    let dest_str = dest_path.to_string_lossy().to_string();
+
+    let shell_cmd = match engine {
+        "mysql" => format!(
+            "mysqldump --single-transaction --quick --routines --triggers {} | gzip > '{}'",
+            body.database, dest_str
+        ),
+        "postgres" => format!(
+            "pg_dump -U postgres --no-owner --no-acl {} | gzip > '{}'",
+            body.database, dest_str
+        ),
+        _ => {
+            return Err(AppError::BadRequest(
+                "Backup file async hanya mendukung MySQL dan PostgreSQL".into(),
+            ))
+        }
+    };
+
+    let process_id = ctx
+        .processes
+        .spawn_command(
+            format!("Backup DB {} ({})", body.database, engine),
+            "bash",
+            vec!["-c".into(), shell_cmd],
+            Some(guard),
+        )
+        .await;
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let desc = body
+        .description
+        .unwrap_or_else(|| format!("Database dump ({engine})"));
+
+    sqlx::query(
+        "INSERT INTO backup_snapshots (id, name, target_path, snapshot_path, size_bytes, type, is_locked, description, created_at)
+         VALUES (?1, ?2, ?3, ?4, 0, 'database', 0, ?5, ?6)",
+    )
+    .bind(&id)
+    .bind(&filename)
+    .bind(&body.database)
+    .bind(&dest_str)
+    .bind(&desc)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    // B6: update size_bytes once background dump finishes
+    let db_upd = ctx.db.clone();
+    let procs_upd = ctx.processes.clone();
+    let pid_upd = process_id.clone();
+    let snap_id = id.clone();
+    let dest_upd = dest_path.clone();
+    tokio::spawn(async move {
+        for _ in 0..720 {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            if let Some(st) = procs_upd.get(&pid_upd) {
+                if st.status != "running" {
+                    if let Ok(meta) = tokio::fs::metadata(&dest_upd).await {
+                        let _ = sqlx::query("UPDATE backup_snapshots SET size_bytes = ?1 WHERE id = ?2")
+                            .bind(meta.len() as i64)
+                            .bind(&snap_id)
+                            .execute(&db_upd)
+                            .await;
+                    }
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+    });
+
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "backup",
+        "database",
+        Some(body.database.clone()),
+        Some(filename.clone()),
+    );
+
+    Ok(ok(
+        json!({
+            "processId": process_id,
+            "snapshotId": id,
+            "path": dest_str,
+        }),
+        "Backup database dimulai di latar belakang",
+    ))
+}
+
+pub async fn list_backups(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    let backup_dir = ctx.storage_dir.join("backups").join("databases");
+    let mut files = Vec::new();
+    if let Ok(mut rd) = tokio::fs::read_dir(&backup_dir).await {
+        while let Ok(Some(entry)) = rd.next_entry().await {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let size = entry.metadata().await.map(|m| m.len()).unwrap_or(0);
+            files.push(json!({ "filename": name, "sizeBytes": size }));
+        }
+    }
+    Ok(ok(json!({ "backups": files }), "Daftar backup database berhasil diambil"))
+}
+
+pub async fn download_backup_file(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    axum::extract::Path(filename): axum::extract::Path<String>,
+) -> Result<Response, AppError> {
+    user.require_permission("database", "read")?;
+    if filename.contains('/') || filename.contains('\\') || filename.contains("..") {
+        return Err(AppError::BadRequest("Nama file backup tidak valid".into()));
+    }
+    let path = ctx.storage_dir.join("backups").join("databases").join(&filename);
+    let file = tokio::fs::File::open(&path)
+        .await
+        .map_err(|_| AppError::NotFound("File backup tidak ditemukan".into()))?;
+    let stream = ReaderStream::new(file);
+    let mut resp = Response::new(Body::from_stream(stream));
+    *resp.status_mut() = StatusCode::OK;
+    if let Ok(cd) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
+        resp.headers_mut().insert(header::CONTENT_DISPOSITION, cd);
+    }
+    Ok(resp)
+}
+
+pub async fn delete_backup_file(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    axum::extract::Path(filename): axum::extract::Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    if filename.contains('/') || filename.contains('\\') || filename.contains("..") {
+        return Err(AppError::BadRequest("Nama file backup tidak valid".into()));
+    }
+    let path = ctx.storage_dir.join("backups").join("databases").join(&filename);
+    let _ = tokio::fs::remove_file(&path).await;
+    Ok(ok(json!({ "filename": filename, "deleted": true }), "File backup berhasil dihapus"))
+}

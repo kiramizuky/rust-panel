@@ -1,0 +1,102 @@
+use axum::response::IntoResponse;
+use axum::Json;
+use serde::Deserialize;
+use serde_json::json;
+use sysinfo::System;
+
+use panelku_auth::AuthUser;
+use panelku_core::guard::run_safe_command;
+use panelku_core::response::ok;
+use panelku_core::AppError;
+
+#[derive(Deserialize)]
+pub struct AgentExecBody {
+    pub command: String,
+    pub args: Option<Vec<String>>,
+}
+
+pub async fn health(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    Ok(ok(
+        json!({
+            "status": "ok",
+            "agent": "panelku-rust-agent",
+            "version": env!("CARGO_PKG_VERSION"),
+            "authenticatedAs": user.username,
+        }),
+        "Agent healthy",
+    ))
+}
+
+pub async fn stats(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("monitor", "read")?;
+    let data = tokio::task::spawn_blocking(|| {
+        let mut sys = System::new_all();
+        sys.refresh_cpu_all();
+        sys.refresh_memory();
+        json!({
+            "cpuPercent": sys.global_cpu_usage(),
+            "memoryTotal": sys.total_memory(),
+            "memoryUsed": sys.used_memory(),
+            "uptime": System::uptime(),
+            "hostname": System::host_name(),
+        })
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?;
+
+    Ok(ok(data, "Agent stats retrieved"))
+}
+
+pub async fn services(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let mut results = Vec::new();
+    for svc in ["nginx", "caddy", "apache2", "mariadb", "mysql", "postgresql", "redis-server", "docker"] {
+        let out = run_safe_command("systemctl", &["is-active", svc], 2500).await;
+        results.push(json!({
+            "name": svc,
+            "active": out.ok && out.stdout.trim() == "active",
+            "state": out.stdout.trim(),
+        }));
+    }
+    Ok(ok(json!({ "services": results }), "Agent services retrieved"))
+}
+
+pub async fn docker_containers(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "read")?;
+    let out = run_safe_command("docker", &["ps", "-a", "--format", "{{json .}}"], 5000).await;
+    let list: Vec<serde_json::Value> = if out.ok {
+        out.stdout
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(ok(json!({ "containers": list }), "Agent docker containers retrieved"))
+}
+
+pub async fn exec(
+    user: AuthUser,
+    Json(body): Json<AgentExecBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let allowed = ["systemctl", "df", "free", "uptime", "docker", "nginx", "ufw"];
+    if !allowed.contains(&body.command.as_str()) {
+        return Err(AppError::Forbidden(format!(
+            "Command '{}' is not in agent allowlist",
+            body.command
+        )));
+    }
+    let args_vec = body.args.unwrap_or_default();
+    let arg_refs: Vec<&str> = args_vec.iter().map(String::as_str).collect();
+    let out = run_safe_command(&body.command, &arg_refs, 15_000).await;
+    Ok(ok(
+        json!({
+            "ok": out.ok,
+            "exitCode": out.exit_code,
+            "stdout": out.stdout,
+            "stderr": out.stderr,
+        }),
+        "Agent command executed",
+    ))
+}

@@ -1,0 +1,20 @@
+[package]
+name = "panelku-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+panelku-core = { path = "../panelku-core" }
+panelku-auth = { path = "../panelku-auth" }
+panelku-plugins = { path = "../panelku-plugins" }
+axum.workspace = true
+minijinja.workspace = true
+socketioxide.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sysinfo.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+anyhow.workspace = true

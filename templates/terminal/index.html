@@ -1,0 +1,235 @@
+{% extends "layout.html" %}
+{% block body %}
+<style>
+  .lp-container:has(#terminalsContainer) {
+    padding-top: 15px !important;
+    padding-bottom: 15px !important;
+  }
+  .terminal-main-card {
+    width: 100%;
+    padding: 10px;
+    background: rgba(0,0,0,0.55);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - 215px);
+    min-height: 480px;
+    border: 1px solid var(--glass-border);
+    border-radius: 16px;
+    box-shadow: var(--glass-shadow);
+  }
+</style>
+
+<div class="lp-hero-header" style="margin-bottom:14px;">
+  <div class="lp-hero-title-wrap">
+    <div class="lp-hero-icon"><i class="bi bi-terminal-fill"></i></div>
+    <div>
+      <h1 class="lp-page-title" style="font-size:22px;font-weight:700;margin:0;">Web Terminal</h1>
+      <p class="lp-page-subtitle" style="color:var(--text-muted);margin:0;font-size:13px;">Resilient interactive shell with session resume &amp; asciinema recording</p>
+    </div>
+  </div>
+  <div>
+    <button class="btn-lp btn-lp-primary" onclick="TerminalPage.openCopilotModal('generate')">
+      <i class="bi bi-stars me-1"></i> AI Copilot &amp; Assistant
+    </button>
+  </div>
+</div>
+
+<div class="terminal-main-card">
+  <div id="terminalTabs" class="d-flex align-items-center mb-2" style="border-bottom: 1px solid var(--glass-border); padding-bottom: 5px; overflow-x:auto;">
+    <div id="tabList" class="d-flex gap-1"></div>
+    <button class="btn btn-sm btn-outline-secondary ms-2" onclick="TerminalPage.addTab()" style="font-size:12px; flex-shrink:0;"><i class="bi bi-plus-lg"></i> New Tab</button>
+    
+    <div class="ms-auto d-flex align-items-center gap-2">
+      <span id="terminalStatusBadge" class="badge bg-secondary-subtle text-secondary border border-secondary-subtle d-inline-flex align-items-center gap-1" style="font-size:11px; font-weight:500;">
+        <i class="bi bi-circle-fill" style="font-size:7px;"></i><span id="terminalStatusText">Connecting...</span>
+      </span>
+      <button id="terminalReconnectBtn" class="btn btn-sm btn-outline-warning d-none" onclick="TerminalPage.reconnect()" style="font-size:11px; padding:2px 8px;" title="Reconnect terminal session">
+        <i class="bi bi-arrow-clockwise me-1"></i>Reconnect
+      </button>
+      <div class="dropdown">
+        <button class="btn btn-sm btn-outline-info dropdown-toggle" type="button" data-bs-toggle="dropdown" style="font-size:12px;">
+          <i class="bi bi-code-slash"></i> Snippets
+        </button>
+        <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end" style="font-size:12px;">
+          <li><a class="dropdown-item" href="#" onclick="TerminalPage.insertSnippet('htop')">Run htop</a></li>
+          <li><a class="dropdown-item" href="#" onclick="TerminalPage.insertSnippet('tail -f /var/log/syslog')">Tail Syslog</a></li>
+          <li><a class="dropdown-item" href="#" onclick="TerminalPage.insertSnippet('df -h')">Check Disk (df -h)</a></li>
+          <li><a class="dropdown-item" href="#" onclick="TerminalPage.insertSnippet('netstat -tulpn')">Check Ports (netstat)</a></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  
+  <div id="terminalsContainer" style="width: 100%; flex: 1; min-height: 0; position:relative; overflow:hidden;">
+    <!-- terminal containers will be injected here -->
+  </div>
+  
+  <button id="aiTerminalFixBtn" class="btn-lp btn-lp-primary d-none" style="position: absolute; bottom: 20px; right: 20px; z-index: 100; box-shadow: 0 4px 20px rgba(99,102,241,0.5); border: 1px solid rgba(255,255,255,0.2);" onclick="TerminalPage.openCopilotModal('fix')">
+    <i class="bi bi-magic me-1"></i> Fix Error with AI
+  </button>
+</div>
+<link href="/css/xterm.min.css" rel="stylesheet">
+<script src="/js/xterm.min.js"></script>
+<script src="/js/xterm-addon-fit.min.js"></script>
+
+<!-- Unified Terminal AI Copilot & Diagnostics Modal -->
+<div class="modal fade" id="terminalCopilotModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered modal-lg" style="max-width: 820px;">
+    <div class="modal-content lp-glass-card" style="background: rgba(15,20,32,0.98); border: 1px solid rgba(255,255,255,0.12); box-shadow: 0 16px 48px rgba(0,0,0,0.6); border-radius: 16px;">
+      <div class="modal-header border-0 pb-2 pt-3 px-4" style="display:flex; justify-content:space-between; align-items:center;">
+        <div>
+          <h5 class="modal-title" style="font-size: 17px; font-weight: 600; display:flex; align-items:center; gap:8px;">
+            <i class="bi bi-stars text-primary"></i> Terminal AI Copilot &amp; Diagnostics
+          </h5>
+          <p style="color:var(--text-muted); font-size:12px; margin:2px 0 0 0;">Intelligent assistant for shell command generation, error diagnostics, and server troubleshooting.</p>
+        </div>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <div class="px-4 pt-2">
+        <ul class="nav nav-pills gap-2" id="copilotTabs" role="tablist" style="background: rgba(0,0,0,0.3); padding: 5px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.06);">
+          <li class="nav-item" role="presentation" style="flex:1;">
+            <button class="nav-link active w-100 text-center py-2" id="tab-generate-btn" data-bs-toggle="pill" data-bs-target="#tab-generate" type="button" role="tab" style="font-size:13px; font-weight:500; border-radius:8px;">
+              <i class="bi bi-terminal-plus me-1"></i> Generate Command
+            </button>
+          </li>
+          <li class="nav-item" role="presentation" style="flex:1;">
+            <button class="nav-link w-100 text-center py-2" id="tab-fix-btn" data-bs-toggle="pill" data-bs-target="#tab-fix" type="button" role="tab" style="font-size:13px; font-weight:500; border-radius:8px;">
+              <i class="bi bi-wrench-adjustable me-1"></i> Diagnose &amp; Fix Error
+            </button>
+          </li>
+          <li class="nav-item" role="presentation" style="flex:1;">
+            <button class="nav-link w-100 text-center py-2" id="tab-chat-btn" data-bs-toggle="pill" data-bs-target="#tab-chat" type="button" role="tab" style="font-size:13px; font-weight:500; border-radius:8px;">
+              <i class="bi bi-chat-dots me-1"></i> Ask AI Assistant
+            </button>
+          </li>
+        </ul>
+      </div>
+
+      <div class="modal-body pt-3 pb-4 px-4">
+        <div class="tab-content" id="copilotTabContent">
+          
+          <!-- Tab 1: Generate Command -->
+          <div class="tab-pane fade show active" id="tab-generate" role="tabpanel">
+            <div class="lp-form-group mb-3">
+              <label class="lp-label" style="font-size:12.5px; font-weight:500; margin-bottom:6px;">Describe what you want to do in plain English:</label>
+              <textarea id="copilotPromptInput" class="lp-input font-mono" rows="3" style="font-size:13px; line-height:1.5; resize:vertical; margin-bottom:8px; border-radius:8px;" placeholder="Example: Find files > 100MB on disk, check listening ports, check RAM usage... (Press Ctrl+Enter to generate)" onkeydown="if(event.ctrlKey && event.key==='Enter') { event.preventDefault(); TerminalPage.generateCopilotCommand(); }"></textarea>
+              <div class="d-flex justify-content-between align-items-center">
+                <span class="text-muted" style="font-size:11px;"><kbd style="background:rgba(255,255,255,0.1);color:#ddd;padding:2px 5px;border-radius:4px;">Ctrl</kbd> + <kbd style="background:rgba(255,255,255,0.1);color:#ddd;padding:2px 5px;border-radius:4px;">Enter</kbd> for quick generate</span>
+                <button class="btn-lp btn-lp-primary px-3 py-2" id="copilotGenerateBtn" onclick="TerminalPage.generateCopilotCommand()" style="font-size:13px; font-weight:600; box-shadow:0 2px 10px rgba(99,102,241,0.3);">
+                  <i class="bi bi-stars me-1"></i> Generate Command
+                </button>
+              </div>
+            </div>
+
+            <!-- Quick Suggestion Badges -->
+            <div class="d-flex flex-wrap gap-2 mb-3 align-items-center">
+              <span style="font-size:11px; color:var(--text-muted);">Quick Suggestions:</span>
+              <button class="badge bg-dark border border-secondary text-light text-decoration-none py-1 px-2" style="font-size:11px; cursor:pointer;" onclick="TerminalPage.setQuickPrompt('Find files larger than 100MB')">📁 Find Files > 100MB</button>
+              <button class="badge bg-dark border border-secondary text-light text-decoration-none py-1 px-2" style="font-size:11px; cursor:pointer;" onclick="TerminalPage.setQuickPrompt('Show all listening network ports')">🔌 Listening Ports</button>
+              <button class="badge bg-dark border border-secondary text-light text-decoration-none py-1 px-2" style="font-size:11px; cursor:pointer;" onclick="TerminalPage.setQuickPrompt('Show RAM usage and top 10 memory processes')">📊 Top Memory</button>
+              <button class="badge bg-dark border border-secondary text-light text-decoration-none py-1 px-2" style="font-size:11px; cursor:pointer;" onclick="TerminalPage.setQuickPrompt('Check disk usage and largest directories')">💾 Disk Usage</button>
+              <button class="badge bg-dark border border-secondary text-light text-decoration-none py-1 px-2" style="font-size:11px; cursor:pointer;" onclick="TerminalPage.setQuickPrompt('Prune unused Docker containers and images')">🐳 Docker Cleanup</button>
+            </div>
+
+            <!-- Result Box -->
+            <div id="copilotResultBox" class="d-none p-3 rounded" style="background: rgba(10,14,24,0.9); border: 1px solid var(--glass-border);">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="text-white fw-bold" style="font-size: 13px;"><i class="bi bi-terminal me-1 text-primary"></i> Generated Linux Command</span>
+                <span id="copilotRiskBadge" class="lp-badge lp-badge-success" style="font-size: 11px;">Safe</span>
+              </div>
+              <div class="position-relative mb-2">
+                <pre id="copilotCommandOutput" class="p-3 rounded text-success mb-0" style="background:#05070d; font-family:'JetBrains Mono', monospace; font-size:13px; line-height:1.5; white-space:pre-wrap; border:1px solid rgba(255,255,255,0.08);"></pre>
+              </div>
+              <div id="copilotExplanationBox" class="p-2 mb-3 rounded" style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.05);">
+                <p id="copilotExplanation" class="text-secondary small mb-0" style="font-size:12.5px; line-height:1.4;"></p>
+              </div>
+              <div class="d-flex justify-content-end gap-2">
+                <button class="btn-lp btn-lp-secondary" onclick="TerminalPage.copyCopilotCommand()"><i class="bi bi-clipboard me-1"></i> Copy Command</button>
+                <button class="btn-lp btn-lp-primary" onclick="TerminalPage.runCopilotCommand()"><i class="bi bi-play-fill me-1"></i> Insert &amp; Run in Terminal</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Diagnose & Fix Error -->
+          <div class="tab-pane fade" id="tab-fix" role="tabpanel">
+            <div class="mb-3">
+              <label class="lp-label" style="font-size:12.5px; font-weight:500; margin-bottom:6px;">Latest Detected Terminal Output Log:</label>
+              <textarea id="fixLogInput" class="form-control font-mono" rows="4" style="background:#05070d; color:#f87171; font-size:12px; border:1px solid rgba(255,255,255,0.1); border-radius:8px; resize:vertical;" placeholder="Terminal error output will appear here..."></textarea>
+              <div class="d-flex justify-content-between align-items-center mt-2">
+                <small class="text-muted" style="font-size:11.5px;">AI will diagnose the root cause of the error above and suggest a fix command.</small>
+                <button class="btn-lp btn-lp-primary" onclick="TerminalPage.analyzeTerminalError()"><i class="bi bi-magic me-1"></i> Diagnose &amp; Fix</button>
+              </div>
+            </div>
+
+            <!-- Fix Result Box -->
+            <div id="fixResultBox" class="d-none p-3 rounded" style="background: rgba(10,14,24,0.9); border: 1px solid var(--glass-border);">
+              <div class="d-flex align-items-center gap-2 mb-2">
+                <i class="bi bi-check2-circle text-success" style="font-size:18px;"></i>
+                <span class="text-white fw-bold" style="font-size: 13.5px;">AI Diagnosis &amp; Solution</span>
+              </div>
+              <div id="fixExplanationOutput" class="p-3 rounded mb-3" style="background:rgba(255,255,255,0.04); font-size:13px; line-height:1.5; color:var(--text-secondary); border:1px solid rgba(255,255,255,0.06);"></div>
+              <div id="fixCmdContainer" class="d-none">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <label class="lp-label mb-0" style="font-size:11.5px;">Suggested Fix Command:</label>
+                  <span id="fixRiskBadge" class="lp-badge lp-badge-success" style="font-size:10px;">Safe</span>
+                </div>
+                <pre id="fixCommandOutput" class="p-3 rounded text-info mb-3" style="background:#05070d; font-family:'JetBrains Mono', monospace; font-size:13px; line-height:1.5; white-space:pre-wrap; border:1px solid rgba(255,255,255,0.08);"></pre>
+                <div class="d-flex justify-content-end gap-2">
+                  <button class="btn-lp btn-lp-secondary" onclick="TerminalPage.copyFixCommand()"><i class="bi bi-clipboard me-1"></i> Copy Fix Command</button>
+                  <button class="btn-lp btn-lp-primary" onclick="TerminalPage.runFixCommand()"><i class="bi bi-play-fill me-1"></i> Run Fix in Terminal</button>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+          <!-- Tab 3: AI Assistant Chat -->
+          <div class="tab-pane fade" id="tab-chat" role="tabpanel">
+            <div id="modalChatMessages" class="p-3 rounded mb-3" style="background:#05070d; border:1px solid rgba(255,255,255,0.08); height:320px; overflow-y:auto; display:flex; flex-direction:column; gap:12px; font-size:13px;">
+              <div style="background:rgba(255,255,255,0.05); padding:10px 14px; border-radius:12px; max-width:85%; align-self:flex-start; line-height:1.5; color:var(--text-secondary);">
+                Hello! I am the <strong>Terminal AI Assistant</strong>. Ask me anything about bash syntax, Linux troubleshooting, service configuration, or server management.
+              </div>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center; width: 100%;">
+              <input type="text" id="modalChatInput" class="lp-input" style="flex: 1 1 auto; margin: 0; font-size: 13.5px; height: 42px;" placeholder="Ask about Linux, bash commands, or server issues..." onkeydown="if(event.key==='Enter') TerminalPage.sendModalChatMessage()">
+              <button class="btn-lp btn-lp-primary" style="flex-shrink: 0; height: 42px; padding: 0 18px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px;" onclick="TerminalPage.sendModalChatMessage()">
+                <i class="bi bi-send-fill"></i> Send
+              </button>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Terminal Login Modal -->
+<div class="modal fade" id="terminalLoginModal" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false">
+  <div class="modal-dialog modal-dialog-centered modal-sm">
+    <div class="modal-content lp-glass-card">
+      <div class="modal-header border-0 pb-0">
+        <h5 class="modal-title" style="font-size: 16px; font-weight: 600;"><i class="bi bi-terminal"></i> Terminal Login</h5>
+      </div>
+      <div class="modal-body pt-3 pb-2">
+        <form id="terminalLoginForm" onsubmit="event.preventDefault(); TerminalPage.connect(document.getElementById('osUser').value);">
+          <div class="lp-form-group mb-0">
+            <label class="lp-label">OS Username</label>
+            <input type="text" id="osUser" class="lp-input" value="root" placeholder="Enter OS user" required autocomplete="off">
+            <small style="color:var(--text-muted); font-size:11px; margin-top:5px; display:block;">Defaults to root. If non-root, it will prompt for OS password inside the terminal.</small>
+          </div>
+        </form>
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="submit" form="terminalLoginForm" class="btn-lp btn-lp-primary w-100">Connect</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/js/terminal.js"></script>
+
+{% endblock %}

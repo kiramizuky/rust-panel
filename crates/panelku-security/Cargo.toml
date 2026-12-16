@@ -1,0 +1,23 @@
+[package]
+name = "panelku-security"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+panelku-core = { path = "../panelku-core" }
+panelku-auth = { path = "../panelku-auth" }
+axum.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+dashmap.workspace = true
+sysinfo.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+hex.workspace = true
+tracing.workspace = true
+anyhow.workspace = true

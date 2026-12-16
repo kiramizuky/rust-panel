@@ -1,0 +1,357 @@
+{% extends "layout.html" %}
+{% block body %}
+<div class="row g-4 align-items-start">
+  <!-- Left Side: Navigation & Profile Card (Unified) -->
+  <div class="col-12 col-lg-4">
+    <div class="settings-sidebar">
+      <!-- Header Banner / Profile Area -->
+      <div class="settings-sidebar-header">
+        <!-- Avatar Ring -->
+        <div style="position:relative; display:inline-block;">
+          <div class="settings-avatar" style="margin:0 auto 10px;">
+            <i class="bi bi-journal-text"></i>
+          </div>
+        </div>
+        <h5 class="settings-sidebar-name">Panel Changelog</h5>
+        <p class="settings-sidebar-sub">Release details &amp; features history</p>
+      </div>
+
+      <!-- Navigation List -->
+      <div class="settings-nav">
+        <a href="/settings/profile" class="settings-nav-item">
+          <i class="bi bi-person"></i> My Profile
+        </a>
+        <a href="/settings/users" class="settings-nav-item">
+          <i class="bi bi-people"></i> Users
+        </a>
+        <a href="/settings/roles" class="settings-nav-item">
+          <i class="bi bi-shield-lock"></i> Roles &amp; Permissions
+        </a>
+        <a href="/settings/password-policy" class="settings-nav-item">
+          <i class="bi bi-lock-fill"></i> Password Policy
+        </a>
+        <a href="/settings/themes" class="settings-nav-item">
+          <i class="bi bi-palette"></i> Themes
+        </a>
+        <a href="/settings/audit" class="settings-nav-item">
+          <i class="bi bi-journal-text"></i> Audit Log
+        </a>
+        <a href="/settings/changelog" class="settings-nav-item active">
+          <i class="bi bi-file-earmark-text-fill"></i> Changelog
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Side: Changelog List -->
+  <div class="col-12 col-lg-8 settings-content">
+    <div class="settings-section">
+      <div class="settings-section-header">
+        <h5 class="settings-section-title">
+          <i class="bi bi-file-earmark-text text-primary"></i> Version Changelog
+        </h5>
+        <span class="lp-badge lp-badge-success" style="font-size: 10px;">v3.8.0 Active</span>
+      </div>
+      <div class="settings-section-body" style="display: flex; flex-direction: column; gap: 20px;">
+        
+        <!-- Release Version 3.8.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-primary);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v3.8.0 <span class="lp-badge lp-badge-success" style="font-size: 9px; padding: 2px 6px;">Latest Release</span></h6>
+            <span style="font-size: 11px; color: var(--text-muted);">November 26, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            AI Vulnerability Scanner &amp; Remediation Center, Resilient Web Terminal with Session Recording, Centralized i18n Engine, Declarative Schema Validation, and Full International English Standardization.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>AI Vulnerability Scanner &amp; Report Exports (<code>/vulnerabilities</code>):</strong> Multi-vector automated host audits across Linux OS, runtimes, web servers, databases, websites, and plugins with a 0–100 Security Health Score, token-authenticated <strong>Markdown (<code>.md</code>) &amp; JSON (<code>.json</code>)</strong> audit exports, and improved detection for Nginx <code>server_tokens</code>, OpenSSH <code>LoginGraceTime 0</code>, and UFW status.</li>
+            <li><strong>Resilient Web Terminal &amp; Asciinema Recording (<code>/terminal</code>):</strong> Added 16ms PTY output batching, 128 KB scrollback ring-buffer, seamless <code>terminal:attach</code> session resume across WebSocket reconnects without killing running commands, and role-scoped <strong>asciinema v2 (<code>.cast</code>)</strong> session recording (<code>/api/terminal/recordings</code>).</li>
+            <li><strong>Centralized i18n &amp; Full English UI/API:</strong> Standardized all 42 modules, views, modals, and AI Copilot responses to international English, backed by a lightweight JSON localization engine (<code>/api/system/locale</code>, <code>LP.t()</code>) supporting <code>en</code> (default) and <code>id</code>.</li>
+            <li><strong>Declarative API Validation &amp; Native ABI Diagnostics:</strong> Added <code>validateSchema()</code> middleware with OpenAPI sync, plus Node.js ABI compatibility checks (<code>better-sqlite3</code> &amp; <code>node-pty</code>) inside <code>panelku doctor</code> and low-RAM temporary swap support in the installer.</li>
+            <li><strong>Viral CVE &amp; Core Hardening:</strong> Mitigations for OpenSSH regreSSHion (CVE-2024-6387), CUPS (CVE-2024-47176), Needrestart (CVE-2024-11003), exposed <code>.env</code>/<code>.git</code> leaks, HS256 JWT pinning, WebSocket RBAC enforcement, standardized <code>LP.confirm()</code> dialogs across all modules, and File Manager hierarchical tree view.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 3.7.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-primary);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v3.7.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">October 22, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Operations CLI (<code>panelku</code>), Immutable Asset Caching, Docker Socket Proxy, Stricter CSP, Fast Monitoring &amp; SQL Analytics Downsampling, and Opt-in Systemd Hardening.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>Operations CLI (<code>panelku</code>):</strong> Native diagnostic and management tool linked to <code>/usr/local/bin/panelku</code> providing <code>status</code>, <code>doctor</code>, <code>check-update</code>, <code>rollback</code>, and <code>reset-password</code> with <code>--json</code> support.</li>
+            <li><strong>Performance &amp; Caching:</strong> Content-hash query strings (<code>?v=&lt;sha256-12&gt;</code>) with 1-year immutable caching for static assets, gzip/compression middleware, and SQL-side analytics downsampling (max 500 points).</li>
+            <li><strong>Security Hardening:</strong> CSP with <code>script-src-attr 'none'</code>, Docker socket proxy isolation (<code>tecnativa/docker-socket-proxy</code>), loopback-only <code>/metrics</code>, and optional dedicated systemd user with <code>ProtectSystem=strict</code> (<code>PANELKU_HARDENED=1</code>).</li>
+            <li><strong>Safe Installer &amp; Packaging:</strong> Node 22 runtime, safe git-based installer protecting existing databases/certs, and automatic admin password generator with forced first-login change.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 3.6.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-success);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v3.6.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">September 22, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Universal Multi-Module Auto-Healing Engine (AutoHeal 2.0) across all 40 modules, PostgreSQL Collation Mismatch Auto-Remediation, High-Performance Queue Architecture (BullMQ + Redis with in-memory fallback), and Interactive Multi-Module Health Matrix.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>Universal Multi-Module Auto-Healing Engine (AutoHeal 2.0):</strong> Modular provider architecture covering Web (Nginx config syntax test &amp; auto-rollback, PHP-FPM), Database (Postgres collation fix, MySQL, SQLite WAL, Redis, MongoDB), Containers (Docker daemon &amp; socket watchdog, CrashLoopBackOff detection), Storage (multi-stage emergency disk cleanup, inode checks, RAM drop_caches), Security (UFW anti-lockout, Fail2ban socket purge, SSL expiry check), and Runtime (native C++ binary verification, Baileys lock, zombie port clearance).</li>
+            <li><strong>PostgreSQL Collation Mismatch Auto-Remediation:</strong> Automatic recovery during <code>CREATE DATABASE</code> when encountering glibc / OS collation mismatches on <code>template1</code> &amp; <code>postgres</code> via <code>REFRESH COLLATION VERSION</code> without manual DBA intervention.</li>
+            <li><strong>High-Performance Queue Architecture (BullMQ + Redis):</strong> Unified background task processing for backups, restores, and git deployments with concurrency management, EventBus notifications, and resilient in-memory fallback.</li>
+            <li><strong>Interactive Multi-Module Health Matrix &amp; 1-Click Heal:</strong> Real-time visual matrix dashboard displaying health status across all service categories with 1-click global self-healing and per-module toggle switches.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 3.5.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-success);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v3.5.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">August 31, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Multi-Node Mesh &amp; Fleet Orchestration, Visual Docker Compose Studio, CrowdSec Community Defense, ZFS/Btrfs Instant Snapshots, Real-Time Multi-Channel Incident Alerting &amp; Auto-Remediation, and Advanced Database GUI Studio.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>Docker Compose Visual Studio &amp; Auto HTTPS:</strong> Visual 2-way form &amp; YAML synchronizer, stack logs tailing, environment variable matrix, and 1-Click Let's Encrypt / ZeroSSL auto-reverse proxy.</li>
+            <li><strong>CrowdSec Community Defense &amp; Honeypot Traps:</strong> Integrated CrowdSec decisions sync, bad bot traps (<code>/.env</code>, <code>/.git</code>, <code>/wp-login.php</code>), RCE Shellshock filter, GeoIP shield, and 1-Click System Hardening.</li>
+            <li><strong>Multi-Node Server Clustering &amp; Agent Mesh:</strong> Centralized multi-server fleet capacity aggregator, 1-Click cryptographic pairing tokens, one-line bootstrap installer, and parallel remote command dispatcher.</li>
+            <li><strong>ZFS / Btrfs Instant Snapshots &amp; 1-Second Rollback:</strong> Point-in-time snapshot manager supporting LVM thin pools, ZFS datasets, and Btrfs subvolumes with instant rollback.</li>
+            <li><strong>Multi-Channel Alerting &amp; Auto-Remediation:</strong> Broadcasts incidents to Telegram, Discord, Slack, WhatsApp, Email, and WebPush with automated incident remediation (Emergency Disk Cleanup, Dead Service Resurrect, OOM mitigation).</li>
+            <li><strong>Advanced Database GUI Studio:</strong> Visual table browser with double-click inline cell editing, dynamic row insertion modal, safe row deletion, and interactive SQL Scratchpad with <code>EXPLAIN</code> query execution plan visualization.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 3.3.0 (Fase 5) -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-success);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v3.3.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">August 29, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Enterprise Observability &amp; K3s Kubernetes Cluster Inspector — Native OpenMetrics Prometheus Exporter (<code>/metrics</code>), K3s &amp; MicroK8s Pod &amp; Node Inspector, and Centralized Fleet Telemetry.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>Prometheus / OpenMetrics Exporter (Fase 5):</strong> Exposes real-time CPU cores, memory bytes, load averages, Docker containers, and active WAF rules formatted for Prometheus &amp; Grafana scraping at <code>/metrics</code>.</li>
+            <li><strong>Lightweight Kubernetes Inspector (Fase 5):</strong> Auto-detects local K3s and MicroK8s engines, enumerating cluster nodes, pods, services, and workloads.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 3.2.0 (Fase 4) -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-info);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v3.2.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">August 29, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Smart Storage &amp; Disaster Recovery — Instant Volume Snapshots, 1-Click Rollback Points, and Automated Backup Archive Verification.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>Instant Volume Snapshots (Fase 4):</strong> Capture point-in-time recovery archives of <code>/var/www</code> or specific directories before performing risky updates or migrations.</li>
+            <li><strong>1-Click Snapshot Rollback (Fase 4):</strong> Instantly restore entire application trees from verified snapshot archives.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 3.1.0 (Fase 3) -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-warning);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v3.1.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">August 29, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Autonomous AI Copilot &amp; Smart Operations — Terminal AI Copilot with Natural Language to Shell translation, Safety Guardrails, Predictive Log Anomaly Detection, and Automated RCA Incident Generator.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>Terminal AI Copilot (Fase 3):</strong> Translate natural language requests to accurate Linux commands directly in Web Terminal with Safety Guardrails protecting against destructive commands.</li>
+            <li><strong>Predictive Log Anomaly Detection (Fase 3):</strong> Proactive background scanner detecting OOM killer warnings, HTTP 502/504 gateway failures, database pool exhaustion, and SSH brute-force bursts.</li>
+            <li><strong>Incident Post-Mortem &amp; RCA Generator (Fase 3):</strong> Automated structured Root Cause Analysis report generation with impact timelines and remediation history.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 3.0.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-primary);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v3.0.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">August 29, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Major App Ecosystem &amp; Threat Intelligence Release — 1-Click Docker App Store Marketplace (20+ Templates), Container Live Resource Limits &amp; Stats, and Real-Time GeoIP Threat Map with Country Shield.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>1-Click Docker App Store (Fase 2):</strong> 20+ curated production-ready application templates across AI &amp; LLM (Ollama, Open WebUI, n8n), Web &amp; CMS (WordPress + MariaDB, Nextcloud, Ghost, Strapi), Dev &amp; Tools (Portainer CE, Uptime Kuma, Vaultwarden, Gitea), Databases (phpMyAdmin, pgAdmin 4, Redis Commander), and Media/IoT (Jellyfin, Home Assistant, Mosquitto MQTT). Includes interactive dynamic form wizard for instant Docker Compose deployment.</li>
+            <li><strong>Container Live Resource Limits &amp; Stats (Fase 2):</strong> Real-time monitoring of CPU usage %, Memory usage / limit MB, and Network RX/TX with in-place adjustment of Memory Limits, CPU Quota (NanoCPUs), and Restart Policies directly via Dockerode without restarting or destroying containers.</li>
+            <li><strong>Real-Time GeoIP Threat Map &amp; Geo-Shield (Fase 2):</strong> Global attack origin mapping resolving Fail2Ban &amp; WAF intrusion logs into geographic coordinates, top attacking countries breakdown, live blocked attack feed, and 1-Click Geo-Shield country blocking.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 2.9.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-info);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v2.9.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">August 28, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Enterprise Security &amp; Mobile PWA Release — Hardware WebAuthn / Passkeys (FIDO2), Progressive Web App (PWA) with WebPush Alerts, and Automated Security Health &amp; CVE Vulnerability Scanner.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>WebAuthn / Passkeys (FIDO2) (Fase 1):</strong> True passwordless and biometric authentication (Touch ID, Windows Hello, Face ID, YubiKey) powered by <code>@simplewebauthn/server</code> v13 with multi-device credential management in user settings.</li>
+            <li><strong>Progressive Web App &amp; WebPush Notifications (Fase 1):</strong> Native-like mobile and desktop PWA support with Service Worker offline caching and background push notifications for critical server alerts.</li>
+            <li><strong>Automated Security Health &amp; Vulnerability Scanner (Fase 1):</strong> Host audit engine scoring system health (0-100), inspecting UFW firewall, SSH hardening, unpatched CVE packages, exposed database ports, and default passwords with 1-click auto-remediation.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 2.0.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-success);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v2.0.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">July 28, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Major Architecture &amp; Security Release — Password Policy Engine, Split-View File Manager with CodeMirror &amp; Media Previews, CSP Security Hardening, and 0-Vulnerability Dependency Audit.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>Password Policy Engine:</strong> Enforce password complexity rules (length, uppercase, lowercase, numbers, symbols), automated expiration reminder background job, forced change on login (<code>mustChangePassword</code>), audit trail &amp; JSON import/export.</li>
+            <li><strong>Split-View File Manager:</strong> Dual-pane interface with side-by-side file tree &amp; editor, smooth draggable divider handle, and full-width responsive flex container.</li>
+            <li><strong>Self-Hosted CodeMirror:</strong> Integrated CodeMirror editor with syntax modes, bracket matching, active line highlighting, line numbers, and instant light/dark theme switcher.</li>
+            <li><strong>Media &amp; Document Previewer:</strong> Inline previewer for images (with zoom controls &amp; wheel zoom), audio, video, and PDF reader iframe inside split view.</li>
+            <li><strong>Tree-to-Editor Drag &amp; Drop:</strong> Drag items from file tree to editor to automatically insert path strings at cursor.</li>
+            <li><strong>CSP Nonce Security Hardening:</strong> Automated Content Security Policy nonce injection for all inline scripts &amp; style blocks.</li>
+            <li><strong>Rate Limiting &amp; 0 Vulnerabilities:</strong> Refined API &amp; Download Token rate limiters, plus 100% resolution of high-severity npm audit vulnerabilities.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 1.9.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-success);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v1.9.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">July 17, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Major feature expansion — 12 new modules including GPU Manager, Power Manager, Mail Server Manager, CDN &amp; Cache Manager, IoT &amp; Edge Device Manager, Enhanced Database Explorer, Runtime Managers, and more.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>GPU Manager:</strong> NVIDIA GPU monitoring via nvidia-smi — per-GPU utilization, temperature, fan speed, clocks, CUDA/CUDNN detection, process management with kill, power limit control, GPU reset.</li>
+            <li><strong>Power Manager:</strong> CPU governor control &amp; frequency scaling, power profiles (Performance/Balanced/Power-Saver), system sleep (suspend/hibernate/hybrid-sleep), thermal zone monitoring &gt;85&deg;C alerts, fan RPM monitoring.</li>
+            <li><strong>Mail Server Manager:</strong> Postfix/Dovecot/SpamAssassin — install/uninstall, domains, email accounts (SHA512-CRYPT), mail queue view/flush/delete-by-ID, SpamAssassin score config, SSL cert viewer, journalctl logs.</li>
+            <li><strong>CDN &amp; Cache Manager:</strong> Cloudflare API (zone list, purge all/URL, 24h analytics), Varnish (status/control, VCL editor with syntax validation, cache purge), Redis cache stats (hit/miss/expired) &amp; flush, Full Page Cache (Nginx FPC).</li>
+            <li><strong>IoT &amp; Edge Device Manager:</strong> Mosquitto MQTT broker (install/config/users/ACL/publish QoS 0/1/2), Home Assistant &amp; Node-RED Docker deploy, network device discovery via nmap/arp, MQTT metrics.</li>
+            <li><strong>Enhanced Database Explorer:</strong> Complete rewrite with 5 tabs — Browse (paginated, sortable), Structure (columns/keys/FK/indexes), Query (SQL console, Ctrl+Enter), Export (JSON/CSV/SQL), Import (CSV/SQL), History (last 100).</li>
+            <li><strong>Runtime Managers:</strong> Node.js version management via nvm/nodenv, Python virtual environments via pyenv with Gunicorn/Uvicorn, MongoDB full management panel, Redis keyspace/memory/config manager, Apache virtual host manager.</li>
+            <li><strong>Backup &amp; Disaster Recovery:</strong> Rclone + S3 integration — automated scheduled backups, retention policies, one-click restore, offsite backup verification.</li>
+            <li><strong>Analytics Dashboard:</strong> Historical metrics with time-range selectors, log aggregation with search/filter, trend analysis charts, exportable reports.</li>
+            <li><strong>Multi-User RBAC + SSO/LDAP:</strong> LDAP authentication, SAML/OpenID Connect SSO, fine-grained resource permissions, group-based role mapping.</li>
+            <li><strong>Service Mesh &amp; Auto-Healing:</strong> systemd health checks, auto-restart on failure, configurable intervals, alerting, service dependency management.</li>
+            <li><strong>Auto-Updater &amp; Rollback:</strong> One-click panel update via git, pre-update health check, automatic rollback on failure, version comparison, update history log.</li>
+            <li><strong>Caddy Server Manager:</strong> Full Caddyfile editor with syntax highlighting, automatic HTTPS via Let's Encrypt, reverse proxy config, static file serving, import management.</li>
+            <li><strong>AI Auto-Repair &amp; Intelligent Assistant:</strong> GPT-powered log analysis, automatic error pattern detection, intelligent fix suggestions with one-click apply, predictive alerting, self-healing recommendation engine.</li>
+            <li><strong>Comprehensive Swagger API Docs:</strong> OpenAPI 3.0 documentation for all 23+ modules with interactive Try-It-Out, search, and categorized browsing.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 1.8.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-success);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v1.8.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">July 15, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Security Patch &amp; Stability Release — Critical vulnerability fixes across File Manager, installation script, and graceful shutdown.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>[CRIT-1]</strong> Shell injection fix — replaced shell interpolation with <code>execFile()</code>.</li>
+            <li><strong>[CRIT-2]</strong> Zip Slip protection in File Manager.</li>
+            <li><strong>[CRIT-3]</strong> Upload extension filter (18 dangerous types).</li>
+            <li><strong>[HIGH-1]</strong> Graceful shutdown race condition fix (WAL-safe).</li>
+            <li><strong>[HIGH-4]</strong> Install dir fix (<code>/opt/linux-panel</code> → <code>/opt/panelku</code>).</li>
+            <li><strong>[MED-7]</strong> Storage permission hardened to <code>750</code>.</li>
+            <li><strong>install.sh:</strong> Multi-distro rewrite with secure secrets.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 1.7.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-primary);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v1.7.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">July 13, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Added OpenClaw AI Copilot Floating assistant, Nginx Reverse Proxy Docker Mapper, PHP Pool Configuration Manager, Database Visual Explorer/Console, WhatsApp Alerting (Baileys), Service Watchdog Auto-Healer, Visual Audit Log Dashboard, Security Advisor (One-Click Fix), Multi-Cloud S3 Backups, Terminal AI Troubleshooting, Git Webhook Auto-Build pipelines, and optional Tailscale VPN integration.
+          </p>
+        </div>
+
+
+        <!-- Release Version 1.6.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-primary);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v1.6.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">July 9, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Introduced Multi-Node Cluster Manager, automated daily SQLite database backups, Web Terminal command audit logging, and GitHub Actions CI/CD pipeline for Docker Hub.
+          </p>
+        </div>
+
+        <!-- Release Version 1.5.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid rgba(255,255,255,0.1);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v1.5.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">July 8, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Introduced PHP Manager, Multi-Factor Authentication (2FA), SSH Key Manager, Let's Encrypt auto-renewals, Fail2Ban logs, real distro-aware daily auto-updates, panel restart controls, architecture fallback logic, and package-lock git recovery.
+          </p>
+        </div>
+
+        <!-- Release Version 1.3.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid rgba(255,255,255,0.1);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v1.3.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">July 4, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Introduced Plugin Marketplace improvements, 4 new server management modules, dynamic hot-routing, and automatic firewall opening rules.
+          </p>
+        </div>
+
+        <!-- Release Version 1.2.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid rgba(255,255,255,0.1);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v1.2.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">June 30, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Added visual database installation setup, secure user account management constraints, WhatsApp API token UI, and Syncthing autoconfig.
+          </p>
+        </div>
+
+        <!-- Release Version 1.1.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid rgba(255,255,255,0.1);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v1.1.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">June 29, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Added comprehensive multi-distribution support and architectural updates.
+          </p>
+        </div>
+
+        <!-- Release Version 1.0.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid rgba(255,255,255,0.1);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v1.0.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">June 26, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Initial release of the lightweight Panelku Linux Control Panel.
+          </p>
+        </div>
+
+      </div>
+    </div>
+  </div>
+</div>
+
+{% endblock %}

@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#4f46e5">
+  <title>Login - Panelku</title>
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <link rel="manifest" href="/public/manifest.json">
+  <link href="/css/bootstrap.min.css" rel="stylesheet">
+  <link href="/css/bootstrap-icons.css" rel="stylesheet">
+  <link href="/css/app.css" rel="stylesheet">
+  <style>
+    body {
+      margin: 0;
+      background-image: url('/images/bg.png');
+      background-size: cover;
+      background-position: center;
+      background-attachment: fixed;
+      font-family: var(--font-sans);
+    }
+    .login-container {
+      min-height: 100vh;
+    }
+    .info-column {
+      background: rgba(10, 15, 30, 0.45);
+      backdrop-filter: blur(15px);
+      -webkit-backdrop-filter: blur(15px);
+      border-right: 1px solid var(--glass-border);
+      padding: 4rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 100vh;
+    }
+    .form-column {
+      background: rgba(15, 23, 42, 0.82);
+      backdrop-filter: blur(25px);
+      -webkit-backdrop-filter: blur(25px);
+      padding: 3rem 2rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      border-left: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    .login-card-right {
+      width: 100%;
+      max-width: 380px;
+      color: #fff;
+    }
+    .feature-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 24px;
+      margin-top: 40px;
+    }
+    .feature-card {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 16px;
+      padding: 24px;
+      transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .feature-card:hover {
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(59, 130, 246, 0.3);
+      transform: translateY(-4px);
+      box-shadow: 0 12px 24px rgba(0, 0, 0, 0.2);
+    }
+    .feature-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.3rem;
+      margin-bottom: 16px;
+      background: linear-gradient(135deg, var(--accent-primary), rgba(59, 130, 246, 0.3));
+      color: #fff;
+      box-shadow: 0 4px 12px rgba(59, 130, 246, 0.2);
+    }
+    .pulse-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      background-color: var(--accent-success);
+      border-radius: 50%;
+      margin-right: 8px;
+      box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+      animation: pulse 1.8s infinite;
+    }
+    @keyframes pulse {
+      0% {
+        transform: scale(0.95);
+        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+      }
+      70% {
+        transform: scale(1);
+        box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
+      }
+      100% {
+        transform: scale(0.95);
+        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container-fluid g-0 login-container">
+    <div class="row g-0 min-vh-100">
+      <!-- Left Column: Info & Details (3/4 screen on desktop) -->
+      <div class="col-lg-9 d-none d-lg-flex info-column text-white">
+        <div>
+          <div class="d-flex align-items-center mb-4">
+            <img src="/images/logo.png" alt="Panelku Logo" style="width: 42px; height: 42px; border-radius: 10px; object-fit: cover; box-shadow: 0 4px 15px rgba(0,0,0,0.6); margin-right: 15px;">
+            <div>
+              <h4 class="mb-0" style="font-weight: 700; letter-spacing: 0.5px;">PanelKu</h4>
+              <div class="d-flex align-items-center" style="font-size: 11px; color: var(--text-muted);">
+                <span class="pulse-dot"></span> System Operational
+              </div>
+            </div>
+          </div>
+          
+          <div style="max-width: 700px; margin-top: 60px;">
+            <h1 style="font-size: 2.8rem; font-weight: 800; line-height: 1.2; margin-bottom: 20px; background: linear-gradient(120deg, #ffffff, #93c5fd); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
+              The Next-Gen Linux Server Control Panel
+            </h1>
+            <p style="color: var(--text-muted); font-size: 1.1rem; line-height: 1.6;">
+              Manage your websites, run database instances, spawn terminal sessions, and deploy Docker container stacks directly from an elegant, speed-optimized glassmorphic dashboard.
+            </p>
+          </div>
+
+          <div class="feature-grid">
+            <div class="feature-card">
+              <div class="feature-icon">
+                <i class="bi bi-globe"></i>
+              </div>
+              <h5 style="font-weight: 600; font-size: 1.1rem; margin-bottom: 8px;">Websites & SSL</h5>
+              <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 0; line-height: 1.5;">
+                Deploy domains, configure reverse proxies, and auto-renew free Let's Encrypt SSL certificates.
+              </p>
+            </div>
+            
+            <div class="feature-card">
+              <div class="feature-icon">
+                <i class="bi bi-database"></i>
+              </div>
+              <h5 style="font-weight: 600; font-size: 1.1rem; margin-bottom: 8px;">Databases & Backups</h5>
+              <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 0; line-height: 1.5;">
+                Optimize and query MySQL, PostgreSQL, or SQLite. Configure scheduled backups to remote storages.
+              </p>
+            </div>
+            
+            <div class="feature-card">
+              <div class="feature-icon">
+                <i class="bi bi-box-seam"></i>
+              </div>
+              <h5 style="font-weight: 600; font-size: 1.1rem; margin-bottom: 8px;">App Engine & Docker</h5>
+              <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 0; line-height: 1.5;">
+                Launch container images, monitor systemd microservices, and stream real-time logs securely.
+              </p>
+            </div>
+            
+            <div class="feature-card">
+              <div class="feature-icon">
+                <i class="bi bi-shield-lock"></i>
+              </div>
+              <h5 style="font-weight: 600; font-size: 1.1rem; margin-bottom: 8px;">Security & WAF</h5>
+              <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 0; line-height: 1.5;">
+                Enable custom firewalls, configure Web Application Firewall policies, and run secure isolated shells.
+              </p>
+            </div>
+          </div>
+        </div>
+        
+        <div style="font-size: 0.85rem; color: var(--text-muted);">
+          &copy; 2026 PanelKu. All rights reserved.
+        </div>
+      </div>
+
+      <!-- Right Column: Login Form (1/4 screen on desktop) -->
+      <div class="col-lg-3 col-md-12 form-column">
+        <div class="login-card-right">
+          <div class="text-center mb-4">
+            <img src="/images/logo.png" alt="Panelku Logo" style="width: 54px; height: 54px; border-radius: 12px; object-fit: cover; box-shadow: 0 4px 15px rgba(0,0,0,0.6); margin-bottom: 15px;">
+            <h2 style="font-weight:700; font-size:1.5rem; margin-bottom:5px;">Welcome Back</h2>
+            <p style="color:var(--text-muted); font-size:0.9rem;">Sign in to your Panelku</p>
+          </div>
+
+          <form id="loginForm">
+            <div id="errorMsg" class="alert alert-danger" style="display:none; background:rgba(239, 68, 68, 0.2); color:#fca5a5; border:1px solid rgba(239, 68, 68, 0.3); font-size:13px; padding:10px;"></div>
+            
+            <div class="lp-form-group mb-3">
+              <label class="lp-label">Username</label>
+              <div class="input-group">
+                <span class="input-group-text" style="background:rgba(0,0,0,0.3); border:1px solid var(--glass-border); color:var(--text-muted); border-right:none;"><i class="bi bi-person"></i></span>
+                <input type="text" id="username" class="form-control" style="background:rgba(0,0,0,0.3); border:1px solid var(--glass-border); color:#fff; border-left:none;" required>
+              </div>
+            </div>
+            
+            <div class="lp-form-group mb-4">
+              <label class="lp-label">Password</label>
+              <div class="input-group">
+                <span class="input-group-text" style="background:rgba(0,0,0,0.3); border:1px solid var(--glass-border); color:var(--text-muted); border-right:none;"><i class="bi bi-lock"></i></span>
+                <input type="password" id="password" class="form-control" style="background:rgba(0,0,0,0.3); border:1px solid var(--glass-border); color:#fff; border-left:none;" required>
+              </div>
+            </div>
+
+            <button type="submit" id="submitBtn" class="btn-lp btn-lp-primary w-100 d-flex align-items-center justify-content-center" style="padding:10px; font-size:15px; border-radius:10px;">
+              <span id="btnText">Sign In</span>
+              <span id="btnSpinner" class="spinner-border spinner-border-sm ms-2" role="status" aria-hidden="true" style="display: none;"></span>
+            </button>
+
+            <!-- Passkey Login Button -->
+            <button type="button" id="passkeyBtn" class="btn-lp btn-lp-ghost w-100 d-flex align-items-center justify-content-center mt-2" style="padding:9px; font-size:14px; border-radius:10px; border:1px solid rgba(255,255,255,0.12);" onclick="loginWithPasskey()">
+              <i class="bi bi-key-fill text-primary me-2"></i>
+              <span id="passkeyBtnText">Sign In with Passkey</span>
+              <span id="passkeySpinner" class="spinner-border spinner-border-sm ms-2" style="display:none;"></span>
+            </button>
+
+            <!-- SSO Login Buttons -->
+            <div id="ssoButtons" class="mt-4" style="border-top:1px solid rgba(255,255,255,0.08);padding-top:16px;">
+              <p id="ssoLabel" style="color:var(--text-muted);font-size:12px;text-align:center;margin-bottom:12px;">Or continue with</p>
+              <div style="display:flex;gap:8px;">
+                <button type="button" id="ssoGoogleBtn" class="btn-lp btn-lp-ghost" style="display:none;flex:1;align-items:center;justify-content:center;gap:8px;padding:8px;font-size:13px;border-radius:10px;" onclick="window.location.href='/api/auth/sso/google/authorize'" data-provider="google">
+                  <i class="bi bi-google" style="font-size:16px;"></i> Google
+                </button>
+                <button type="button" id="ssoGithubBtn" class="btn-lp btn-lp-ghost" style="display:none;flex:1;align-items:center;justify-content:center;gap:8px;padding:8px;font-size:13px;border-radius:10px;" onclick="window.location.href='/api/auth/sso/github/authorize'" data-provider="github">
+                  <i class="bi bi-github" style="font-size:16px;"></i> GitHub
+                </button>
+              </div>
+              <div style="text-align:center;margin-top:8px;">
+                <button type="button" id="ldapLoginBtn" class="btn-lp btn-lp-ghost btn-lp-sm" style="display:none;font-size:11px;color:var(--text-muted);" onclick="showLdapLogin()">
+                  <i class="bi bi-building me-1"></i> LDAP / Enterprise Login
+                </button>
+              </div>
+            </div>
+
+            <div class="text-center mt-3">
+              <a href="#" data-bs-toggle="modal" data-bs-target="#forgotModal" style="color:var(--text-muted); font-size:12px; text-decoration:none; transition: color 0.2s;" onmouseover="this.style.color='var(--accent-primary)'" onmouseout="this.style.color='var(--text-muted)'">Forgot password / Reset Database?</a>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- LDAP Login Modal -->
+  <div class="modal fade" id="ldapModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content" style="background:#0f172a; border:1px solid var(--glass-border); color:#fff; border-radius:16px;">
+        <div class="modal-header border-0 pb-0">
+          <h5 class="modal-title font-mono" style="font-size:14px;"><i class="bi bi-building text-primary me-2"></i>LDAP / Enterprise Login</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <form id="ldapForm">
+          <div class="modal-body">
+            <div id="ldapError" class="alert alert-danger" style="display:none;background:rgba(239,68,68,0.2);color:#fca5a5;border:1px solid rgba(239,68,68,0.3);font-size:12px;padding:8px;"></div>
+            <div class="lp-form-group mb-3">
+              <label class="lp-label">LDAP Username</label>
+              <input type="text" id="ldapUsername" class="lp-input" placeholder="Enter your directory username" required>
+            </div>
+            <div class="lp-form-group mb-3">
+              <label class="lp-label">LDAP Password</label>
+              <input type="password" id="ldapPassword" class="lp-input" placeholder="Enter your directory password" required>
+            </div>
+          </div>
+          <div class="modal-footer border-0">
+            <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
+            <button type="submit" class="btn-lp btn-lp-primary" id="ldapSubmitBtn">
+              <span id="ldapBtnText">Sign In with LDAP</span>
+              <span id="ldapBtnSpinner" class="spinner-border spinner-border-sm ms-2" style="display:none;"></span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Forgot Password / Reset Database Modal -->
+  <div class="modal fade" id="forgotModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content" style="background:#0f172a; border:1px solid var(--glass-border); color:#fff; border-radius:16px;">
+        <div class="modal-header border-0 pb-0">
+          <h5 class="modal-title font-mono" style="font-size:14px;"><i class="bi bi-info-circle text-warning me-2"></i>Forgot Password / Reset Instructions</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body" style="font-size:13px; line-height:1.6;">
+          <p class="text-white">Since this is a self-hosted panel, for security reasons you must perform password or database resets directly on your server's terminal via SSH.</p>
+          
+          <h6 class="mt-3 text-warning font-mono" style="font-size:12px; font-weight:600;">Option 1: Reset Database to Default</h6>
+          <p class="mb-2">Log in to your server and execute the reset script in the installation folder:</p>
+          <pre class="p-3 rounded bg-dark text-success font-mono" style="font-size:11px; overflow-x:auto; margin-bottom:10px; border:1px solid rgba(255,255,255,0.05);">cd /opt/panelku && sudo npm run reset-db</pre>
+          <p class="text-white mb-4" style="font-size:11.5px;">Note: This resets your SQLite database. The default login will revert to: <strong>admin / Admin@123456</strong>.</p>
+          
+          <h6 class="mt-3 text-warning font-mono" style="font-size:12px; font-weight:600;">Option 2: Re-enable Disabled Accounts</h6>
+          <p class="mb-2">To force-activate all deactivated user accounts, run:</p>
+          <pre class="p-3 rounded bg-dark text-success font-mono" style="font-size:11px; overflow-x:auto; border:1px solid rgba(255,255,255,0.05);">cd /opt/panelku && sudo node -e "import('better-sqlite3').then(m => { const db = new m.default('./storage/panelku.db'); db.prepare('UPDATE users SET is_active = 1').run(); console.log('Accounts active'); });"</pre>
+        </div>
+        <div class="modal-footer border-0 pt-0">
+          <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/bootstrap.bundle.min.js"></script>
+  <script src="/js/app.js"></script>
+  <script>
+    // ── SSO/LDAP Provider Status Check ──
+    // Fetches config on page load; shows buttons only if configured/enabled.
+    // Buttons start hidden, so no flash of unconfigured buttons.
+    (async function() {
+      let anyEnabled = false;
+
+      // SSO providers (Google, GitHub)
+      try {
+        const ssoRes = await fetch('/api/auth/sso/config');
+        const ssoData = await ssoRes.json();
+        if (ssoData?.success && ssoData.data?.config) {
+          const config = ssoData.data.config;
+          ['google', 'github'].forEach(function(provider) {
+            const btn = document.getElementById('sso' + provider.charAt(0).toUpperCase() + provider.slice(1) + 'Btn');
+            if (btn && config[provider]?.enabled) {
+              btn.style.display = 'flex';
+              anyEnabled = true;
+            }
+          });
+        }
+      } catch (e) {
+        console.warn('Failed to fetch SSO config:', e);
+      }
+
+      // LDAP
+      try {
+        const ldapRes = await fetch('/api/auth/ldap/config');
+        const ldapData = await ldapRes.json();
+        if (ldapData?.success && ldapData.data?.config) {
+          const ldapBtn = document.getElementById('ldapLoginBtn');
+          if (ldapBtn && ldapData.data.config.enabled) {
+            ldapBtn.style.display = 'inline-block';
+            anyEnabled = true;
+          }
+        }
+      } catch (e) {
+        console.warn('Failed to fetch LDAP config:', e);
+      }
+
+      // Hide entire SSO/LDAP section if no provider is enabled
+      if (!anyEnabled) {
+        const section = document.getElementById('ssoButtons');
+        if (section) section.style.display = 'none';
+      }
+    })();
+
+    function showLdapLogin() {
+      const modal = new bootstrap.Modal(document.getElementById('ldapModal'));
+      modal.show();
+    }
+
+    document.getElementById('ldapForm')?.addEventListener('submit', async function(e) {
+      e.preventDefault();
+      const username = document.getElementById('ldapUsername').value;
+      const password = document.getElementById('ldapPassword').value;
+      const err = document.getElementById('ldapError');
+      const btn = document.getElementById('ldapSubmitBtn');
+      const btnText = document.getElementById('ldapBtnText');
+      const spinner = document.getElementById('ldapBtnSpinner');
+
+      btn.disabled = true;
+      btnText.textContent = 'Authenticating...';
+      spinner.style.display = 'inline-block';
+      err.style.display = 'none';
+
+      try {
+        const res = await fetch('/api/auth/ldap/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        });
+        const data = await res.json();
+        if (data?.success && data?.data?.accessToken) {
+          localStorage.setItem('lp_token', data.data.accessToken);
+          window.location.href = '/dashboard';
+        } else {
+          err.textContent = data?.message || 'LDAP authentication failed';
+          err.style.display = 'block';
+          btn.disabled = false;
+          btnText.textContent = 'Sign In with LDAP';
+          spinner.style.display = 'none';
+        }
+      } catch (e) {
+        err.textContent = 'Connection error';
+        err.style.display = 'block';
+        btn.disabled = false;
+        btnText.textContent = 'Sign In with LDAP';
+        spinner.style.display = 'none';
+      }
+    });
+
+    document.getElementById('loginForm').addEventListener('submit', async function(e) {
+      e.preventDefault();
+      const u = document.getElementById('username').value;
+      const p = document.getElementById('password').value;
+      const err = document.getElementById('errorMsg');
+      
+      const submitBtn = document.getElementById('submitBtn');
+      const btnText = document.getElementById('btnText');
+      const btnSpinner = document.getElementById('btnSpinner');
+      const usernameInput = document.getElementById('username');
+      const passwordInput = document.getElementById('password');
+
+      // Set loading state
+      submitBtn.disabled = true;
+      usernameInput.disabled = true;
+      passwordInput.disabled = true;
+      btnText.textContent = 'Processing...';
+      btnSpinner.style.display = 'inline-block';
+      err.style.display = 'none';
+
+      try {
+        const res = await LP.login(u, p);
+        if(res && res.success) {
+           if(res.requiresTwoFactor) {
+              window.location.href = '/login/2fa?token=' + res.tempToken;
+           } else if(res.mustChangePassword) {
+              // [PASSWORD EXPIRY] Force user to change password before accessing panel
+              // Append reason so profile page can show specific message
+              const reason = res.passwordExpired ? 'expired' : 'default';
+              window.location.href = '/settings/profile?forceChange=1&reason=' + reason;
+           } else {
+              window.location.href = '/dashboard';
+           }
+        }
+        else {
+          err.textContent = (res && res.message) ? res.message : 'Login failed';
+          err.style.display = 'block';
+          // Reset loading state
+          submitBtn.disabled = false;
+          usernameInput.disabled = false;
+          passwordInput.disabled = false;
+          btnText.textContent = 'Sign In';
+          btnSpinner.style.display = 'none';
+        }
+      } catch (e) {
+        console.error(e);
+        err.textContent = 'Connection error';
+        err.style.display = 'block';
+        // Reset loading state
+        submitBtn.disabled = false;
+        usernameInput.disabled = false;
+        passwordInput.disabled = false;
+        btnText.textContent = 'Sign In';
+        btnSpinner.style.display = 'none';
+      }
+    });
+
+    // ── Helper WebAuthn Base64URL encoding/decoding ──
+    function b64urlToBuf(b64url) {
+      const padding = '='.repeat((4 - (b64url.length % 4)) % 4);
+      const base64 = (b64url + padding).replace(/\-/g, '+').replace(/_/g, '/');
+      const rawData = window.atob(base64);
+      const arr = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; ++i) arr[i] = rawData.charCodeAt(i);
+      return arr.buffer;
+    }
+
+    function bufToB64url(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
+      return window.btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+    }
+
+    // ── Passkey Authentication Handler ──
+    async function loginWithPasskey() {
+      const err = document.getElementById('errorMsg');
+      if (!window.PublicKeyCredential) {
+        if (err) {
+          err.textContent = 'Passkeys / WebAuthn is not supported by your browser or device.';
+          err.style.display = 'block';
+        }
+        return;
+      }
+
+      const btn = document.getElementById('passkeyBtn');
+      const btnText = document.getElementById('passkeyBtnText');
+      const spinner = document.getElementById('passkeySpinner');
+
+      btn.disabled = true;
+      btnText.textContent = 'Waiting for Passkey...';
+      spinner.style.display = 'inline-block';
+      err.style.display = 'none';
+
+      try {
+        const u = document.getElementById('username').value.trim();
+        const url = '/api/auth/passkey/auth-options' + (u ? `?username=${encodeURIComponent(u)}` : '');
+        const optRes = await fetch(url).then(r => r.json());
+
+        if (!optRes?.success || !optRes?.data?.options) {
+          throw new Error(optRes?.message || 'Failed to initialize Passkey authentication');
+        }
+
+        const { options, challengeKey } = optRes.data;
+
+        // Convert base64url challenge & credential IDs
+        const publicKeyOpts = {
+          ...options,
+          challenge: b64urlToBuf(options.challenge),
+        };
+        if (publicKeyOpts.allowCredentials) {
+          publicKeyOpts.allowCredentials = publicKeyOpts.allowCredentials.map(c => ({
+            ...c,
+            id: b64urlToBuf(c.id),
+          }));
+        }
+
+        // Trigger native biometric / security key prompt
+        const credential = await navigator.credentials.get({ publicKey: publicKeyOpts });
+        if (!credential) throw new Error('Passkey verification was cancelled');
+
+        // Serialize response to JSON
+        const responsePayload = {
+          id: credential.id,
+          rawId: bufToB64url(credential.rawId),
+          type: credential.type,
+          response: {
+            clientDataJSON: bufToB64url(credential.response.clientDataJSON),
+            authenticatorData: bufToB64url(credential.response.authenticatorData),
+            signature: bufToB64url(credential.response.signature),
+            userHandle: credential.response.userHandle ? bufToB64url(credential.response.userHandle) : null,
+          },
+        };
+
+        const verifyRes = await fetch('/api/auth/passkey/auth-verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ response: responsePayload, challengeKey }),
+        }).then(r => r.json());
+
+        if (verifyRes?.success) {
+          LP.state.accessToken = verifyRes.data.accessToken;
+          LP.state.user = verifyRes.data.user;
+          sessionStorage.setItem('access_token', verifyRes.data.accessToken);
+          localStorage.setItem('user', JSON.stringify(verifyRes.data.user));
+
+          if (verifyRes.data.mustChangePassword) {
+            window.location.href = '/settings/profile?forceChange=1';
+          } else {
+            window.location.href = '/dashboard';
+          }
+        } else {
+          throw new Error(verifyRes?.message || 'Passkey verification failed');
+        }
+      } catch (e) {
+        if (e.name !== 'NotAllowedError') {
+          err.textContent = e.message || 'Passkey authentication failed';
+          err.style.display = 'block';
+        }
+      } finally {
+        btn.disabled = false;
+        btnText.textContent = 'Sign In with Passkey';
+        spinner.style.display = 'none';
+      }
+    }
+    window.loginWithPasskey = loginWithPasskey;
+
+    // Register Service Worker for PWA
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/public/sw.js').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>

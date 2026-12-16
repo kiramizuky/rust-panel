@@ -1,0 +1,176 @@
+{% extends "layout.html" %}
+{% block body %}
+<div class="lp-hero-header">
+  <div class="lp-hero-title-wrap">
+    <div class="lp-hero-icon"><i class="bi bi-activity"></i></div>
+    <div>
+      <h1 class="lp-page-title" style="font-size:22px;font-weight:700;margin:0;">System Monitoring</h1>
+      <p class="lp-page-subtitle" style="color:var(--text-muted);margin:0;font-size:13px;">Real-time CPU, memory, load average &amp; process telemetry</p>
+    </div>
+  </div>
+  <div class="d-flex align-items-center gap-3">
+    <div class="d-flex align-items-center" style="background: rgba(16,185,129,0.1); padding: 6px 14px; border-radius: 20px; font-size: 12.5px; border: 1px solid rgba(16,185,129,0.3);">
+      <span class="spinner-grow spinner-grow-sm text-success me-2" id="streamStatusBadge" role="status" style="width: 8px; height: 8px;"></span>
+      <span id="streamStatusText" style="color: #34d399; font-weight: 600; letter-spacing: 0.04em;">LIVE</span>
+    </div>
+    <select class="form-select form-select-sm" id="refreshInterval" onchange="MonitorPage.setRefreshInterval(this.value)" style="width: auto; background-color: var(--glass-bg); border-color: var(--glass-border); color: var(--text-primary);">
+      <option value="1000">1s</option>
+      <option value="2000">2s</option>
+      <option value="3000" selected>3s</option>
+      <option value="5000">5s</option>
+      <option value="10000">10s</option>
+      <option value="pause">Pause</option>
+    </select>
+  </div>
+</div>
+
+<div class="row g-4">
+  <!-- System Info -->
+  <div class="col-12 col-xl-4">
+    <div class="lp-glass-card h-100">
+      <div class="lp-card-header" style="border-bottom: 1px solid var(--glass-border); padding-bottom: 10px; margin-bottom: 15px;">
+        <h3 class="lp-card-title m-0" style="font-size:16px;">System Information</h3>
+      </div>
+      <div class="lp-card-body" style="padding:0;">
+        <table class="table table-borderless table-sm m-0" style="color:var(--text-primary); font-size:13px;">
+          <tbody id="sysInfoTable">
+            <tr><td>Hostname</td><td class="text-end font-mono" id="sys-hostname">—</td></tr>
+            <tr><td>OS</td><td class="text-end font-mono" id="sys-os">—</td></tr>
+            <tr><td>Platform</td><td class="text-end font-mono" id="sys-platform">—</td></tr>
+            <tr><td>Kernel</td><td class="text-end font-mono" id="sys-kernel">—</td></tr>
+            <tr><td>Uptime</td><td class="text-end font-mono" id="sys-uptime">—</td></tr>
+            <tr><td>CPU Model</td><td class="text-end font-mono" id="sys-cpuModel">—</td></tr>
+            <tr><td>Cores</td><td class="text-end font-mono" id="sys-cpuCores">—</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Charts -->
+  <div class="col-12 col-xl-8">
+    <div class="row g-4 mb-4">
+      <div class="col-4">
+        <div class="lp-glass-card text-center" style="padding: 15px; border-bottom: 2px solid var(--accent-info);">
+          <div style="font-size:12px; color:var(--text-muted); font-weight: 600; text-transform: uppercase;">Load 1m</div>
+          <div id="load-1m" style="font-size:24px; font-weight:bold; color:var(--text-primary)">0.00</div>
+        </div>
+      </div>
+      <div class="col-4">
+        <div class="lp-glass-card text-center" style="padding: 15px; border-bottom: 2px solid rgba(255,255,255,0.1);">
+          <div style="font-size:12px; color:var(--text-muted); font-weight: 600; text-transform: uppercase;">Load 5m</div>
+          <div id="load-5m" style="font-size:24px; font-weight:bold; color:var(--text-primary)">0.00</div>
+        </div>
+      </div>
+      <div class="col-4">
+        <div class="lp-glass-card text-center" style="padding: 15px; border-bottom: 2px solid rgba(255,255,255,0.1);">
+          <div style="font-size:12px; color:var(--text-muted); font-weight: 600; text-transform: uppercase;">Load 15m</div>
+          <div id="load-15m" style="font-size:24px; font-weight:bold; color:var(--text-primary)">0.00</div>
+        </div>
+      </div>
+    </div>
+    <div class="row g-4">
+      <div class="col-12 col-md-6">
+        <div class="lp-glass-card" style="cursor: pointer; transition: all 0.2s;" onclick="MonitorPage.openProcessesModal('cpu')" title="Click to view running processes">
+          <div class="lp-card-header" style="border-bottom: 1px solid var(--glass-border); padding-bottom: 10px; margin-bottom: 15px;">
+            <h3 class="lp-card-title m-0" style="font-size:16px;">CPU Usage <span class="badge bg-secondary ms-1" style="font-size: 10px; font-weight: normal;">Inspect</span></h3>
+          </div>
+          <div class="lp-card-body" style="padding:0; position:relative; height:200px;">
+            <canvas id="cpuChart"></canvas>
+            <div id="cpuValue" style="position:absolute;top:10px;right:10px;font-size:24px;font-weight:bold;color:var(--accent-success)">0%</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-12 col-md-6">
+        <div class="lp-glass-card" style="cursor: pointer; transition: all 0.2s;" onclick="MonitorPage.openProcessesModal('mem')" title="Click to view running processes">
+          <div class="lp-card-header" style="border-bottom: 1px solid var(--glass-border); padding-bottom: 10px; margin-bottom: 15px;">
+            <h3 class="lp-card-title m-0" style="font-size:16px;">Memory Usage <span class="badge bg-secondary ms-1" style="font-size: 10px; font-weight: normal;">Inspect</span></h3>
+          </div>
+          <div class="lp-card-body" style="padding:0; position:relative; height:200px;">
+            <canvas id="memChart"></canvas>
+            <div id="memValue" style="position:absolute;top:10px;right:10px;font-size:24px;font-weight:bold;color:var(--accent-info)">0%</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Disks and Network -->
+  <div class="col-12 col-lg-6">
+    <div class="lp-glass-card" style="cursor: pointer; transition: all 0.2s;" onclick="window.location='/filemanager'" title="Click to open File Manager">
+      <div class="lp-card-header" style="border-bottom: 1px solid var(--glass-border); padding-bottom: 10px; margin-bottom: 15px;">
+        <h3 class="lp-card-title m-0" style="font-size:16px;">Disks <span class="badge bg-secondary ms-1" style="font-size: 10px; font-weight: normal;">File Manager</span></h3>
+      </div>
+      <div class="lp-card-body" style="padding:0;">
+        <div id="disksContainer">
+          <div class="text-center text-muted py-3">Loading...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-lg-6">
+    <div class="lp-glass-card">
+      <div class="lp-card-header" style="border-bottom: 1px solid var(--glass-border); padding-bottom: 10px; margin-bottom: 15px;">
+        <h3 class="lp-card-title m-0" style="font-size:16px;">Network Interfaces</h3>
+      </div>
+      <div class="lp-card-body" style="padding:0;">
+        <div id="networkContainer">
+          <div class="text-center text-muted py-3">Loading...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Processes Modal -->
+<div class="modal fade" id="processesModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content lp-glass-card">
+      <div class="modal-header">
+        <h5 class="modal-title" id="processesModalTitle"><i class="bi bi-cpu text-primary me-2"></i> System Processes</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body" style="max-height: 500px; overflow-y: auto; padding: 20px;">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <div class="d-flex gap-2 align-items-center">
+            <input type="text" id="processSearch" class="form-control form-control-sm" placeholder="Search processes..." oninput="MonitorPage.filterProcesses()" style="background-color: var(--glass-bg); border-color: var(--glass-border); color: var(--text-primary); width: 220px;">
+            <div class="form-check form-switch ms-2 mb-0">
+              <input class="form-check-input" type="checkbox" id="memFormatToggle" onchange="MonitorPage.toggleMemFormat()">
+              <label class="form-check-label" for="memFormatToggle" style="font-size: 13px; color: var(--text-muted);">MB</label>
+            </div>
+          </div>
+          <div class="btn-group btn-group-sm">
+            <button class="btn btn-outline-light btn-sm" id="btnSortCpu" onclick="MonitorPage.sortProcesses('cpu')">Sort by CPU</button>
+            <button class="btn btn-outline-light btn-sm" id="btnSortMem" onclick="MonitorPage.sortProcesses('mem')">Sort by RAM</button>
+          </div>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-dark table-borderless" style="background:transparent; --bs-table-bg:transparent; margin:0; font-size: 13px;">
+            <thead>
+              <tr style="border-bottom: 1px solid rgba(255,255,255,0.08); color: var(--text-muted); font-weight: 600;">
+                <th style="padding: 10px;">PID</th>
+                <th style="padding: 10px;">Name</th>
+                <th style="cursor:pointer; padding: 10px;" onclick="MonitorPage.sortProcesses('cpu')">CPU % <i class="bi bi-arrow-down-up ms-1" style="font-size: 10px;"></i></th>
+                <th style="cursor:pointer; padding: 10px;" onclick="MonitorPage.sortProcesses('mem')">RAM % <i class="bi bi-arrow-down-up ms-1" style="font-size: 10px;"></i></th>
+                <th style="padding: 10px;">User</th>
+                <th style="padding: 10px;">State</th>
+                <th style="padding: 10px; text-align: right;">Action</th>
+              </tr>
+            </thead>
+            <tbody id="processesTableBody">
+              <tr>
+                <td colspan="6" class="text-center py-4 text-muted">Loading...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/js/chart-4.4.1.min.js"></script>
+<script src="/js/monitor.js"></script>
+
+{% endblock %}

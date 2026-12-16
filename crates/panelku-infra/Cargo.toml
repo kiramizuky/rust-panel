@@ -1,0 +1,17 @@
+[package]
+name = "panelku-infra"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+panelku-core = { path = "../panelku-core" }
+panelku-auth = { path = "../panelku-auth" }
+anyhow.workspace = true
+axum.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true

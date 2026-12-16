@@ -1,0 +1,683 @@
+use axum::extract::{Path, State};
+use axum::response::IntoResponse;
+use axum::Json;
+use chrono::Utc;
+use rand::RngCore;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use panelku_core::response::ok;
+use panelku_core::AppError;
+
+use crate::rbac::AuthUser;
+use crate::router::AuthCtx;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateUserBody {
+    pub email: Option<String>,
+    pub role_id: Option<String>,
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
+    pub is_active: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateAiSettingsBody {
+    pub provider: Option<String>,
+    pub api_key: Option<String>,
+    pub model: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveSsoConfigBody {
+    pub enabled: Option<bool>,
+    pub provider: Option<String>,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+    pub issuer_url: Option<String>,
+    pub redirect_uri: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveLdapConfigBody {
+    pub enabled: Option<bool>,
+    pub url: Option<String>,
+    pub bind_dn: Option<String>,
+    pub bind_password: Option<String>,
+    pub base_dn: Option<String>,
+    pub user_filter: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct LdapLoginBody {
+    pub username: String,
+    pub password: String,
+}
+
+pub async fn get_user(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("users", "read")?;
+
+    let row: Option<(String, String, String, String, Option<String>, Option<String>, i64, i64, i64, String)> =
+        sqlx::query_as(
+            "SELECT id, username, email, role_id, first_name, last_name, is_active, is_super_admin, two_factor_enabled, created_at
+             FROM users WHERE id = ?1",
+        )
+        .bind(&id)
+        .fetch_optional(&ctx.db)
+        .await?;
+
+    let (uid, username, email, role_id, first_name, last_name, is_active, is_super_admin, tfa, created_at) =
+        row.ok_or_else(|| AppError::NotFound("User not found".into()))?;
+
+    Ok(ok(
+        json!({
+            "id": uid,
+            "username": username,
+            "email": email,
+            "roleId": role_id,
+            "firstName": first_name,
+            "lastName": last_name,
+            "isActive": is_active != 0,
+            "isSuperAdmin": is_super_admin != 0,
+            "twoFactorEnabled": tfa != 0,
+            "createdAt": created_at,
+        }),
+        "User retrieved",
+    ))
+}
+
+pub async fn update_user(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateUserBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("users", "update")?;
+
+    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE id = ?1")
+        .bind(&id)
+        .fetch_optional(&ctx.db)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("User not found".into()));
+    }
+
+    let now = Utc::now().to_rfc3339();
+    if let Some(email) = &body.email {
+        sqlx::query("UPDATE users SET email = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(email.trim())
+            .bind(&now)
+            .bind(&id)
+            .execute(&ctx.db)
+            .await?;
+    }
+    if let Some(role_id) = &body.role_id {
+        sqlx::query("UPDATE users SET role_id = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(role_id.trim())
+            .bind(&now)
+            .bind(&id)
+            .execute(&ctx.db)
+            .await?;
+    }
+    if let Some(first_name) = &body.first_name {
+        sqlx::query("UPDATE users SET first_name = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(first_name.trim())
+            .bind(&now)
+            .bind(&id)
+            .execute(&ctx.db)
+            .await?;
+    }
+    if let Some(last_name) = &body.last_name {
+        sqlx::query("UPDATE users SET last_name = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(last_name.trim())
+            .bind(&now)
+            .bind(&id)
+            .execute(&ctx.db)
+            .await?;
+    }
+    if let Some(active) = body.is_active {
+        sqlx::query("UPDATE users SET is_active = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(if active { 1 } else { 0 })
+            .bind(&now)
+            .bind(&id)
+            .execute(&ctx.db)
+            .await?;
+    }
+
+    Ok(ok(json!({ "id": id, "updated": true }), "User updated"))
+}
+
+pub async fn delete_user(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("users", "delete")?;
+    if user.id == id {
+        return Err(AppError::BadRequest("Cannot delete your own account".into()));
+    }
+
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?1")
+        .bind(&id)
+        .execute(&ctx.db)
+        .await?;
+    let res = sqlx::query("DELETE FROM users WHERE id = ?1 AND is_super_admin = 0")
+        .bind(&id)
+        .execute(&ctx.db)
+        .await?;
+
+    if res.rows_affected() == 0 {
+        return Err(AppError::BadRequest("User not found or is super admin".into()));
+    }
+
+    Ok(ok(json!({ "id": id, "deleted": true }), "User deleted"))
+}
+
+pub async fn toggle_user(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("users", "update")?;
+    if user.id == id {
+        return Err(AppError::BadRequest("Cannot disable your own account".into()));
+    }
+
+    let row: Option<(i64,)> = sqlx::query_as("SELECT is_active FROM users WHERE id = ?1")
+        .bind(&id)
+        .fetch_optional(&ctx.db)
+        .await?;
+    let (current,) = row.ok_or_else(|| AppError::NotFound("User not found".into()))?;
+    let next = if current == 0 { 1 } else { 0 };
+    let now = Utc::now().to_rfc3339();
+
+    sqlx::query("UPDATE users SET is_active = ?1, updated_at = ?2 WHERE id = ?3")
+        .bind(next)
+        .bind(&now)
+        .bind(&id)
+        .execute(&ctx.db)
+        .await?;
+
+    Ok(ok(
+        json!({ "id": id, "isActive": next != 0 }),
+        "User status toggled",
+    ))
+}
+
+pub async fn generate_my_api_key(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    let mut bytes = [0u8; 24];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    let raw_key = format!("pk_{}", hex::encode(bytes));
+    let encrypted = ctx.vault.encrypt(&raw_key)?;
+    let now = Utc::now().to_rfc3339();
+
+    sqlx::query(
+        "UPDATE users SET api_key = ?1, api_key_enabled = 1, updated_at = ?2 WHERE id = ?3",
+    )
+    .bind(&encrypted)
+    .bind(&now)
+    .bind(&user.id)
+    .execute(&ctx.db)
+    .await?;
+
+    Ok(ok(
+        json!({ "apiKey": raw_key, "enabled": true }),
+        "API key generated (save it now; it will not be shown again)",
+    ))
+}
+
+pub async fn revoke_my_api_key(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "UPDATE users SET api_key = NULL, api_key_enabled = 0, updated_at = ?1 WHERE id = ?2",
+    )
+    .bind(&now)
+    .bind(&user.id)
+    .execute(&ctx.db)
+    .await?;
+
+    Ok(ok(json!({ "enabled": false }), "API key revoked"))
+}
+
+pub async fn get_my_ai_settings(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT ai_settings FROM users WHERE id = ?1")
+            .bind(&user.id)
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let mut val: Value = row
+        .and_then(|(s,)| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({ "provider": "openai", "apiKey": "", "model": "gpt-4o-mini" }));
+
+    if let Some(obj) = val.as_object_mut() {
+        let has_key = obj
+            .get("apiKey")
+            .and_then(|v| v.as_str())
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
+        obj.insert("apiKey".into(), Value::String(if has_key { "********".into() } else { String::new() }));
+        obj.insert("hasApiKey".into(), Value::Bool(has_key));
+    }
+
+    Ok(ok(val, "AI settings retrieved"))
+}
+
+pub async fn update_my_ai_settings(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Json(body): Json<UpdateAiSettingsBody>,
+) -> Result<impl IntoResponse, AppError> {
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT ai_settings FROM users WHERE id = ?1")
+            .bind(&user.id)
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let mut current: Value = row
+        .and_then(|(s,)| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({ "provider": "openai", "apiKey": "", "model": "gpt-4o-mini" }));
+
+    if let Some(obj) = current.as_object_mut() {
+        if let Some(p) = body.provider {
+            obj.insert("provider".into(), Value::String(p));
+        }
+        if let Some(m) = body.model {
+            obj.insert("model".into(), Value::String(m));
+        }
+        if let Some(k) = body.api_key {
+            if !k.is_empty() && k != "********" {
+                let enc = ctx.vault.encrypt(&k)?;
+                obj.insert("apiKey".into(), Value::String(enc));
+            }
+        }
+    }
+
+    let now = Utc::now().to_rfc3339();
+    sqlx::query("UPDATE users SET ai_settings = ?1, updated_at = ?2 WHERE id = ?3")
+        .bind(current.to_string())
+        .bind(&now)
+        .bind(&user.id)
+        .execute(&ctx.db)
+        .await?;
+
+    Ok(ok(json!({ "saved": true }), "AI settings updated"))
+}
+
+async fn fetch_user_sessions(db: &sqlx::SqlitePool, user_id: &str) -> Result<Vec<Value>, AppError> {
+    let rows: Vec<(String, Option<String>, Option<String>, Option<String>, i64, Option<String>, String, String)> =
+        sqlx::query_as(
+            "SELECT id, device_info, user_agent, ip, is_active, last_active, expires_at, created_at
+             FROM sessions WHERE user_id = ?1 AND is_active = 1 ORDER BY created_at DESC",
+        )
+        .bind(user_id)
+        .fetch_all(db)
+        .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(id, device_info, ua, ip, is_active, last_active, expires_at, created_at)| {
+            json!({
+                "id": id,
+                "deviceInfo": device_info,
+                "userAgent": ua,
+                "ip": ip,
+                "isActive": is_active != 0,
+                "lastActive": last_active,
+                "expiresAt": expires_at,
+                "createdAt": created_at,
+            })
+        })
+        .collect())
+}
+
+pub async fn list_my_sessions(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    let sessions = fetch_user_sessions(&ctx.db, &user.id).await?;
+    Ok(ok(json!({ "sessions": sessions }), "Sessions retrieved"))
+}
+
+pub async fn revoke_my_session(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Path(session_id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    sqlx::query("UPDATE sessions SET is_active = 0 WHERE id = ?1 AND user_id = ?2")
+        .bind(&session_id)
+        .bind(&user.id)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({ "revoked": true }), "Session revoked"))
+}
+
+pub async fn revoke_all_my_sessions(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    sqlx::query("UPDATE sessions SET is_active = 0 WHERE user_id = ?1")
+        .bind(&user.id)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({ "revokedAll": true }), "All sessions revoked"))
+}
+
+pub async fn list_user_sessions(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("users", "read")?;
+    let sessions = fetch_user_sessions(&ctx.db, &id).await?;
+    Ok(ok(json!({ "sessions": sessions }), "User sessions retrieved"))
+}
+
+pub async fn revoke_user_session(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Path((id, session_id)): Path<(String, String)>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("users", "update")?;
+    sqlx::query("UPDATE sessions SET is_active = 0 WHERE id = ?1 AND user_id = ?2")
+        .bind(&session_id)
+        .bind(&id)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({ "revoked": true }), "User session revoked"))
+}
+
+pub async fn revoke_all_user_sessions(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("users", "update")?;
+    sqlx::query("UPDATE sessions SET is_active = 0 WHERE user_id = ?1")
+        .bind(&id)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({ "revokedAll": true }), "All user sessions revoked"))
+}
+
+// --- Passkey / WebAuthn ---
+pub async fn list_passkeys(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    let rows: Vec<(String, Option<String>, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, device_name, created_at, last_used_at FROM passkeys WHERE user_id = ?1 ORDER BY created_at DESC",
+    )
+    .bind(&user.id)
+    .fetch_all(&ctx.db)
+    .await?;
+
+    let passkeys: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, device_name, created_at, last_used_at)| {
+            json!({
+                "id": id,
+                "deviceName": device_name,
+                "createdAt": created_at,
+                "lastUsedAt": last_used_at,
+            })
+        })
+        .collect();
+
+    Ok(ok(json!({ "passkeys": passkeys }), "Passkeys retrieved"))
+}
+
+pub async fn delete_passkey(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    sqlx::query("DELETE FROM passkeys WHERE id = ?1 AND user_id = ?2")
+        .bind(&id)
+        .bind(&user.id)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({ "deleted": true }), "Passkey removed"))
+}
+
+pub async fn passkey_register_options(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    let mut challenge = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut challenge);
+    Ok(ok(
+        json!({
+            "challenge": hex::encode(challenge),
+            "rp": { "name": "PanelKu", "id": "localhost" },
+            "user": { "id": user.id, "name": user.username, "displayName": user.username },
+        }),
+        "WebAuthn registration options",
+    ))
+}
+
+pub async fn passkey_auth_options() -> Result<impl IntoResponse, AppError> {
+    let mut challenge = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut challenge);
+    Ok(ok(
+        json!({ "challenge": hex::encode(challenge), "timeout": 60000 }),
+        "WebAuthn authentication options",
+    ))
+}
+
+pub async fn passkey_not_implemented() -> Result<impl IntoResponse, AppError> {
+    Err::<Value, AppError>(AppError::BadRequest(
+        "WebAuthn cryptographic assertion verification requires full RP origin configuration".into(),
+    ))
+}
+
+// --- SSO & LDAP Config ---
+pub async fn get_sso_config(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "read")?;
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'auth_sso_config'")
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let mut val: Value = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({ "enabled": false, "provider": "oidc" }));
+
+    if let Some(obj) = val.as_object_mut() {
+        let has_secret = obj.get("encryptedSecret").is_some();
+        obj.remove("encryptedSecret");
+        obj.insert("hasClientSecret".into(), Value::Bool(has_secret));
+    }
+
+    Ok(ok(val, "SSO configuration retrieved"))
+}
+
+pub async fn save_sso_config(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Json(body): Json<SaveSsoConfigBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "manage")?;
+
+    let enc_secret = match body.client_secret.as_deref().filter(|s| !s.is_empty()) {
+        Some(s) => Some(ctx.vault.encrypt(s)?),
+        None => None,
+    };
+
+    let payload = json!({
+        "enabled": body.enabled.unwrap_or(false),
+        "provider": body.provider.unwrap_or_else(|| "oidc".into()),
+        "clientId": body.client_id.unwrap_or_default(),
+        "encryptedSecret": enc_secret,
+        "issuerUrl": body.issuer_url.unwrap_or_default(),
+        "redirectUri": body.redirect_uri.unwrap_or_default(),
+    })
+    .to_string();
+
+    let id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'auth_sso_config', ?2, 'json', 'auth', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(&payload)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    Ok(ok(json!({ "saved": true }), "SSO configuration saved"))
+}
+
+pub async fn get_ldap_config(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "read")?;
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'auth_ldap_config'")
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let mut val: Value = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({ "enabled": false }));
+
+    if let Some(obj) = val.as_object_mut() {
+        let has_pw = obj.get("encryptedBindPassword").is_some();
+        obj.remove("encryptedBindPassword");
+        obj.insert("hasBindPassword".into(), Value::Bool(has_pw));
+    }
+
+    Ok(ok(val, "LDAP configuration retrieved"))
+}
+
+pub async fn save_ldap_config(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Json(body): Json<SaveLdapConfigBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "manage")?;
+
+    let enc_pw = match body.bind_password.as_deref().filter(|s| !s.is_empty()) {
+        Some(s) => Some(ctx.vault.encrypt(s)?),
+        None => None,
+    };
+
+    let payload = json!({
+        "enabled": body.enabled.unwrap_or(false),
+        "url": body.url.unwrap_or_default(),
+        "bindDn": body.bind_dn.unwrap_or_default(),
+        "encryptedBindPassword": enc_pw,
+        "baseDn": body.base_dn.unwrap_or_default(),
+        "userFilter": body.user_filter.unwrap_or_else(|| "(uid={{username}})".into()),
+    })
+    .to_string();
+
+    let id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'auth_ldap_config', ?2, 'json', 'auth', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(&payload)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    Ok(ok(json!({ "saved": true }), "LDAP configuration saved"))
+}
+
+pub async fn test_ldap(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "manage")?;
+    Ok(ok(
+        json!({ "reachable": false, "message": "LDAP bind client integration scheduled in R4" }),
+        "LDAP test completed",
+    ))
+}
+
+pub async fn ldap_login(Json(_body): Json<LdapLoginBody>) -> Result<impl IntoResponse, AppError> {
+    Err::<Value, AppError>(AppError::BadRequest("LDAP authentication is not enabled".into()))
+}
+
+pub async fn sso_authorize(Path(provider): Path<String>) -> Result<impl IntoResponse, AppError> {
+    Err::<Value, AppError>(AppError::BadRequest(format!(
+        "SSO provider '{provider}' is not configured"
+    )))
+}
+
+/// Seed default super_admin role and admin user on a fresh database (users == 0).
+pub async fn seed_default_admin(db: &sqlx::SqlitePool) {
+    let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
+        .fetch_one(db)
+        .await
+        .unwrap_or((1,));
+    if count.0 > 0 {
+        return;
+    }
+
+    let now = Utc::now().to_rfc3339();
+    let role_id = "role_super_admin";
+    let _ = sqlx::query(
+        "INSERT OR IGNORE INTO roles (id, name, slug, description, permissions, is_system, is_active, color, created_at, updated_at)
+         VALUES (?1, 'Super Admin', 'super_admin', 'Full system access', '[\"*\"]', 1, 1, '#ef4444', ?2, ?2)",
+    )
+    .bind(role_id)
+    .bind(&now)
+    .execute(db)
+    .await;
+
+    let init_pw = std::env::var("ADMIN_INIT_PASSWORD")
+        .ok()
+        .filter(|s| s.len() >= 8)
+        .unwrap_or_else(|| {
+            let mut buf = [0u8; 8];
+            rand::thread_rng().fill_bytes(&mut buf);
+            hex::encode(buf)
+        });
+
+    if let Ok(hashed) = crate::password::hash_password(&init_pw) {
+        let uid = Uuid::new_v4().to_string();
+        let res = sqlx::query(
+            "INSERT INTO users (id, username, email, password, role_id, first_name, is_active, is_super_admin, must_change_password, created_at, updated_at)
+             VALUES (?1, 'admin', 'admin@localhost.localdomain', ?2, ?3, 'Admin', 1, 1, 1, ?4, ?4)",
+        )
+        .bind(&uid)
+        .bind(&hashed)
+        .bind(role_id)
+        .bind(&now)
+        .execute(db)
+        .await;
+
+        if res.is_ok() {
+            tracing::warn!(
+                username = "admin",
+                password = %init_pw,
+                "Seeded initial super-admin account on fresh database (change password after first login)"
+            );
+        }
+    }
+}

@@ -1,0 +1,244 @@
+use axum::extract::{FromRef, Path, Request, State};
+use axum::http::{header, HeaderValue};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::Router;
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use panelku_auth::router::AuthCtx;
+use panelku_auth::{auth_router, AuthUser};
+use panelku_data::{data_router, DataCtx};
+use panelku_infra::{infra_router, InfraCtx};
+use panelku_ops::{ops_router, OpsCtx};
+use panelku_plugins::{plugins_router, PluginsCtx};
+use panelku_security::{
+    security_router, start_fim_watcher, waf_and_rate_limit, SecurityCtx, SecurityMiddlewareState,
+};
+use panelku_ui::{init_socketio, ui_router, CspNonce, UiCtx};
+use panelku_core::response::ok;
+use panelku_core::{AppConfig, AppError, ProcessRunner, ResourceLocks, SecretVault};
+use rand::RngCore;
+use serde::Serialize;
+use sqlx::SqlitePool;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tower_http::compression::CompressionLayer;
+use tower_http::services::{ServeDir, ServeFile};
+use tower_http::trace::TraceLayer;
+
+mod jobs;
+mod metrics;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub config: Arc<AppConfig>,
+    pub db: SqlitePool,
+    pub locks: Arc<ResourceLocks>,
+    pub vault: Arc<SecretVault>,
+    pub processes: ProcessRunner,
+    pub ui: UiCtx,
+}
+
+impl FromRef<AppState> for AuthCtx {
+    fn from_ref(state: &AppState) -> Self {
+        Self {
+            db: state.db.clone(),
+            app_secret: state.config.app_secret.clone(),
+            vault: state.vault.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for OpsCtx {
+    fn from_ref(state: &AppState) -> Self {
+        let fs_root = if cfg!(windows) {
+            state.config.storage_dir.clone()
+        } else {
+            std::path::PathBuf::from("/")
+        };
+        Self {
+            db: state.db.clone(),
+            app_secret: state.config.app_secret.clone(),
+            locks: state.locks.clone(),
+            processes: state.processes.clone(),
+            fs_root,
+        }
+    }
+}
+
+impl FromRef<AppState> for InfraCtx {
+    fn from_ref(state: &AppState) -> Self {
+        Self {
+            db: state.db.clone(),
+            locks: state.locks.clone(),
+            processes: state.processes.clone(),
+            vault: state.vault.clone(),
+            storage_dir: state.config.storage_dir.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for DataCtx {
+    fn from_ref(state: &AppState) -> Self {
+        Self {
+            db: state.db.clone(),
+            locks: state.locks.clone(),
+            processes: state.processes.clone(),
+            vault: state.vault.clone(),
+            storage_dir: state.config.storage_dir.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for SecurityCtx {
+    fn from_ref(state: &AppState) -> Self {
+        Self {
+            db: state.db.clone(),
+            locks: state.locks.clone(),
+            processes: state.processes.clone(),
+            vault: state.vault.clone(),
+            storage_dir: state.config.storage_dir.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for PluginsCtx {
+    fn from_ref(state: &AppState) -> Self {
+        Self {
+            db: state.db.clone(),
+            locks: state.locks.clone(),
+            processes: state.processes.clone(),
+            plugins_dir: state.config.plugins_dir.clone(),
+        }
+    }
+}
+
+impl FromRef<AppState> for UiCtx {
+    fn from_ref(state: &AppState) -> Self {
+        state.ui.clone()
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HealthPayload {
+    status: &'static str,
+    engine: &'static str,
+    version: &'static str,
+    os: &'static str,
+    arch: &'static str,
+}
+
+async fn health() -> impl IntoResponse {
+    ok(
+        HealthPayload {
+            status: "ok",
+            engine: "rust-axum",
+            version: env!("CARGO_PKG_VERSION"),
+            os: std::env::consts::OS,
+            arch: std::env::consts::ARCH,
+        },
+        "PanelKu Rust engine is healthy",
+    )
+}
+
+async fn get_process_status(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Path(process_id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    let proc = state
+        .processes
+        .get(&process_id)
+        .ok_or_else(|| AppError::NotFound("Process not found".into()))?;
+    Ok(ok(proc, "Process status"))
+}
+
+async fn security_headers(mut req: Request, next: Next) -> Response {
+    metrics::HTTP_REQUESTS_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut nonce_bytes = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    let nonce = B64.encode(nonce_bytes);
+    req.extensions_mut().insert(CspNonce(nonce.clone()));
+
+    let mut res = next.run(req).await;
+    let headers = res.headers_mut();
+    let csp = format!(
+        "default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none';"
+    );
+    if let Ok(val) = HeaderValue::from_str(&csp) {
+        headers.insert(header::CONTENT_SECURITY_POLICY, val);
+    }
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    res
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "panelku_server=info,tower_http=info".into()),
+        )
+        .init();
+
+    let config = Arc::new(AppConfig::from_env());
+    let db = panelku_core::db::init_pool(&config.db_path).await?;
+    panelku_auth::seed_default_admin(&db).await;
+    let vault = Arc::new(SecretVault::from_secret(&config.vault_secret));
+
+    let state = AppState {
+        config: config.clone(),
+        db,
+        locks: Arc::new(ResourceLocks::new()),
+        vault,
+        processes: ProcessRunner::new(),
+        ui: UiCtx::new(config.templates_dir.clone(), config.plugins_dir.clone()),
+    };
+
+    let socketio_layer = init_socketio(state.processes.clone(), config.app_secret.clone());
+    let sec_mw_state = SecurityMiddlewareState::new(state.db.clone());
+    start_fim_watcher(state.db.clone());
+    jobs::start_background_jobs(state.db.clone());
+
+    let app = Router::new()
+        .route("/health", get(health))
+        .route("/api/health", get(health))
+        .route("/metrics", get(metrics::prometheus_metrics))
+        .route("/api/metrics", get(metrics::prometheus_metrics))
+        .route("/api/plugins/process/{process_id}", get(get_process_status))
+        .merge(auth_router())
+        .merge(ops_router())
+        .merge(infra_router())
+        .merge(data_router())
+        .merge(security_router())
+        .merge(plugins_router())
+        .merge(ui_router())
+        .nest_service("/public", ServeDir::new(&config.static_dir))
+        .nest_service("/css", ServeDir::new(config.static_dir.join("css")))
+        .nest_service("/js", ServeDir::new(config.static_dir.join("js")))
+        .nest_service("/images", ServeDir::new(config.static_dir.join("images")))
+        .nest_service("/img", ServeDir::new(config.static_dir.join("images")))
+        .route_service(
+            "/socket.io/socket.io.js",
+            ServeFile::new(config.static_dir.join("socket.io/socket.io.js")),
+        )
+        .layer(socketio_layer)
+        .layer(middleware::from_fn_with_state(sec_mw_state, waf_and_rate_limit))
+        .layer(middleware::from_fn(security_headers))
+        .layer(CompressionLayer::new())
+        .layer(TraceLayer::new_for_http())
+        .with_state(state);
+
+    let addr: SocketAddr = format!("{}:{}", config.host, config.port).parse()?;
+    tracing::info!("PanelKu Rust Server listening on http://{addr}");
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
+    Ok(())
+}

@@ -1,0 +1,371 @@
+{% extends "layout.html" %}
+{% block body %}
+<div class="lp-hero-header">
+  <div class="lp-hero-title-wrap">
+    <div class="lp-hero-icon"><i class="bi bi-shield-shaded text-primary"></i></div>
+    <div>
+      <h1 class="lp-page-title">Tailscale VPN</h1>
+      <p class="lp-page-subtitle">Secure your server and panel access using
+        Tailscale Mesh VPN</p>
+    </div>
+  </div>
+</div>
+
+<div class="row g-4">
+  <!-- Left Side: Status & Settings -->
+  <div class="col-12 col-md-8">
+    <div class="lp-glass-card" style="padding:30px; border-radius:16px;">
+      <div
+        style="border-bottom:1px solid var(--glass-border); padding-bottom:15px; margin-bottom:25px; display:flex; justify-content:space-between; align-items:center;">
+        <h5 style="font-weight:700; margin:0; color:var(--text-primary);"><i
+            class="bi bi-shield-shaded me-2 text-primary"></i>VPN Connection Details</h5>
+        <div id="statusBadgeContainer">
+          <span class="badge bg-secondary">Checking...</span>
+        </div>
+      </div>
+
+      <!-- Main Status Info -->
+      <div id="tailscaleInfoContent">
+        <div class="text-center py-5">
+          <div class="spinner-border text-primary" role="status"></div>
+          <p class="text-muted mt-3">Loading Tailscale status information...</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Side: Installation & Helper Instructions -->
+  <div class="col-12 col-md-4">
+    <!-- Tailscale Installation Card -->
+    <div class="lp-glass-card mb-4" id="installationCard" style="padding:25px; border-radius:16px;">
+      <h5 style="font-weight:700; color:var(--text-primary); margin-bottom:15px;"><i
+          class="bi bi-download me-2 text-info"></i>Tailscale Client</h5>
+      <p style="color:var(--text-muted); font-size:13px; line-height:1.6;">
+        Tailscale must be installed on the host system to secure connections. Check the status or install the official
+        package.
+      </p>
+
+      <div id="installStatusContainer"
+        style="padding:12px; background:rgba(0,0,0,0.15); border-radius:8px; border:1px solid var(--glass-border); margin-bottom:20px;">
+        <span style="font-size:12px; font-weight:500; color:var(--text-secondary);">Installation Status</span>
+        <div class="mt-1" id="installStatusText" style="font-weight:600; font-size:13px;">Checking...</div>
+      </div>
+
+      <button id="btnInstall" class="btn-lp btn-lp-primary w-100" onclick="TailscalePage.install()"
+        style="display:none;">
+        <i class="bi bi-cloud-arrow-down-fill me-2"></i> Install Tailscale
+      </button>
+    </div>
+
+    <!-- Security Information Guide -->
+    <div class="lp-glass-card" style="padding:25px; border-radius:16px;">
+      <h5 style="font-weight:700; color:var(--text-primary); margin-bottom:15px;"><i
+          class="bi bi-info-circle me-2 text-warning"></i>Security Advice</h5>
+      <ul class="text-muted" style="font-size:12.5px; padding-left:20px; line-height:1.7; margin:0;">
+        <li class="mb-2">Using Tailscale lets you access your PanelKu instance privately using Tailscale IP (e.g.
+          <code>100.x.y.z</code>).</li>
+        <li class="mb-2">Once configured, you can disable public ports (like <code>80</code>, <code>443</code>, or
+          <code>22</code>) in the <a href="/firewall" class="text-info" style="text-decoration:none;">Firewall
+            settings</a> for ultimate security.</li>
+        <li>Ensure you authenticate using a Reusable Auth Key from the Tailscale Admin Console for non-interactive
+          setups.</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<script>
+  const TailscalePage = {
+    status: null,
+    loginUrl: null,
+    pollInterval: null,
+
+    async init() {
+      await this.refreshStatus();
+    },
+
+    async refreshStatus() {
+      try {
+        const data = await LP.get('/system/tailscale/status');
+
+        if (data && data.success) {
+          this.status = data.data;
+          if (this.status.connected) {
+            this.loginUrl = null;
+            this.stopPolling();
+          }
+          this.render();
+        } else {
+          this.showError((data && data.message) || 'Failed to fetch status');
+        }
+      } catch (err) {
+        this.showError('Connection error');
+      }
+    },
+
+    startPolling() {
+      if (this.pollInterval) return;
+      this.pollInterval = setInterval(async () => {
+        try {
+          const data = await LP.get('/system/tailscale/status');
+          if (data && data.success && data.data.connected) {
+            this.status = data.data;
+            this.loginUrl = null;
+            this.stopPolling();
+            this.render();
+            await LP.alert('Tailscale connected successfully!', 'Tailscale');
+          }
+        } catch (e) {}
+      }, 4000);
+    },
+
+    stopPolling() {
+      if (this.pollInterval) {
+        clearInterval(this.pollInterval);
+        this.pollInterval = null;
+      }
+    },
+
+    showError(msg) {
+      document.getElementById('tailscaleInfoContent').innerHTML = `
+        <div class="alert alert-danger" role="alert">
+          <i class="bi bi-exclamation-triangle-fill me-2"></i> ${msg}
+        </div>
+      `;
+    },
+
+    render() {
+      const infoContainer = document.getElementById('tailscaleInfoContent');
+      const badgeContainer = document.getElementById('statusBadgeContainer');
+      const installStatusText = document.getElementById('installStatusText');
+      const btnInstall = document.getElementById('btnInstall');
+
+      if (!this.status.installed) {
+        badgeContainer.innerHTML = '<span class="badge bg-danger">Not Installed</span>';
+        installStatusText.innerHTML = '<span class="text-danger"><i class="bi bi-x-circle-fill me-1"></i> Not Detected</span>';
+        btnInstall.style.display = 'block';
+
+        infoContainer.innerHTML = `
+          <div class="text-center py-5">
+            <i class="bi bi-shield-slash text-muted" style="font-size:3rem; opacity:0.5;"></i>
+            <h4 class="mt-3" style="color: var(--text-primary);">Tailscale Client is Not Installed</h4>
+            <p style="color: var(--text-muted); max-width:450px; margin:10px auto 25px;">
+              Install Tailscale on this host to configure a secure private network tunnel.
+            </p>
+            <button class="btn-lp btn-lp-primary" data-lp-on-click="${LP.registerInlineHandler('click', function () { TailscalePage.install(); })}" style="padding:10px 24px;">
+              <i class="bi bi-download me-2"></i> Start Automatic Installation
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      btnInstall.style.display = 'none';
+      installStatusText.innerHTML = '<span class="text-success"><i class="bi bi-check-circle-fill me-1"></i> Installed</span>';
+
+      if (this.status.connected) {
+        badgeContainer.innerHTML = '<span class="badge bg-success">Connected</span>';
+        
+        // Build peers rows
+        let peersHtml = `
+          <tr>
+            <td colspan="4" class="text-center text-muted py-3">No other peers connected in this Tailnet.</td>
+          </tr>`;
+        
+        if (this.status.peers && this.status.peers.length > 0) {
+          peersHtml = this.status.peers.map(p => {
+            let osIcon = 'bi-laptop';
+            if (p.os === 'linux') osIcon = 'bi-ubuntu';
+            if (p.os === 'windows') osIcon = 'bi-windows';
+            if (p.os === 'apple' || p.os === 'macos' || p.os === 'ios') osIcon = 'bi-apple';
+            if (p.os === 'android') osIcon = 'bi-android2';
+
+            const isActive = p.status.includes('active') || p.status.includes('idle');
+            
+            return `
+              <tr style="border-bottom: 1px solid rgba(255,255,255,0.03); font-size:12.5px;">
+                <td style="padding: 10px 0;">
+                  <span class="text-white font-mono" style="font-weight:600;">${p.host}</span>
+                  <div style="font-size:10px; color:var(--text-muted);">${p.user || ''}</div>
+                </td>
+                <td class="font-monospace" style="padding: 10px 0; color:var(--text-secondary);">${p.ip}</td>
+                <td style="padding: 10px 0; text-transform:capitalize; color:var(--text-secondary);"><i class="bi ${osIcon} me-1"></i> ${p.os}</td>
+                <td class="text-end" style="padding: 10px 0;">
+                  <span class="lp-badge ${isActive ? 'lp-badge-success' : 'lp-badge-ghost'}" style="font-size:9.5px;">${p.status}</span>
+                </td>
+              </tr>`;
+          }).join('');
+        }
+
+        infoContainer.innerHTML = `
+          <div class="row g-4 mb-4">
+            <div class="col-12 col-md-4 text-center border-end border-secondary" style="border-color: rgba(255,255,255,0.1) !important;">
+              <i class="bi bi-shield-check text-success" style="font-size:4rem; filter: drop-shadow(0 0 10px rgba(16, 185, 129, 0.3));"></i>
+              <h5 class="mt-3" style="color: var(--text-primary);">VPN Connected</h5>
+              <div class="text-success font-monospace mt-1" style="font-weight:600; font-size:15px;">${this.status.ip}</div>
+            </div>
+            <div class="col-12 col-md-8 px-4">
+              <h6 class="mb-3" style="font-weight:600; color: var(--text-primary);">Connection Details</h6>
+              <table class="table table-borderless text-xs" style="font-size:13px; color: var(--text-secondary); background: transparent; --bs-table-bg: transparent;">
+                <tr style="background: transparent;">
+                  <td style="width:30%; padding: 6px 0; color: var(--text-muted);">Service State:</td>
+                  <td style="padding: 6px 0; color: var(--text-primary);"><span class="status-pulse-green d-inline-block me-1"></span> Active (tailscaled)</td>
+                </tr>
+                <tr style="background: transparent;">
+                  <td style="padding: 6px 0; color: var(--text-muted);">IPv4 Address:</td>
+                  <td class="font-monospace" style="padding: 6px 0; color: var(--text-primary);">${this.status.ip}</td>
+                </tr>
+                <tr style="background: transparent;">
+                  <td style="padding: 6px 0; color: var(--text-muted);">Secure Access:</td>
+                  <td style="padding: 6px 0; color: var(--text-primary);">You can now securely access this panel over Tailscale.</td>
+                </tr>
+              </table>
+              <div class="mt-3">
+                <button class="btn-lp btn-lp-danger" data-lp-on-click="${LP.registerInlineHandler('click', function () { TailscalePage.disconnect(); })}" style="padding: 8px 20px;">
+                  <i class="bi bi-power me-2"></i> Disconnect VPN
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tailscale Peers Table Section -->
+          <div class="mt-4" style="border-top: 1px solid var(--glass-border); padding-top:24px;">
+            <h6 class="mb-3 text-white" style="font-weight:700; letter-spacing:0.5px; font-size:13px;">MESH VPN PEERS (${this.status.peers ? this.status.peers.length : 0})</h6>
+            <div class="table-responsive">
+              <table class="table table-dark table-borderless m-0" style="background:transparent; --bs-table-bg: transparent;">
+                <thead>
+                  <tr style="border-bottom:1px solid rgba(255,255,255,0.06); font-size:11px; text-transform:uppercase; color:var(--text-muted);">
+                    <th style="padding-bottom:10px;">Hostname</th>
+                    <th style="padding-bottom:10px;">Tailscale IP</th>
+                    <th style="padding-bottom:10px;">OS</th>
+                    <th class="text-end" style="padding-bottom:10px;">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${peersHtml}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      } else {
+        badgeContainer.innerHTML = '<span class="badge bg-warning text-dark">Disconnected</span>';
+        infoContainer.innerHTML = `
+          <div class="row g-4 align-items-center">
+            <div class="col-12 col-md-4 text-center border-end border-secondary" style="border-color: rgba(255,255,255,0.1) !important;">
+              <i class="bi bi-shield-exclamation text-warning" style="font-size:4rem;"></i>
+              <h5 class="mt-3" style="color: var(--text-primary);">Disconnected</h5>
+              <p style="color: var(--text-muted); font-size:12px; margin-top: 4px;">Not joined to any Tailnet</p>
+            </div>
+            <div class="col-12 col-md-8 px-4">
+              <h6 class="mb-3" style="font-weight:600; color: var(--text-primary);">Connect to Tailscale Network</h6>
+              
+              <div id="authAlert" class="alert alert-info py-2" style="display: ${this.loginUrl ? 'block' : 'none'}; font-size:12.5px; background:rgba(14, 165, 233, 0.15); color:#bae6fd; border:1px solid rgba(14, 165, 233, 0.25);">
+                <i class="bi bi-info-circle-fill me-2"></i> Please authenticate using the URL below:
+                <div class="mt-2"><a id="authLink" href="${this.loginUrl || '#'}" target="_blank" class="btn btn-sm btn-info text-dark" style="font-size:11px; font-weight:600;">Log In / Authenticate</a></div>
+              </div>
+ 
+              <div id="connectForm">
+                <div class="mb-3">
+                  <label class="lp-label" style="font-size:11px;">Tailscale Auth Key (Optional)</label>
+                  <input type="text" id="authKeyInput" class="lp-input" placeholder="tskey-auth-..." style="height:36px;">
+                  <div class="form-text" style="font-size:11px; color: var(--text-muted);">
+                    Provide an auth key for automated/headless connection, or leave blank to authenticate via web browser.
+                  </div>
+                </div>
+                <div class="d-flex gap-2">
+                  <button id="btnConnect" class="btn-lp btn-lp-primary" data-lp-on-click="${LP.registerInlineHandler('click', function () { TailscalePage.connect(); })}" style="padding: 8px 24px;">
+                    <i class="bi bi-play-fill me-1"></i> Connect / Authenticate
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    },
+
+    async install() {
+      const btn = document.getElementById('btnInstall');
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Installing...';
+      }
+
+      try {
+        const data = await LP.post('/system/tailscale/install');
+
+        if (data && data.success) {
+          await LP.alert('Tailscale installation initiated successfully!', 'Tailscale');
+        } else {
+          await LP.alert('Error during installation: ' + ((data && data.message) || 'unknown error'), 'Tailscale Error');
+        }
+      } catch (err) {
+        await LP.alert('Failed to connect to the server', 'Connection Error');
+      } finally {
+        await this.refreshStatus();
+      }
+    },
+
+    async connect() {
+      const authKey = document.getElementById('authKeyInput')?.value || '';
+      const btnConnect = document.getElementById('btnConnect');
+
+      if (btnConnect) {
+        btnConnect.disabled = true;
+        btnConnect.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Connecting...';
+      }
+
+      try {
+        const data = await LP.post('/system/tailscale/up', { authkey: authKey });
+
+        if (data && data.success) {
+          if (data.data && data.data.loginUrl) {
+            this.loginUrl = data.data.loginUrl;
+            this.render();
+            this.startPolling();
+            window.open(this.loginUrl, '_blank');
+          } else {
+            await LP.alert('Tailscale connected successfully!', 'Tailscale');
+          }
+        } else {
+          await LP.alert('Failed to run Tailscale: ' + ((data && data.message) || 'unknown error'), 'Tailscale Error');
+        }
+      } catch (err) {
+        await LP.alert('Connection error', 'Error');
+      } finally {
+        if (btnConnect) {
+          btnConnect.disabled = false;
+          btnConnect.innerHTML = '<i class="bi bi-play-fill me-1"></i> Connect / Authenticate';
+        }
+        await this.refreshStatus();
+      }
+    },
+
+    async disconnect() {
+      if (!await LP.confirm('Are you sure you want to disconnect from Tailscale VPN?', 'Disconnect Tailscale')) return;
+
+      this.stopPolling();
+      try {
+        const data = await LP.post('/system/tailscale/down');
+
+        if (data && data.success) {
+          await LP.alert('Tailscale VPN disconnected successfully!', 'Tailscale');
+        } else {
+          await LP.alert('Error: ' + ((data && data.message) || 'unknown error'), 'Tailscale Error');
+        }
+      } catch (err) {
+        await LP.alert('Connection error', 'Error');
+      } finally {
+        await this.refreshStatus();
+      }
+    }
+  };
+
+  // Init page status
+  document.addEventListener('DOMContentLoaded', async () => {
+    await LP.init();
+    TailscalePage.init();
+  });
+</script>
+{% endblock %}

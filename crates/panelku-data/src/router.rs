@@ -1,0 +1,93 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::{
+    routing::{delete, get, post},
+    Router,
+};
+use sqlx::SqlitePool;
+
+use panelku_core::{ProcessRunner, ResourceLocks, SecretVault};
+
+use crate::{backup, database, mongodb, redis};
+
+#[derive(Clone)]
+pub struct DataCtx {
+    pub db: SqlitePool,
+    pub locks: Arc<ResourceLocks>,
+    pub processes: ProcessRunner,
+    pub vault: Arc<SecretVault>,
+    pub storage_dir: PathBuf,
+}
+
+pub fn data_router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    DataCtx: axum::extract::FromRef<S>,
+{
+    Router::new()
+        // Database Explorer & Streaming Dump
+        .route(
+            "/api/database",
+            get(database::list_databases)
+                .post(database::create_database)
+                .delete(database::drop_database),
+        )
+        .route("/api/database/environments", get(database::get_status))
+        .route("/api/database/status", get(database::get_status))
+        .route("/api/database/list", get(database::list_databases))
+        .route("/api/database/create", post(database::create_database))
+        .route("/api/database/drop", post(database::drop_database))
+        .route("/api/database/tables", get(database::list_tables))
+        .route("/api/database/schemas", get(database::list_tables))
+        .route("/api/database/query", post(database::execute_query))
+        .route(
+            "/api/database/explore",
+            get(database::list_tables).post(database::execute_query),
+        )
+        .route("/api/database/dump", get(database::dump_database))
+        .route(
+            "/api/database/backup",
+            post(database::backup_database_to_file),
+        )
+        .route("/api/database/backups", get(database::list_backups))
+        .route(
+            "/api/database/backup/download/{filename}",
+            get(database::download_backup_file),
+        )
+        .route(
+            "/api/database/backup/{filename}",
+            delete(database::delete_backup_file),
+        )
+        // MongoDB
+        .route("/api/mongodb/status", get(mongodb::get_status))
+        .route("/api/mongodb/service", post(mongodb::service_action))
+        .route("/api/mongodb/databases", get(mongodb::list_databases))
+        .route("/api/mongodb/collections", get(mongodb::list_collections))
+        .route("/api/mongodb/dump", post(mongodb::dump_database))
+        // Redis
+        .route("/api/redis/status", get(redis::get_status))
+        .route("/api/redis/service", post(redis::service_action))
+        .route("/api/redis/info", get(redis::get_info))
+        .route("/api/redis/keys", get(redis::list_keys))
+        .route("/api/redis/flush", post(redis::flush_db))
+        // Backup & Remote Sync (S3 / Rclone)
+        .route(
+            "/api/backup",
+            get(backup::list_snapshots).post(backup::create_snapshot),
+        )
+        .route("/api/backup/s3", get(backup::get_s3_config).post(backup::save_s3_config))
+        .route("/api/backup/rclone", get(backup::get_remote_config))
+        .route(
+            "/api/backup/snapshots",
+            get(backup::list_snapshots).post(backup::create_snapshot),
+        )
+        .route("/api/backup/snapshots/{id}", delete(backup::delete_snapshot))
+        .route("/api/backup/snapshots/{id}/lock", post(backup::toggle_lock))
+        .route("/api/backup/snapshots/{id}/verify", post(backup::verify_snapshot))
+        .route(
+            "/api/backup/remote",
+            get(backup::get_remote_config).post(backup::save_remote_config),
+        )
+        .route("/api/backup/sync", post(backup::sync_remote))
+}

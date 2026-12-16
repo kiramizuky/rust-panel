@@ -1,0 +1,633 @@
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use axum::response::IntoResponse;
+use chrono::{Duration, Utc};
+use panelku_core::response::ok;
+use panelku_core::AppError;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::jwt::{sign_access_token, sign_temp_2fa_token, verify_token};
+use crate::password::{hash_password, verify_password};
+use crate::rbac::AuthUser;
+use crate::router::AuthCtx;
+use crate::totp::{generate_2fa_secret, verify_totp_code};
+
+#[derive(Deserialize)]
+pub struct LoginRequest {
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TwoFactorVerifyRequest {
+    pub temp_token: String,
+    pub code: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshRequest {
+    pub refresh_token: String,
+}
+
+#[derive(Deserialize)]
+pub struct TwoFactorCodeRequest {
+    pub code: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProfileRequest {
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
+    pub email: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateUserRequest {
+    pub username: String,
+    pub email: String,
+    pub password: String,
+    pub role_id: String,
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct CreateRoleRequest {
+    pub name: String,
+    pub slug: String,
+    pub description: Option<String>,
+    pub permissions: Option<Vec<String>>,
+    pub color: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct UpdatePermissionsRequest {
+    pub permissions: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct AuditQuery {
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SafeUser {
+    pub id: String,
+    pub username: String,
+    pub email: String,
+    pub role_id: String,
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
+    pub two_factor_enabled: bool,
+    pub is_active: bool,
+    pub is_super_admin: bool,
+}
+
+async fn write_audit(
+    ctx: &AuthCtx,
+    user_id: Option<&str>,
+    username: Option<&str>,
+    action: &str,
+    resource: &str,
+    status: &str,
+    details: serde_json::Value,
+) {
+    let now = Utc::now().to_rfc3339();
+    let _ = sqlx::query(
+        "INSERT INTO audit_logs (id, user_id, username, action, resource, details, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(user_id)
+    .bind(username)
+    .bind(action)
+    .bind(resource)
+    .bind(details.to_string())
+    .bind(status)
+    .bind(now)
+    .execute(&ctx.db)
+    .await;
+}
+
+async fn issue_session_tokens(
+    ctx: &AuthCtx,
+    user_id: &str,
+    username: &str,
+    role_id: &str,
+    is_super_admin: bool,
+    headers: &HeaderMap,
+) -> Result<(String, String), AppError> {
+    let access_token = sign_access_token(&ctx.app_secret, user_id, username, role_id, is_super_admin)?;
+    let refresh_token = format!("rt_{}", Uuid::new_v4().simple());
+    let now = Utc::now();
+    let expires_at = (now + Duration::days(7)).to_rfc3339();
+    let ua = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("unknown");
+
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, refresh_token, user_agent, is_active, last_active, expires_at, created_at)
+         VALUES (?, ?, ?, ?, 1, ?, ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(user_id)
+    .bind(&refresh_token)
+    .bind(ua)
+    .bind(now.to_rfc3339())
+    .bind(expires_at)
+    .bind(now.to_rfc3339())
+    .execute(&ctx.db)
+    .await?;
+
+    let _ = sqlx::query("UPDATE users SET last_login = ?, login_count = login_count + 1 WHERE id = ?")
+        .bind(now.to_rfc3339())
+        .bind(user_id)
+        .execute(&ctx.db)
+        .await;
+
+    Ok((access_token, refresh_token))
+}
+
+pub async fn login(
+    State(ctx): State<AuthCtx>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<LoginRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let row: Option<(String, String, String, String, String, i64, Option<String>, i64, i64)> =
+        sqlx::query_as(
+            "SELECT id, username, email, password, role_id, two_factor_enabled, two_factor_secret, is_active, is_super_admin
+             FROM users WHERE username = ? OR email = ?",
+        )
+        .bind(&body.username)
+        .bind(&body.username)
+        .fetch_optional(&ctx.db)
+        .await?;
+
+    let Some((id, username, email, pw_hash, role_id, tfa_enabled, _tfa_secret, is_active, is_super_admin)) = row
+    else {
+        write_audit(&ctx, None, Some(&body.username), "auth.login", "auth", "failed", json!({"reason": "not_found"})).await;
+        return Err(AppError::Unauthorized("Invalid credentials".into()));
+    };
+
+    if is_active == 0 {
+        return Err(AppError::Forbidden("Account is disabled".into()));
+    }
+
+    if !verify_password(&body.password, &pw_hash) {
+        write_audit(&ctx, Some(&id), Some(&username), "auth.login", "auth", "failed", json!({"reason": "bad_password"})).await;
+        return Err(AppError::Unauthorized("Invalid credentials".into()));
+    }
+
+    if tfa_enabled != 0 {
+        let temp_token = sign_temp_2fa_token(&ctx.app_secret, &id, &username)?;
+        return Ok(ok(
+            json!({ "requires2fa": true, "tempToken": temp_token }),
+            "2FA verification required",
+        ));
+    }
+
+    let (access_token, refresh_token) =
+        issue_session_tokens(&ctx, &id, &username, &role_id, is_super_admin != 0, &headers).await?;
+
+    write_audit(&ctx, Some(&id), Some(&username), "auth.login", "auth", "success", json!({})).await;
+
+    Ok(ok(
+        json!({
+            "accessToken": access_token,
+            "refreshToken": refresh_token,
+            "user": SafeUser {
+                id,
+                username,
+                email,
+                role_id,
+                first_name: None,
+                last_name: None,
+                two_factor_enabled: false,
+                is_active: true,
+                is_super_admin: is_super_admin != 0,
+            }
+        }),
+        "Login successful",
+    ))
+}
+
+pub async fn verify_two_factor(
+    State(ctx): State<AuthCtx>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<TwoFactorVerifyRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let claims = verify_token(&ctx.app_secret, &body.temp_token)
+        .map_err(|_| AppError::Unauthorized("Invalid or expired 2FA token".into()))?;
+    if claims.token_type != "2fa_temp" {
+        return Err(AppError::Unauthorized("Invalid token type".into()));
+    }
+
+    let row: Option<(String, String, String, Option<String>, i64)> = sqlx::query_as(
+        "SELECT id, username, role_id, two_factor_secret, is_super_admin FROM users WHERE id = ?",
+    )
+    .bind(&claims.sub)
+    .fetch_optional(&ctx.db)
+    .await?;
+
+    let (id, username, role_id, secret_opt, is_super_admin) =
+        row.ok_or_else(|| AppError::Unauthorized("User not found".into()))?;
+
+    let encrypted_secret = secret_opt.ok_or_else(|| AppError::BadRequest("2FA is not configured".into()))?;
+    let plain_secret = ctx.vault.decrypt(&encrypted_secret)?;
+
+    if !verify_totp_code(&plain_secret, &body.code) {
+        return Err(AppError::Unauthorized("Invalid 2FA verification code".into()));
+    }
+
+    let (access_token, refresh_token) =
+        issue_session_tokens(&ctx, &id, &username, &role_id, is_super_admin != 0, &headers).await?;
+    write_audit(&ctx, Some(&id), Some(&username), "auth.2fa_verify", "auth", "success", json!({})).await;
+
+    Ok(ok(
+        json!({ "accessToken": access_token, "refreshToken": refresh_token }),
+        "2FA verification successful",
+    ))
+}
+
+pub async fn refresh(
+    State(ctx): State<AuthCtx>,
+    axum::Json(body): axum::Json<RefreshRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let row: Option<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT id, user_id, is_active, expires_at FROM sessions WHERE refresh_token = ?",
+    )
+    .bind(&body.refresh_token)
+    .fetch_optional(&ctx.db)
+    .await?;
+
+    let (sess_id, user_id, is_active, expires_at) =
+        row.ok_or_else(|| AppError::Unauthorized("Invalid refresh token".into()))?;
+
+    if is_active == 0 {
+        return Err(AppError::Unauthorized("Session revoked".into()));
+    }
+
+    if let Ok(exp) = chrono::DateTime::parse_from_rfc3339(&expires_at) {
+        if exp < Utc::now() {
+            return Err(AppError::Unauthorized("Refresh token expired".into()));
+        }
+    }
+
+    let user: Option<(String, String, i64)> =
+        sqlx::query_as("SELECT username, role_id, is_super_admin FROM users WHERE id = ? AND is_active = 1")
+            .bind(&user_id)
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let (username, role_id, is_super_admin) =
+        user.ok_or_else(|| AppError::Unauthorized("User inactive or missing".into()))?;
+
+    let access_token = sign_access_token(&ctx.app_secret, &user_id, &username, &role_id, is_super_admin != 0)?;
+    let _ = sqlx::query("UPDATE sessions SET last_active = ? WHERE id = ?")
+        .bind(Utc::now().to_rfc3339())
+        .bind(&sess_id)
+        .execute(&ctx.db)
+        .await;
+
+    Ok(ok(json!({ "accessToken": access_token }), "Token refreshed"))
+}
+
+pub async fn logout(
+    State(ctx): State<AuthCtx>,
+    user: AuthUser,
+    body: Option<axum::Json<RefreshRequest>>,
+) -> Result<impl IntoResponse, AppError> {
+    if let Some(axum::Json(req)) = body {
+        let _ = sqlx::query("UPDATE sessions SET is_active = 0 WHERE refresh_token = ? AND user_id = ?")
+            .bind(&req.refresh_token)
+            .bind(&user.id)
+            .execute(&ctx.db)
+            .await;
+    }
+    Ok(ok(json!({}), "Logged out successfully"))
+}
+
+pub async fn logout_all(State(ctx): State<AuthCtx>, user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    sqlx::query("UPDATE sessions SET is_active = 0 WHERE user_id = ?")
+        .bind(&user.id)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({}), "All sessions revoked"))
+}
+
+pub async fn get_profile(State(ctx): State<AuthCtx>, user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    let row: (String, String, String, String, Option<String>, Option<String>, i64, i64, i64) =
+        sqlx::query_as(
+            "SELECT id, username, email, role_id, first_name, last_name, two_factor_enabled, is_active, is_super_admin
+             FROM users WHERE id = ?",
+        )
+        .bind(&user.id)
+        .fetch_one(&ctx.db)
+        .await?;
+
+    Ok(ok(
+        SafeUser {
+            id: row.0,
+            username: row.1,
+            email: row.2,
+            role_id: row.3,
+            first_name: row.4,
+            last_name: row.5,
+            two_factor_enabled: row.6 != 0,
+            is_active: row.7 != 0,
+            is_super_admin: row.8 != 0,
+        },
+        "Profile retrieved",
+    ))
+}
+
+pub async fn setup_2fa(State(ctx): State<AuthCtx>, user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    let (secret, qr_code) = generate_2fa_secret(&user.username)?;
+    let encrypted = ctx.vault.encrypt(&secret)?;
+    sqlx::query("UPDATE users SET two_factor_secret = ?, updated_at = ? WHERE id = ?")
+        .bind(encrypted)
+        .bind(Utc::now().to_rfc3339())
+        .bind(&user.id)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({ "secret": secret, "qrCode": qr_code }), "2FA setup initialized"))
+}
+
+pub async fn enable_2fa(
+    State(ctx): State<AuthCtx>,
+    user: AuthUser,
+    axum::Json(body): axum::Json<TwoFactorCodeRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let (secret_opt,): (Option<String>,) =
+        sqlx::query_as("SELECT two_factor_secret FROM users WHERE id = ?")
+            .bind(&user.id)
+            .fetch_one(&ctx.db)
+            .await?;
+
+    let enc = secret_opt.ok_or_else(|| AppError::BadRequest("Run 2FA setup first".into()))?;
+    let plain = ctx.vault.decrypt(&enc)?;
+    if !verify_totp_code(&plain, &body.code) {
+        return Err(AppError::BadRequest("Invalid verification code".into()));
+    }
+
+    sqlx::query("UPDATE users SET two_factor_enabled = 1, updated_at = ? WHERE id = ?")
+        .bind(Utc::now().to_rfc3339())
+        .bind(&user.id)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({ "enabled": true }), "2FA enabled"))
+}
+
+pub async fn disable_2fa(State(ctx): State<AuthCtx>, user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    sqlx::query("UPDATE users SET two_factor_enabled = 0, two_factor_secret = NULL, updated_at = ? WHERE id = ?")
+        .bind(Utc::now().to_rfc3339())
+        .bind(&user.id)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({ "enabled": false }), "2FA disabled"))
+}
+
+pub async fn get_sessions(State(ctx): State<AuthCtx>, user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    let rows: Vec<(String, Option<String>, Option<String>, i64, Option<String>, String, String)> =
+        sqlx::query_as(
+            "SELECT id, user_agent, ip, is_active, last_active, expires_at, created_at
+             FROM sessions WHERE user_id = ? AND is_active = 1 ORDER BY created_at DESC",
+        )
+        .bind(&user.id)
+        .fetch_all(&ctx.db)
+        .await?;
+
+    let sessions: Vec<_> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.0, "userAgent": r.1, "ip": r.2, "isActive": r.3 != 0,
+                "lastActive": r.4, "expiresAt": r.5, "createdAt": r.6
+            })
+        })
+        .collect();
+    Ok(ok(sessions, "Sessions retrieved"))
+}
+
+pub async fn revoke_session(
+    State(ctx): State<AuthCtx>,
+    user: AuthUser,
+    Path(session_id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    sqlx::query("UPDATE sessions SET is_active = 0 WHERE id = ? AND user_id = ?")
+        .bind(session_id)
+        .bind(&user.id)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({}), "Session revoked"))
+}
+
+pub async fn list_users(State(ctx): State<AuthCtx>, user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("users", "read")?;
+    let rows: Vec<(String, String, String, String, Option<String>, Option<String>, i64, i64, i64)> =
+        sqlx::query_as(
+            "SELECT id, username, email, role_id, first_name, last_name, two_factor_enabled, is_active, is_super_admin
+             FROM users ORDER BY created_at DESC",
+        )
+        .fetch_all(&ctx.db)
+        .await?;
+
+    let users: Vec<SafeUser> = rows
+        .into_iter()
+        .map(|r| SafeUser {
+            id: r.0,
+            username: r.1,
+            email: r.2,
+            role_id: r.3,
+            first_name: r.4,
+            last_name: r.5,
+            two_factor_enabled: r.6 != 0,
+            is_active: r.7 != 0,
+            is_super_admin: r.8 != 0,
+        })
+        .collect();
+    Ok(ok(users, "Users retrieved"))
+}
+
+pub async fn create_user(
+    State(ctx): State<AuthCtx>,
+    user: AuthUser,
+    axum::Json(body): axum::Json<CreateUserRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("users", "create")?;
+    let hashed = hash_password(&body.password)?;
+    let id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO users (id, username, email, password, role_id, first_name, last_name, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&body.username)
+    .bind(&body.email)
+    .bind(hashed)
+    .bind(&body.role_id)
+    .bind(&body.first_name)
+    .bind(&body.last_name)
+    .bind(&now)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    write_audit(&ctx, Some(&user.id), Some(&user.username), "users.create", "users", "success", json!({"target": body.username})).await;
+    Ok(ok(json!({ "id": id, "username": body.username }), "User created"))
+}
+
+pub async fn update_my_profile(
+    State(ctx): State<AuthCtx>,
+    user: AuthUser,
+    axum::Json(body): axum::Json<UpdateProfileRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "UPDATE users SET first_name = COALESCE(?, first_name), last_name = COALESCE(?, last_name), email = COALESCE(?, email), updated_at = ? WHERE id = ?",
+    )
+    .bind(body.first_name)
+    .bind(body.last_name)
+    .bind(body.email)
+    .bind(now)
+    .bind(&user.id)
+    .execute(&ctx.db)
+    .await?;
+    Ok(ok(json!({}), "Profile updated"))
+}
+
+pub async fn change_my_password(
+    State(ctx): State<AuthCtx>,
+    user: AuthUser,
+    axum::Json(body): axum::Json<ChangePasswordRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let (pw_hash,): (String,) = sqlx::query_as("SELECT password FROM users WHERE id = ?")
+        .bind(&user.id)
+        .fetch_one(&ctx.db)
+        .await?;
+    if !verify_password(&body.current_password, &pw_hash) {
+        return Err(AppError::BadRequest("Current password is incorrect".into()));
+    }
+    let new_hash = hash_password(&body.new_password)?;
+    let now = Utc::now().to_rfc3339();
+    sqlx::query("UPDATE users SET password = ?, password_changed_at = ?, updated_at = ? WHERE id = ?")
+        .bind(new_hash)
+        .bind(&now)
+        .bind(&now)
+        .bind(&user.id)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({}), "Password changed successfully"))
+}
+
+pub async fn list_roles(State(ctx): State<AuthCtx>, user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("roles", "read")?;
+    let rows: Vec<(String, String, String, Option<String>, String, i64, String)> = sqlx::query_as(
+        "SELECT id, name, slug, description, permissions, is_system, color FROM roles ORDER BY name ASC",
+    )
+    .fetch_all(&ctx.db)
+    .await?;
+
+    let roles: Vec<_> = rows
+        .into_iter()
+        .map(|r| {
+            let perms: Vec<String> = serde_json::from_str(&r.4).unwrap_or_default();
+            json!({
+                "id": r.0, "name": r.1, "slug": r.2, "description": r.3,
+                "permissions": perms, "isSystem": r.5 != 0, "color": r.6
+            })
+        })
+        .collect();
+    Ok(ok(roles, "Roles retrieved"))
+}
+
+pub async fn create_role(
+    State(ctx): State<AuthCtx>,
+    user: AuthUser,
+    axum::Json(body): axum::Json<CreateRoleRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("roles", "create")?;
+    let id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    let perms = serde_json::to_string(&body.permissions.unwrap_or_default()).unwrap_or_else(|_| "[]".into());
+    sqlx::query(
+        "INSERT INTO roles (id, name, slug, description, permissions, color, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&body.name)
+    .bind(&body.slug)
+    .bind(&body.description)
+    .bind(perms)
+    .bind(body.color.unwrap_or_else(|| "#6c757d".into()))
+    .bind(&now)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+    Ok(ok(json!({ "id": id, "name": body.name }), "Role created"))
+}
+
+pub async fn update_role_permissions(
+    State(ctx): State<AuthCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    axum::Json(body): axum::Json<UpdatePermissionsRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("roles", "update")?;
+    let perms = serde_json::to_string(&body.permissions).unwrap_or_else(|_| "[]".into());
+    sqlx::query("UPDATE roles SET permissions = ?, updated_at = ? WHERE id = ?")
+        .bind(perms)
+        .bind(Utc::now().to_rfc3339())
+        .bind(id)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({}), "Role permissions updated"))
+}
+
+pub async fn list_audit_logs(
+    State(ctx): State<AuthCtx>,
+    user: AuthUser,
+    Query(q): Query<AuditQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let offset = q.offset.unwrap_or(0).max(0);
+    let rows: Vec<(String, Option<String>, Option<String>, String, Option<String>, String, String)> =
+        sqlx::query_as(
+            "SELECT id, user_id, username, action, resource, status, created_at
+             FROM audit_logs ORDER BY created_at DESC LIMIT ? OFFSET ?",
+        )
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&ctx.db)
+        .await?;
+
+    let logs: Vec<_> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.0, "userId": r.1, "username": r.2, "action": r.3,
+                "resource": r.4, "status": r.5, "createdAt": r.6
+            })
+        })
+        .collect();
+    Ok(ok(logs, "Audit logs retrieved"))
+}

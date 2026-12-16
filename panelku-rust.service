@@ -1,0 +1,17 @@
+[Unit]
+Description=PanelKu Rust Server (Axum + SQLx + Tokio)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/panelku-rust
+EnvironmentFile=/opt/panelku-rust/.env
+ExecStart=/opt/panelku-rust/panelku-server
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,453 @@
+use axum::{
+    extract::{Path, State},
+    response::IntoResponse,
+    Json,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use panelku_auth::AuthUser;
+use panelku_core::{response::ok, AppError};
+
+use crate::router::DataCtx;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSnapshotBody {
+    pub name: String,
+    pub target_path: String,
+    pub description: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveRemoteConfigBody {
+    pub provider: String,
+    pub bucket_or_remote: String,
+    pub endpoint: Option<String>,
+    pub region: Option<String>,
+    pub access_key: Option<String>,
+    pub secret_key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncRemoteBody {
+    pub snapshot_id: String,
+    pub provider: String,
+}
+
+pub async fn list_snapshots(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "read")?;
+
+    let rows: Vec<(String, String, String, String, i64, String, i64, Option<String>, String)> =
+        sqlx::query_as(
+            "SELECT id, name, target_path, snapshot_path, size_bytes, type, is_locked, description, created_at
+             FROM backup_snapshots ORDER BY created_at DESC",
+        )
+        .fetch_all(&ctx.db)
+        .await?;
+
+    let snapshots: Vec<Value> = rows
+        .into_iter()
+        .map(
+            |(id, name, target_path, snapshot_path, size_bytes, r#type, is_locked, description, created_at)| {
+                json!({
+                    "id": id,
+                    "name": name,
+                    "targetPath": target_path,
+                    "snapshotPath": snapshot_path,
+                    "sizeBytes": size_bytes,
+                    "type": r#type,
+                    "isLocked": is_locked != 0,
+                    "description": description,
+                    "createdAt": created_at,
+                })
+            },
+        )
+        .collect();
+
+    Ok(ok(
+        json!({ "snapshots": snapshots }),
+        "Daftar snapshot backup berhasil diambil",
+    ))
+}
+
+pub async fn create_snapshot(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<CreateSnapshotBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+
+    let name = body.name.trim();
+    if name.is_empty()
+        || name.len() > 64
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    {
+        return Err(AppError::BadRequest("Nama snapshot tidak valid".into()));
+    }
+
+    if body.target_path.trim().is_empty() || body.target_path.contains("..") {
+        return Err(AppError::BadRequest("Path target tidak valid".into()));
+    }
+
+    let lock_key = format!("backup_snapshot:{name}");
+    let guard = ctx
+        .locks
+        .try_acquire_owned(&lock_key)
+        .map_err(AppError::Conflict)?;
+
+    let snapshot_dir = ctx.storage_dir.join("backups").join("snapshots");
+    tokio::fs::create_dir_all(&snapshot_dir)
+        .await
+        .map_err(|e| AppError::Internal(format!("Gagal membuat direktori snapshot: {e}")))?;
+
+    let ts = chrono::Utc::now().format("%Y%m%d_%H%M%S");
+    let archive_path = snapshot_dir.join(format!("{name}_{ts}.tar.gz"));
+    let archive_str = archive_path.to_string_lossy().to_string();
+
+    let process_id = ctx
+        .processes
+        .spawn_command(
+            format!("Create Snapshot {name}"),
+            "tar",
+            vec![
+                "-czf".into(),
+                archive_str.clone(),
+                body.target_path.trim().to_string(),
+            ],
+            Some(guard),
+        )
+        .await;
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO backup_snapshots (id, name, target_path, snapshot_path, size_bytes, type, is_locked, description, created_at)
+         VALUES (?1, ?2, ?3, ?4, 0, 'directory', 0, ?5, ?6)",
+    )
+    .bind(&id)
+    .bind(name)
+    .bind(body.target_path.trim())
+    .bind(&archive_str)
+    .bind(&body.description)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    // B6: update size_bytes once tar archive finishes
+    let db_upd = ctx.db.clone();
+    let procs_upd = ctx.processes.clone();
+    let pid_upd = process_id.clone();
+    let snap_id = id.clone();
+    let arc_upd = archive_path.clone();
+    tokio::spawn(async move {
+        for _ in 0..720 {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            if let Some(st) = procs_upd.get(&pid_upd) {
+                if st.status != "running" {
+                    if let Ok(meta) = tokio::fs::metadata(&arc_upd).await {
+                        let _ = sqlx::query("UPDATE backup_snapshots SET size_bytes = ?1 WHERE id = ?2")
+                            .bind(meta.len() as i64)
+                            .bind(&snap_id)
+                            .execute(&db_upd)
+                            .await;
+                    }
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+    });
+
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "create",
+        "backup",
+        Some(id.clone()),
+        Some(name.to_string()),
+    );
+
+    Ok(ok(
+        json!({
+            "processId": process_id,
+            "snapshotId": id,
+            "snapshotPath": archive_str,
+        }),
+        "Pembuatan snapshot backup dimulai",
+    ))
+}
+
+pub async fn delete_snapshot(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+
+    let row: Option<(String, i64)> =
+        sqlx::query_as("SELECT snapshot_path, is_locked FROM backup_snapshots WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let (snapshot_path, is_locked) =
+        row.ok_or_else(|| AppError::NotFound("Snapshot tidak ditemukan".into()))?;
+
+    if is_locked != 0 {
+        return Err(AppError::BadRequest(
+            "Snapshot sedang dikunci (immutable), buka kunci terlebih dahulu".into(),
+        ));
+    }
+
+    let _ = tokio::fs::remove_file(&snapshot_path).await;
+    sqlx::query("DELETE FROM backup_snapshots WHERE id = ?1")
+        .bind(&id)
+        .execute(&ctx.db)
+        .await?;
+
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "delete",
+        "backup",
+        Some(id.clone()),
+        None,
+    );
+
+    Ok(ok(
+        json!({ "id": id, "deleted": true }),
+        "Snapshot backup berhasil dihapus",
+    ))
+}
+
+pub async fn toggle_lock(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+
+    let current: Option<(i64,)> =
+        sqlx::query_as("SELECT is_locked FROM backup_snapshots WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let (locked,) =
+        current.ok_or_else(|| AppError::NotFound("Snapshot tidak ditemukan".into()))?;
+    let next_locked = if locked == 0 { 1 } else { 0 };
+
+    sqlx::query("UPDATE backup_snapshots SET is_locked = ?1 WHERE id = ?2")
+        .bind(next_locked)
+        .bind(&id)
+        .execute(&ctx.db)
+        .await?;
+
+    Ok(ok(
+        json!({ "id": id, "isLocked": next_locked != 0 }),
+        if next_locked != 0 {
+            "Snapshot dikunci"
+        } else {
+            "Kunci snapshot dibuka"
+        },
+    ))
+}
+
+pub async fn get_remote_config(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "read")?;
+
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT key, value FROM settings WHERE key LIKE 'backup_remote_%'",
+    )
+    .fetch_all(&ctx.db)
+    .await?;
+
+    let configs: Vec<Value> = rows
+        .into_iter()
+        .map(|(k, v_opt)| {
+            let provider = k.trim_start_matches("backup_remote_").to_string();
+            let meta: Value = v_opt
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_else(|| json!({}));
+            json!({
+                "provider": provider,
+                "bucketOrRemote": meta.get("bucketOrRemote"),
+                "endpoint": meta.get("endpoint"),
+                "region": meta.get("region"),
+                "hasSecret": meta.get("encryptedSecret").and_then(|x| x.as_str()).is_some(),
+                "updatedAt": meta.get("updatedAt"),
+            })
+        })
+        .collect();
+
+    Ok(ok(
+        json!({ "remotes": configs }),
+        "Konfigurasi backup remote berhasil diambil",
+    ))
+}
+
+pub async fn save_remote_config(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<SaveRemoteConfigBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+
+    let provider = body.provider.trim().to_lowercase();
+    if !matches!(provider.as_str(), "s3" | "rclone" | "b2" | "gcs") {
+        return Err(AppError::BadRequest(
+            "Provider remote backup tidak didukung".into(),
+        ));
+    }
+
+    if body.secret_key.trim().is_empty() || body.bucket_or_remote.trim().is_empty() {
+        return Err(AppError::BadRequest(
+            "Bucket/remote dan secret key wajib diisi".into(),
+        ));
+    }
+
+    let encrypted_secret = ctx.vault.encrypt(body.secret_key.trim())?;
+    let key = format!("backup_remote_{provider}");
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let payload = json!({
+        "bucketOrRemote": body.bucket_or_remote.trim(),
+        "endpoint": body.endpoint,
+        "region": body.region,
+        "accessKey": body.access_key,
+        "encryptedSecret": encrypted_secret,
+        "updatedAt": now,
+    })
+    .to_string();
+
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'json', 'backup', ?4, ?4)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(&key)
+    .bind(&payload)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    Ok(ok(
+        json!({ "provider": provider, "saved": true }),
+        "Konfigurasi backup remote berhasil disimpan terenkripsi",
+    ))
+}
+
+pub async fn sync_remote(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<SyncRemoteBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+
+    let provider = body.provider.trim().to_lowercase();
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT name, snapshot_path FROM backup_snapshots WHERE id = ?1")
+            .bind(&body.snapshot_id)
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let (name, snapshot_path) =
+        row.ok_or_else(|| AppError::NotFound("Snapshot tidak ditemukan".into()))?;
+
+    let cfg_key = format!("backup_remote_{provider}");
+    let cfg_row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = ?1")
+            .bind(&cfg_key)
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let cfg_json = cfg_row
+        .and_then(|(v,)| v)
+        .ok_or_else(|| {
+            AppError::BadRequest("Konfigurasi remote untuk provider ini belum diatur".into())
+        })?;
+    let meta: Value = serde_json::from_str(&cfg_json).unwrap_or_else(|_| json!({}));
+    let target = meta
+        .get("bucketOrRemote")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| AppError::BadRequest("Target bucket/remote tidak valid".into()))?;
+
+    let process_id = if provider == "rclone" {
+        ctx.processes
+            .spawn_command(
+                format!("Rclone Sync {name}"),
+                "rclone",
+                vec!["copy".into(), snapshot_path, target.to_string()],
+                None,
+            )
+            .await
+    } else {
+        let s3_dest = format!("s3://{target}/{name}");
+        ctx.processes
+            .spawn_command(
+                format!("S3 Upload {name}"),
+                "aws",
+                vec!["s3".into(), "cp".into(), snapshot_path, s3_dest],
+                None,
+            )
+            .await
+    };
+
+    Ok(ok(
+        json!({ "processId": process_id, "provider": provider }),
+        "Sinkronisasi backup ke remote dimulai",
+    ))
+}
+
+pub async fn verify_snapshot(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "read")?;
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT snapshot_path FROM backup_snapshots WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (path,) = row.ok_or_else(|| AppError::NotFound("Snapshot tidak ditemukan".into()))?;
+    let exists = tokio::fs::try_exists(&path).await.unwrap_or(false);
+    let size = tokio::fs::metadata(&path).await.map(|m| m.len()).unwrap_or(0);
+    Ok(ok(
+        json!({ "id": id, "exists": exists, "sizeBytes": size }),
+        "Verifikasi snapshot selesai",
+    ))
+}
+
+pub async fn get_s3_config(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    get_remote_config(user, State(ctx)).await
+}
+
+pub async fn save_s3_config(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(mut body): Json<SaveRemoteConfigBody>,
+) -> Result<impl IntoResponse, AppError> {
+    body.provider = "s3".into();
+    save_remote_config(user, State(ctx), Json(body)).await
+}

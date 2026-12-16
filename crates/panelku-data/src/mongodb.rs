@@ -1,0 +1,210 @@
+use axum::{
+    extract::{Query, State},
+    response::IntoResponse,
+    Json,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use panelku_auth::AuthUser;
+use panelku_core::{guard::run_safe_command, response::ok, AppError};
+
+use crate::router::DataCtx;
+
+#[derive(Deserialize)]
+pub struct MongoActionBody {
+    pub action: String,
+}
+
+#[derive(Deserialize)]
+pub struct MongoDbQuery {
+    pub database: String,
+}
+
+#[derive(Deserialize)]
+pub struct MongoDumpBody {
+    pub database: String,
+}
+
+fn validate_mongo_name(name: &str) -> Result<(), AppError> {
+    if name.is_empty()
+        || name.len() > 64
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(AppError::BadRequest("Nama database MongoDB tidak valid".into()));
+    }
+    Ok(())
+}
+
+pub async fn get_status(
+    user: AuthUser,
+    State(_ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "read")?;
+
+    let installed = run_safe_command("which", &["mongod"], 3000).await.ok;
+    if !installed {
+        return Ok(ok(
+            json!({ "installed": false, "running": false }),
+            "MongoDB tidak terpasang",
+        ));
+    }
+
+    let svc = run_safe_command("systemctl", &["is-active", "mongod"], 3000).await;
+    let ver = run_safe_command("mongod", &["--version"], 3000).await;
+
+    Ok(ok(
+        json!({
+            "installed": true,
+            "running": svc.ok && svc.stdout.trim() == "active",
+            "version": ver.stdout.lines().next().unwrap_or("").trim(),
+        }),
+        "Status MongoDB berhasil diambil",
+    ))
+}
+
+pub async fn service_action(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<MongoActionBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "manage")?;
+
+    if !matches!(body.action.as_str(), "start" | "stop" | "restart") {
+        return Err(AppError::BadRequest("Aksi MongoDB tidak valid".into()));
+    }
+
+    let _guard = ctx
+        .locks
+        .try_acquire("mongodb_service")
+        .map_err(AppError::Conflict)?;
+
+    let out = run_safe_command("systemctl", &[&body.action, "mongod"], 15_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(format!(
+            "Gagal {} MongoDB: {}",
+            body.action, out.stderr
+        )));
+    }
+
+    Ok(ok(
+        json!({ "action": body.action, "status": "ok" }),
+        format!("MongoDB berhasil di-{}", body.action),
+    ))
+}
+
+pub async fn list_databases(
+    user: AuthUser,
+    State(_ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "read")?;
+
+    let out = run_safe_command(
+        "mongosh",
+        &[
+            "--quiet",
+            "--eval",
+            "JSON.stringify(db.adminCommand({ listDatabases: 1 }).databases)",
+        ],
+        10_000,
+    )
+    .await;
+
+    if !out.ok {
+        return Err(AppError::Internal(format!(
+            "Gagal mengambil database MongoDB: {}",
+            out.stderr
+        )));
+    }
+
+    let databases: Value = serde_json::from_str(out.stdout.trim()).unwrap_or_else(|_| json!([]));
+    Ok(ok(
+        json!({ "databases": databases }),
+        "Daftar database MongoDB berhasil diambil",
+    ))
+}
+
+pub async fn list_collections(
+    user: AuthUser,
+    State(_ctx): State<DataCtx>,
+    Query(q): Query<MongoDbQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "read")?;
+    validate_mongo_name(&q.database)?;
+
+    let out = run_safe_command(
+        "mongosh",
+        &[
+            &q.database,
+            "--quiet",
+            "--eval",
+            "JSON.stringify(db.getCollectionNames())",
+        ],
+        10_000,
+    )
+    .await;
+
+    if !out.ok {
+        return Err(AppError::Internal(format!(
+            "Gagal mengambil koleksi MongoDB: {}",
+            out.stderr
+        )));
+    }
+
+    let collections: Value =
+        serde_json::from_str(out.stdout.trim()).unwrap_or_else(|_| json!([]));
+    Ok(ok(
+        json!({ "database": q.database, "collections": collections }),
+        "Daftar koleksi MongoDB berhasil diambil",
+    ))
+}
+
+pub async fn dump_database(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<MongoDumpBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "manage")?;
+    validate_mongo_name(&body.database)?;
+
+    let lock_key = format!("mongo_dump:{}", body.database);
+    let guard = ctx
+        .locks
+        .try_acquire_owned(&lock_key)
+        .map_err(AppError::Conflict)?;
+
+    let backup_dir = ctx.storage_dir.join("backups").join("mongodb");
+    tokio::fs::create_dir_all(&backup_dir)
+        .await
+        .map_err(|e| AppError::Internal(format!("Gagal membuat direktori backup: {e}")))?;
+
+    let ts = chrono::Utc::now().format("%Y%m%d_%H%M%S");
+    let archive_path = backup_dir.join(format!("{}_{}.archive.gz", body.database, ts));
+    let archive_arg = format!("--archive={}", archive_path.to_string_lossy());
+
+    let process_id = ctx
+        .processes
+        .spawn_command(
+            format!("Mongodump {}", body.database),
+            "mongodump",
+            vec![
+                "--db".into(),
+                body.database.clone(),
+                archive_arg,
+                "--gzip".into(),
+            ],
+            Some(guard),
+        )
+        .await;
+
+    Ok(ok(
+        json!({
+            "processId": process_id,
+            "database": body.database,
+            "archivePath": archive_path.to_string_lossy(),
+        }),
+        "Proses dump MongoDB dimulai",
+    ))
+}

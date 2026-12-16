@@ -1,0 +1,74 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::{
+    routing::{get, post},
+    Router,
+};
+use sqlx::SqlitePool;
+
+use panelku_core::{ProcessRunner, ResourceLocks};
+
+use crate::{advanced, alerts, loader, notifications, plugins, settings};
+
+#[derive(Clone)]
+pub struct PluginsCtx {
+    pub db: SqlitePool,
+    pub locks: Arc<ResourceLocks>,
+    pub processes: ProcessRunner,
+    pub plugins_dir: PathBuf,
+}
+
+pub fn plugins_router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    PluginsCtx: axum::extract::FromRef<S>,
+{
+    Router::new()
+        // Plugins & Marketplace & Dynamic Loader
+        .route("/api/plugins", get(plugins::list_plugins))
+        .route("/api/plugins/loaded", get(loader::list_loaded_plugins))
+        .route("/api/plugins/updates", get(plugins::check_plugin_updates))
+        .route("/api/plugins/auto-update", post(plugins::set_auto_update))
+        .route("/api/plugins/{id}/toggle", post(loader::toggle_plugin))
+        .route(
+            "/api/plugins/{id}/install",
+            post(plugins::install_or_update_plugin),
+        )
+        .route(
+            "/api/plugins/{id}/update",
+            post(plugins::install_or_update_plugin),
+        )
+        .route("/api/plugins/{id}/uninstall", post(plugins::uninstall_plugin))
+        // Notifications
+        .route("/api/notifications", get(notifications::list_notifications))
+        .route(
+            "/api/notifications/{id}/read",
+            post(notifications::mark_read),
+        )
+        .route(
+            "/api/notifications/read-all",
+            post(notifications::mark_all_read),
+        )
+        // Alerts
+        .route(
+            "/api/alerts/config",
+            get(alerts::get_config).post(alerts::update_config),
+        )
+        // Settings & Changelog
+        .route(
+            "/api/settings",
+            get(settings::get_settings).post(settings::update_setting),
+        )
+        .route("/api/settings/changelog", get(settings::get_changelog))
+        // Analytics, Tasks, AI, AI-Repair, API Docs
+        .route("/api/analytics/overview", get(advanced::analytics_overview))
+        .route("/api/analytics/metrics/history", get(advanced::analytics_overview))
+        .route("/api/analytics/metrics/realtime", get(advanced::analytics_overview))
+        .route("/api/tasks", get(advanced::list_tasks))
+        .route("/api/tasks/{id}", get(advanced::get_task))
+        .route("/api/ai/status", get(advanced::ai_status))
+        .route("/api/ai/chat", post(advanced::ai_chat))
+        .route("/api/ai-repair/anomalies", get(advanced::ai_repair_anomalies))
+        .route("/api/api-docs", get(advanced::api_docs_spec))
+}

@@ -1,0 +1,25 @@
+[package]
+name = "panelku-ops"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+panelku-core = { path = "../panelku-core" }
+panelku-auth = { path = "../panelku-auth" }
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+hmac.workspace = true
+portable-pty.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+sysinfo.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+hex.workspace = true
+uuid.workspace = true
