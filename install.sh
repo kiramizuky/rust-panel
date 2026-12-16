@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# PanelKu Rust â€” One-Click Installer & Lifecycle Manager
+# PanelKu Rust Ã¢â‚¬â€ One-Click Installer & Lifecycle Manager
 # Repo: git@github.com:kiramizuky/rust-panel.git (SSH, conflict-free sync)
 # Supports: install | update | backup | restore | reset | status | logs
 # ==============================================================================
@@ -25,11 +25,12 @@ PANEL_USER="${PANELKU_USER:-root}"
 HARD_RESET=0
 RESTORE_FILE=""
 NEW_ADMIN_PASSWORD=""
+SSH_KEY_PATH=""
 
-log()   { echo -e "${GREEN}[âœ“]${NC} $1"; }
+log()   { echo -e "${GREEN}[Ã¢Å“â€œ]${NC} $1"; }
 warn()  { echo -e "${YELLOW}[!]${NC} $1"; }
-error() { echo -e "${RED}[âœ—]${NC} $1"; exit 1; }
-info()  { echo -e "${BLUE}[â†’]${NC} $1"; }
+error() { echo -e "${RED}[Ã¢Å“â€”]${NC} $1"; exit 1; }
+info()  { echo -e "${BLUE}[Ã¢â€ â€™]${NC} $1"; }
 
 # Allow SSH first-time host key acceptance without interactive prompt
 export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o StrictHostKeyChecking=accept-new}"
@@ -56,6 +57,7 @@ Options:
   --branch, -b <br>    Git branch (default: main)
   --repo, -r <url>     Git SSH URL (default: git@github.com:kiramizuky/rust-panel.git)
   --user, -u <user>    Systemd service user (default: root)
+  --ssh-key <path>     Path to SSH private key for GitHub pull
   --hard               For 'reset': wipe DB & regenerate secrets (creates backup first)
   --help, -h           Show this help message
 EOF
@@ -79,6 +81,7 @@ while [ $# -gt 0 ]; do
     --branch|-b) REPO_BRANCH="$2"; shift 2 ;;
     --repo|-r)   REPO_URL="$2"; shift 2 ;;
     --user|-u)   PANEL_USER="$2"; shift 2 ;;
+    --ssh-key)   SSH_KEY_PATH="$2"; shift 2 ;;
     --hard)      HARD_RESET=1; shift ;;
     --help|-h)   usage ;;
     *)
@@ -93,6 +96,34 @@ done
 check_root() {
   if [ "$EUID" -ne 0 ]; then
     error "Jalankan script ini sebagai root (gunakan sudo)."
+  fi
+}
+
+configure_git_ssh() {
+  if [ -n "$SSH_KEY_PATH" ]; then
+    [ -f "$SSH_KEY_PATH" ] || error "SSH key tidak ditemukan: $SSH_KEY_PATH"
+    export GIT_SSH_COMMAND="ssh -i ${SSH_KEY_PATH} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+    info "Menggunakan SSH key: $SSH_KEY_PATH"
+    return
+  fi
+
+  # Saat dijalankan via sudo, gunakan SSH key milik $SUDO_USER jika /root/.ssh belum punya key
+  if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+    local root_has_key=0
+    for k in /root/.ssh/id_ed25519 /root/.ssh/id_rsa /root/.ssh/id_ecdsa; do
+      [ -f "$k" ] && root_has_key=1 && break
+    done
+    if [ "$root_has_key" -eq 0 ]; then
+      local sudo_home
+      sudo_home="$(getent passwd "$SUDO_USER" | cut -d: -f6 || true)"
+      for k in "${sudo_home}/.ssh/id_ed25519" "${sudo_home}/.ssh/id_rsa" "${sudo_home}/.ssh/id_ecdsa"; do
+        if [ -f "$k" ]; then
+          export GIT_SSH_COMMAND="ssh -i ${k} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          info "Menggunakan SSH key milik ${SUDO_USER}: ${k}"
+          return
+        fi
+      done
+    fi
   fi
 }
 
@@ -358,9 +389,9 @@ cmd_install() {
   fi
 
   echo ""
-  echo -e "${GREEN}â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•${NC}"
+  echo -e "${GREEN}Ã¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢Â${NC}"
   echo -e "${GREEN}  PanelKu Rust terinstal & berjalan!    ${NC}"
-  echo -e "${GREEN}â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•${NC}"
+  echo -e "${GREEN}Ã¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢Â${NC}"
   echo -e "  URL:   ${CYAN}http://$(hostname -I | awk '{print $1}'):${PANEL_PORT}${NC}"
   if [ -n "$NEW_ADMIN_PASSWORD" ]; then
     echo -e "  Login: ${YELLOW}admin${NC} / ${YELLOW}${NEW_ADMIN_PASSWORD}${NC}"
@@ -369,6 +400,7 @@ cmd_install() {
 }
 
 check_root
+configure_git_ssh
 case "$COMMAND" in
   install) cmd_install ;;
   update)  cmd_update ;;
