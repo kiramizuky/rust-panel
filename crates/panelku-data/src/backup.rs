@@ -768,7 +768,7 @@ pub async fn get_queue_job(
     let status = ctx
         .processes
         .get(&id)
-        .map(|p| p.snapshot())
+        .and_then(|p| serde_json::to_value(p).ok())
         .unwrap_or_else(|| json!({ "id": id, "status": "completed", "progress": 100 }));
     Ok(ok(status, "Queue job status"))
 }
