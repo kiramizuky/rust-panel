@@ -16,8 +16,70 @@ pub struct DeployComposeRequest {
     pub yaml: String,
 }
 
+fn parse_docker_ports(ports_str: &str) -> Vec<serde_json::Value> {
+    if ports_str.trim().is_empty() {
+        return Vec::new();
+    }
+    ports_str
+        .split(',')
+        .filter_map(|entry| {
+            let e = entry.trim();
+            if e.is_empty() {
+                return None;
+            }
+            let (proto, main) = match e.rsplit_once('/') {
+                Some((m, p)) => (p, m),
+                None => ("tcp", e),
+            };
+            if let Some((left, right)) = main.split_once("->") {
+                let pub_port = left.rsplit(':').next().and_then(|s| s.parse::<u16>().ok());
+                let priv_port = right.parse::<u16>().ok().unwrap_or(0);
+                Some(json!({ "PublicPort": pub_port, "PrivatePort": priv_port, "Type": proto }))
+            } else {
+                let priv_port = main.rsplit(':').next().and_then(|s| s.parse::<u16>().ok()).unwrap_or(0);
+                Some(json!({ "PrivatePort": priv_port, "Type": proto }))
+            }
+        })
+        .collect()
+}
+
+fn parse_docker_size(size_str: &str) -> u64 {
+    let s = size_str.trim();
+    let num_end = s.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(s.len());
+    let val: f64 = s[..num_end].parse().unwrap_or(0.0);
+    let unit = s[num_end..].trim().to_ascii_uppercase();
+    let mult = match unit.as_str() {
+        "KB" | "K" => 1024.0,
+        "MB" | "M" => 1024.0 * 1024.0,
+        "GB" | "G" => 1024.0 * 1024.0 * 1024.0,
+        "TB" | "T" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => 1.0,
+    };
+    (val * mult) as u64
+}
+
+fn parse_docker_created(created_str: &str) -> i64 {
+    // Format: "2026-12-16 12:00:00 +0700 WIB"
+    let parts: Vec<&str> = created_str.split_whitespace().collect();
+    if parts.len() >= 2 {
+        let dt_str = format!("{} {}", parts[0], parts[1]);
+        if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(&dt_str, "%Y-%m-%d %H:%M:%S") {
+            return naive.and_utc().timestamp();
+        }
+    }
+    0
+}
+
 pub async fn list_containers(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("docker", "read")?;
+    let which = run_safe_command("which", &["docker"], 2000).await;
+    if !which.ok {
+        return Ok(ok(
+            json!({ "installed": false, "containers": [] }),
+            "Docker not installed",
+        ));
+    }
+
     let out = run_safe_command(
         "docker",
         &["ps", "-a", "--format", "{{json .}}"],
@@ -27,7 +89,7 @@ pub async fn list_containers(user: AuthUser) -> Result<impl IntoResponse, AppErr
 
     if !out.ok {
         return Ok(ok(
-            json!({ "installed": false, "containers": [] }),
+            json!({ "installed": true, "containers": [] }),
             "Docker daemon unavailable",
         ));
     }
@@ -35,7 +97,29 @@ pub async fn list_containers(user: AuthUser) -> Result<impl IntoResponse, AppErr
     let containers: Vec<serde_json::Value> = out
         .stdout
         .lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .map(|raw| {
+            let id = raw["ID"].as_str().unwrap_or("").to_string();
+            let names_str = raw["Names"].as_str().unwrap_or("");
+            let names: Vec<String> = names_str
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let state = raw["State"].as_str().unwrap_or("unknown").to_lowercase();
+            let image = raw["Image"].as_str().unwrap_or("").to_string();
+            let ports = parse_docker_ports(raw["Ports"].as_str().unwrap_or(""));
+            let created = parse_docker_created(raw["CreatedAt"].as_str().unwrap_or(""));
+            json!({
+                "id": id,
+                "names": if names.is_empty() { vec![id.clone()] } else { names },
+                "state": state,
+                "status": raw["Status"].as_str().unwrap_or(""),
+                "image": image,
+                "ports": ports,
+                "created": created,
+            })
+        })
         .collect();
 
     Ok(ok(
@@ -73,11 +157,28 @@ pub async fn list_images(user: AuthUser) -> Result<impl IntoResponse, AppError> 
     user.require_permission("docker", "read")?;
     let out = run_safe_command("docker", &["images", "--format", "{{json .}}"], 8000).await;
     let images: Vec<serde_json::Value> = if out.ok {
-        out.stdout.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+        out.stdout
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .map(|raw| {
+                let id = raw["ID"].as_str().unwrap_or("").to_string();
+                let repo = raw["Repository"].as_str().unwrap_or("<none>");
+                let tag = raw["Tag"].as_str().unwrap_or("<none>");
+                let size = parse_docker_size(raw["Size"].as_str().unwrap_or("0B"));
+                let created = parse_docker_created(raw["CreatedAt"].as_str().unwrap_or(""));
+                json!({
+                    "id": id,
+                    "tags": [format!("{repo}:{tag}")],
+                    "size": size,
+                    "created": created,
+                    "containers": [],
+                })
+            })
+            .collect()
     } else {
         Vec::new()
     };
-    Ok(ok(images, "Images retrieved"))
+    Ok(ok(json!({ "images": images }), "Images retrieved"))
 }
 
 pub async fn prune_images(
@@ -169,12 +270,29 @@ pub async fn deploy_compose(
 pub async fn get_summary(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("docker", "read")?;
     let out = run_safe_command("docker", &["info", "--format", "{{json .}}"], 5000).await;
-    let info: serde_json::Value = if out.ok {
-        serde_json::from_str(&out.stdout).unwrap_or_else(|_| json!({}))
-    } else {
-        json!({ "available": false })
-    };
-    Ok(ok(info, "Docker summary retrieved"))
+    if out.ok {
+        let info: serde_json::Value = serde_json::from_str(&out.stdout).unwrap_or_else(|_| json!({}));
+        return Ok(ok(
+            json!({
+                "available": true,
+                "containers": info["Containers"].as_u64().unwrap_or(0),
+                "containersRunning": info["ContainersRunning"].as_u64().unwrap_or(0),
+                "containersStopped": info["ContainersStopped"].as_u64().unwrap_or(0),
+                "images": info["Images"].as_u64().unwrap_or(0),
+            }),
+            "Docker summary retrieved",
+        ));
+    }
+    Ok(ok(
+        json!({
+            "available": false,
+            "containers": 0,
+            "containersRunning": 0,
+            "containersStopped": 0,
+            "images": 0,
+        }),
+        "Docker unavailable",
+    ))
 }
 
 pub async fn get_container(

@@ -46,23 +46,44 @@ pub async fn analytics_overview(
         .rev()
         .map(|(ts, raw)| {
             let m: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
-            let cpu = m["cpu"]["usage"].as_f64().or_else(|| m["cpu"].as_f64()).unwrap_or(0.0);
+            let cpu = m["cpuPercent"]
+                .as_f64()
+                .or_else(|| m["cpu"]["usage"].as_f64())
+                .or_else(|| m["cpu"].as_f64())
+                .unwrap_or(0.0);
             let ram = m["memory"]["percent"]
                 .as_f64()
                 .or_else(|| m["ramPercent"].as_f64())
+                .or_else(|| {
+                    let used = m["memUsed"].as_f64()?;
+                    let total = m["memTotal"].as_f64()?;
+                    if total > 0.0 { Some((used / total) * 100.0) } else { None }
+                })
                 .unwrap_or(0.0);
-            let disk = m["disk"]
-                .as_array()
-                .and_then(|a| a.first())
-                .and_then(|d| d["usedPercent"].as_f64())
+            let disk = m["diskPercent"]
+                .as_f64()
+                .or_else(|| {
+                    m["disk"]
+                        .as_array()
+                        .and_then(|a| a.first())
+                        .and_then(|d| d["usedPercent"].as_f64())
+                })
                 .unwrap_or(0.0);
-            let rx = m["networks"]
-                .as_array()
-                .map(|a| a.iter().filter_map(|n| n["rxSec"].as_f64()).sum::<f64>())
+            let rx = m["networkRx"]
+                .as_f64()
+                .or_else(|| {
+                    m["networks"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|n| n["rxSec"].as_f64()).sum::<f64>())
+                })
                 .unwrap_or(0.0);
-            let tx = m["networks"]
-                .as_array()
-                .map(|a| a.iter().filter_map(|n| n["txSec"].as_f64()).sum::<f64>())
+            let tx = m["networkTx"]
+                .as_f64()
+                .or_else(|| {
+                    m["networks"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|n| n["txSec"].as_f64()).sum::<f64>())
+                })
                 .unwrap_or(0.0);
             json!({
                 "t": ts,
@@ -78,7 +99,9 @@ pub async fn analytics_overview(
     if series.is_empty() {
         let live = tokio::task::spawn_blocking(|| {
             let mut sys = sysinfo::System::new_all();
-            sys.refresh_all();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            sys.refresh_cpu_all();
+            sys.refresh_memory();
             let cpu = sys.global_cpu_usage() as f64;
             let mem_total = sys.total_memory().max(1) as f64;
             let mem_pct = (sys.used_memory() as f64 / mem_total) * 100.0;

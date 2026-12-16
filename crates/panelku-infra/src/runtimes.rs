@@ -24,15 +24,50 @@ fn validate_version_string(v: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+fn detect_nvm_dir() -> Option<String> {
+    let mut candidates = vec!["/root/.nvm".to_string(), "/usr/local/nvm".to_string()];
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.insert(0, format!("{home}/.nvm"));
+    }
+    candidates
+        .into_iter()
+        .find(|d| std::path::Path::new(&format!("{d}/nvm.sh")).exists())
+}
+
 pub async fn nodejs_status(
     user: AuthUser,
     State(_ctx): State<InfraCtx>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("nodejs", "read")?;
 
+    let nvm_dir = detect_nvm_dir();
+    let nvm_installed = nvm_dir.is_some();
+
     let node = run_safe_command("node", &["-v"], 3000).await;
     let npm = run_safe_command("npm", &["-v"], 3000).await;
     let pm2 = run_safe_command("pm2", &["jlist"], 5000).await;
+    let pm2_ver = run_safe_command("pm2", &["-v"], 3000).await;
+
+    let mut installed_versions: Vec<String> = Vec::new();
+    let mut default_ver = String::new();
+    if let Some(ref dir) = nvm_dir {
+        if let Ok(mut rd) = tokio::fs::read_dir(format!("{dir}/versions/node")).await {
+            while let Ok(Some(e)) = rd.next_entry().await {
+                installed_versions.push(e.file_name().to_string_lossy().into_owned());
+            }
+        }
+        installed_versions.sort();
+        default_ver = tokio::fs::read_to_string(format!("{dir}/alias/default"))
+            .await
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+    }
+    let current_ver = if node.ok {
+        node.stdout.trim().to_string()
+    } else {
+        installed_versions.last().cloned().unwrap_or_default()
+    };
 
     let pm2_apps: Value = if pm2.ok {
         serde_json::from_str(&pm2.stdout).unwrap_or_else(|_| json!([]))
@@ -42,11 +77,26 @@ pub async fn nodejs_status(
 
     Ok(ok(
         json!({
-            "installed": node.ok,
-            "nodeVersion": node.stdout.trim(),
+            "installed": installed_versions,
+            "current": current_ver,
+            "default": default_ver,
+            "nvmInstalled": nvm_installed,
+            "nvmDir": nvm_dir.as_deref().unwrap_or(""),
+            "status": {
+                "currentVersion": if current_ver.is_empty() { "N/A" } else { &current_ver },
+                "nvmInstalled": nvm_installed,
+                "nvmDir": nvm_dir.as_deref().unwrap_or(""),
+            },
+            "nodeInfo": {
+                "npmVersion": if npm.ok { npm.stdout.trim() } else { "N/A" },
+                "pm2Installed": pm2.ok || pm2_ver.ok,
+                "pm2Version": pm2_ver.stdout.trim(),
+            },
+            "nodeVersion": current_ver,
             "npmVersion": npm.stdout.trim(),
-            "pm2Installed": pm2.ok,
+            "pm2Installed": pm2.ok || pm2_ver.ok,
             "pm2Apps": pm2_apps,
+            "apps": pm2_apps,
         }),
         "Status Node.js berhasil diambil",
     ))
@@ -85,6 +135,30 @@ pub async fn nodejs_install_version(
     ))
 }
 
+fn detect_python_manager() -> Option<(bool, String)> {
+    let mut pyenv_dirs = vec!["/root/.pyenv".to_string(), "/usr/local/pyenv".to_string()];
+    let mut uv_bins = vec![
+        "/root/.local/bin/uv".to_string(),
+        "/root/.cargo/bin/uv".to_string(),
+        "/usr/local/bin/uv".to_string(),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        pyenv_dirs.insert(0, format!("{home}/.pyenv"));
+        uv_bins.insert(0, format!("{home}/.local/bin/uv"));
+    }
+    for d in pyenv_dirs {
+        if std::path::Path::new(&format!("{d}/bin/pyenv")).exists() {
+            return Some((true, d));
+        }
+    }
+    for b in uv_bins {
+        if std::path::Path::new(&b).exists() {
+            return Some((false, b));
+        }
+    }
+    None
+}
+
 pub async fn python_status(
     user: AuthUser,
     State(_ctx): State<InfraCtx>,
@@ -93,15 +167,81 @@ pub async fn python_status(
 
     let py3 = run_safe_command("python3", &["--version"], 3000).await;
     let pip3 = run_safe_command("pip3", &["--version"], 3000).await;
-    let uv = run_safe_command("uv", &["--version"], 3000).await;
+    let gunicorn = run_safe_command("which", &["gunicorn"], 2000).await.ok;
+    let uvicorn = run_safe_command("which", &["uvicorn"], 2000).await.ok;
+
+    let mgr = detect_python_manager();
+    let pyenv_installed = mgr.is_some();
+    let pyenv_root = mgr
+        .as_ref()
+        .map(|(_, p)| p.clone())
+        .unwrap_or_default();
+
+    let mut installed_versions: Vec<String> = Vec::new();
+    if let Some((is_pyenv, ref path)) = mgr {
+        if is_pyenv {
+            let pyenv_bin = format!("{path}/bin/pyenv");
+            let out = run_safe_command(&pyenv_bin, &["versions", "--bare"], 3000).await;
+            if out.ok {
+                installed_versions = out
+                    .stdout
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+            }
+        } else {
+            let out = run_safe_command(path, &["python", "list", "--only-installed"], 3000).await;
+            if out.ok {
+                for line in out.stdout.lines() {
+                    if let Some(tok) = line.split_whitespace().next() {
+                        if let Some(ver) = tok.strip_prefix("cpython-") {
+                            let v = ver.split('-').next().unwrap_or(ver).to_string();
+                            if !installed_versions.contains(&v) {
+                                installed_versions.push(v);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let current_ver = py3
+        .stdout
+        .trim()
+        .strip_prefix("Python ")
+        .unwrap_or(py3.stdout.trim())
+        .to_string();
+    if installed_versions.is_empty() && !current_ver.is_empty() {
+        installed_versions.push(current_ver.clone());
+    }
+    let pip_ver = pip3
+        .stdout
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or(pip3.stdout.trim())
+        .to_string();
 
     Ok(ok(
         json!({
-            "installed": py3.ok,
+            "installed": installed_versions,
+            "current": current_ver,
+            "pyenvInstalled": pyenv_installed,
+            "pyenvRoot": pyenv_root,
+            "status": {
+                "currentVersion": if current_ver.is_empty() { "N/A" } else { &current_ver },
+                "pyenvInstalled": pyenv_installed,
+                "pyenvRoot": pyenv_root,
+            },
+            "info": {
+                "pipVersion": if pip_ver.is_empty() { "N/A" } else { &pip_ver },
+                "gunicornInstalled": gunicorn,
+                "uvicornInstalled": uvicorn,
+            },
             "pythonVersion": py3.stdout.trim(),
-            "pipVersion": pip3.stdout.trim(),
-            "uvInstalled": uv.ok,
-            "uvVersion": uv.stdout.trim(),
+            "pipVersion": pip_ver,
+            "uvInstalled": pyenv_installed,
         }),
         "Status Python berhasil diambil",
     ))
@@ -240,12 +380,20 @@ pub async fn nodejs_uninstall_version(
 pub async fn nodejs_list_packages(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("nodejs", "read")?;
     let out = run_safe_command("npm", &["ls", "-g", "--depth=0", "--json"], 10_000).await;
-    let pkgs: Value = if out.ok {
-        serde_json::from_str(&out.stdout).unwrap_or_else(|_| json!({}))
-    } else {
-        json!({})
-    };
-    Ok(ok(json!({ "packages": pkgs }), "Daftar paket npm global"))
+    let mut list: Vec<Value> = Vec::new();
+    if out.ok {
+        if let Ok(parsed) = serde_json::from_str::<Value>(&out.stdout) {
+            if let Some(deps) = parsed["dependencies"].as_object() {
+                for (name, info) in deps {
+                    list.push(json!({
+                        "name": name,
+                        "version": info["version"].as_str().unwrap_or("—"),
+                    }));
+                }
+            }
+        }
+    }
+    Ok(ok(json!({ "packages": list }), "Daftar paket npm global"))
 }
 
 pub async fn nodejs_install_package(

@@ -27,25 +27,47 @@ pub async fn get_providers(
     .fetch_all(&ctx.db)
     .await?;
 
-    let mut configured = Vec::new();
+    let mut configured_map = std::collections::HashMap::new();
     for (k, v_opt) in rows {
         let provider_name = k.trim_start_matches("dns_provider_").to_string();
         let meta: Value = v_opt
             .as_deref()
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_else(|| json!({}));
-        configured.push(json!({
-            "provider": provider_name,
-            "hasToken": meta.get("encryptedToken").and_then(|x| x.as_str()).is_some(),
-            "zoneId": meta.get("zoneId"),
-            "updatedAt": meta.get("updatedAt"),
-        }));
+        let has_token = meta
+            .get("encryptedToken")
+            .and_then(|x| x.as_str())
+            .is_some();
+        configured_map.insert(
+            provider_name,
+            (has_token, meta.get("zoneId").cloned().unwrap_or(Value::Null)),
+        );
     }
 
-    Ok(ok(
-        json!({ "providers": configured }),
-        "Daftar provider DNS berhasil diambil",
-    ))
+    let catalog = [
+        ("cloudflare", "Cloudflare"),
+        ("digitalocean", "DigitalOcean"),
+        ("duckdns", "DuckDNS"),
+        ("noip", "No-IP"),
+        ("generic", "Generic DNS"),
+    ];
+    let providers: Vec<Value> = catalog
+        .iter()
+        .map(|(id, name)| {
+            let (is_conf, zone_id) = configured_map
+                .get(*id)
+                .cloned()
+                .unwrap_or((false, Value::Null));
+            json!({
+                "id": id,
+                "name": name,
+                "configured": is_conf,
+                "zoneId": zone_id,
+            })
+        })
+        .collect();
+
+    Ok(ok(providers, "Daftar provider DNS berhasil diambil"))
 }
 
 pub async fn save_provider_config(
