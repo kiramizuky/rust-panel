@@ -326,6 +326,29 @@ pub async fn get_config(user: AuthUser) -> Result<impl IntoResponse, AppError> {
 }
 
 #[derive(Deserialize)]
+pub struct SaveRedisConfigBody {
+    pub key: String,
+    pub value: String,
+}
+
+pub async fn save_config(
+    user: AuthUser,
+    Json(body): Json<SaveRedisConfigBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("redis", "manage")?;
+    let k = body.key.trim();
+    if k.is_empty() || k.contains(char::is_whitespace) {
+        return Err(AppError::BadRequest("Invalid Redis config key".into()));
+    }
+    let out = run_safe_command("redis-cli", &["CONFIG", "SET", k, body.value.trim()], 5000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    let _ = run_safe_command("redis-cli", &["CONFIG", "REWRITE"], 5000).await;
+    Ok(ok(json!({ "key": k, "saved": true }), "Redis config updated"))
+}
+
+#[derive(Deserialize)]
 pub struct KillClientBody {
     pub addr: String,
 }

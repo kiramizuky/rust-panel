@@ -761,3 +761,70 @@ pub async fn list_migrations(user: AuthUser) -> Result<impl IntoResponse, AppErr
     user.require_permission("database", "read")?;
     Ok(ok(json!({ "migrations": [] }), "Daftar migrasi diambil"))
 }
+
+pub async fn import_sql(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(body["engine"].as_str())?;
+    let db = body["database"].as_str().unwrap_or("");
+    validate_identifier(db)?;
+    let sql = body["sql"].as_str().unwrap_or("");
+    if sql.trim().is_empty() {
+        return Err(AppError::BadRequest("SQL content is empty".into()));
+    }
+    let tmp = format!("/tmp/panelku_import_{}.sql", uuid::Uuid::new_v4());
+    tokio::fs::write(&tmp, sql.as_bytes())
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let out = match engine {
+        "mysql" => run_safe_command("bash", &["-c", &format!("mysql \"{db}\" < \"{tmp}\"")], 30_000).await,
+        "postgres" => run_safe_command("psql", &["-U", "postgres", "-d", db, "-f", &tmp], 30_000).await,
+        _ => return Err(AppError::BadRequest("Unsupported engine for SQL import".into())),
+    };
+    let _ = tokio::fs::remove_file(&tmp).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "imported": true }), "SQL imported successfully"))
+}
+
+pub async fn explain_query(
+    user: AuthUser,
+    Json(body): Json<QueryBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    let engine = normalize_engine(body.engine.as_deref())?;
+    validate_identifier(&body.database)?;
+    let sql = format!("EXPLAIN {}", body.sql.trim());
+    let out = match engine {
+        "mysql" => run_safe_command("mysql", &[&body.database, "-e", &sql], 10_000).await,
+        "postgres" => run_safe_command("psql", &["-U", "postgres", "-d", &body.database, "-c", &sql], 10_000).await,
+        _ => return Err(AppError::BadRequest("Unsupported engine".into())),
+    };
+    Ok(ok(json!({ "plan": out.stdout, "ok": out.ok }), "Query plan retrieved"))
+}
+
+pub async fn mutate_row(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(body["engine"].as_str())?;
+    let db = body["database"].as_str().unwrap_or("");
+    validate_identifier(db)?;
+    let sql = body["sql"].as_str().unwrap_or("");
+    if sql.trim().is_empty() {
+        return Err(AppError::BadRequest("SQL statement required".into()));
+    }
+    let out = match engine {
+        "mysql" => run_safe_command("mysql", &[db, "-e", sql], 10_000).await,
+        "postgres" => run_safe_command("psql", &["-U", "postgres", "-d", db, "-c", sql], 10_000).await,
+        _ => return Err(AppError::BadRequest("Unsupported engine".into())),
+    };
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "affected": true }), "Row operation completed"))
+}

@@ -50,6 +50,33 @@ pub async fn service_action(
     Ok(ok(json!({}), format!("Caddy {}ed", body.action)))
 }
 
+pub async fn get_caddyfile(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "read")?;
+    let content = tokio::fs::read_to_string("/etc/caddy/Caddyfile")
+        .await
+        .unwrap_or_default();
+    Ok(ok(json!({ "content": content }), "Caddyfile retrieved"))
+}
+
+pub async fn validate_caddyfile(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "read")?;
+    let out = run_safe_command("caddy", &["validate", "--config", "/etc/caddy/Caddyfile"], 8000).await;
+    Ok(ok(
+        json!({ "valid": out.ok, "output": format!("{}\n{}", out.stdout, out.stderr).trim() }),
+        if out.ok { "Caddyfile valid" } else { "Caddyfile has errors" },
+    ))
+}
+
+pub async fn get_site(
+    user: AuthUser,
+    axum::extract::Path(domain): axum::extract::Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "read")?;
+    let path = format!("/etc/caddy/sites-enabled/{domain}.caddy");
+    let content = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+    Ok(ok(json!({ "domain": domain, "config": content }), "Caddy site retrieved"))
+}
+
 pub async fn save_caddyfile(
     State(ctx): State<InfraCtx>,
     user: AuthUser,

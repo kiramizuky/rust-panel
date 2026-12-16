@@ -327,3 +327,71 @@ pub async fn run_query(
     let docs: Value = serde_json::from_str(out.stdout.trim()).unwrap_or_else(|_| json!([]));
     Ok(ok(json!({ "documents": docs }), "Query MongoDB selesai"))
 }
+
+pub async fn create_database(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "manage")?;
+    let name = body["name"].as_str().unwrap_or("").trim();
+    validate_mongo_name(name)?;
+    let col = body["collection"].as_str().unwrap_or("init").trim();
+    validate_mongo_name(col)?;
+    let eval = format!("db.createCollection('{col}')");
+    let out = run_safe_command("mongosh", &[name, "--quiet", "--eval", &eval], 10_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "database": name, "created": true }), "Database MongoDB dibuat"))
+}
+
+pub async fn create_user(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "manage")?;
+    let uname = body["username"].as_str().unwrap_or("").trim();
+    let pwd = body["password"].as_str().unwrap_or("");
+    let db = body["database"].as_str().unwrap_or("admin").trim();
+    validate_mongo_name(uname)?;
+    validate_mongo_name(db)?;
+    let eval = format!(
+        "db.createUser({{ user: '{uname}', pwd: '{}', roles: [{{ role: 'readWrite', db: '{db}' }}] }})",
+        pwd.replace('\'', "\\'")
+    );
+    let out = run_safe_command("mongosh", &[db, "--quiet", "--eval", &eval], 10_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "username": uname, "created": true }), "User MongoDB dibuat"))
+}
+
+pub async fn drop_user(
+    user: AuthUser,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "manage")?;
+    validate_mongo_name(&name)?;
+    let eval = format!("db.dropUser('{name}')");
+    let out = run_safe_command("mongosh", &["admin", "--quiet", "--eval", &eval], 10_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "username": name, "deleted": true }), "User MongoDB dihapus"))
+}
+
+pub async fn restore_database(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "manage")?;
+    let path = body["path"].as_str().unwrap_or("").trim();
+    if path.is_empty() || path.contains("..") {
+        return Err(AppError::BadRequest("Invalid restore path".into()));
+    }
+    let out = run_safe_command("mongorestore", &[path], 60_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "restored": true }), "Restore MongoDB selesai"))
+}

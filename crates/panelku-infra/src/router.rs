@@ -29,7 +29,7 @@ where
     Router::new()
         // Docker
         .route("/api/docker/summary", get(docker::get_summary))
-        .route("/api/docker/containers", get(docker::list_containers))
+        .route("/api/docker/containers", get(docker::list_containers).post(docker::create_container))
         .route(
             "/api/docker/containers/{id}",
             get(docker::get_container).delete(docker::remove_container),
@@ -63,7 +63,7 @@ where
         )
         .route(
             "/api/docker/compose/stacks/{name}",
-            delete(docker::delete_compose_stack),
+            get(docker::get_compose_stack).delete(docker::delete_compose_stack),
         )
         .route(
             "/api/docker/compose/stacks/{name}/logs",
@@ -106,11 +106,11 @@ where
         .route("/api/caddy/service", post(caddy::service_action))
         .route("/api/caddy/install", post(caddy::install_caddy))
         .route("/api/caddy/uninstall", post(caddy::uninstall_caddy))
-        .route("/api/caddy/caddyfile", post(caddy::save_caddyfile))
+        .route("/api/caddy/caddyfile", get(caddy::get_caddyfile).post(caddy::save_caddyfile).put(caddy::save_caddyfile))
         .route("/api/caddy/caddyfile/format", post(caddy::format_caddyfile))
-        .route("/api/caddy/validate", post(caddy::get_status))
+        .route("/api/caddy/validate", get(caddy::validate_caddyfile).post(caddy::validate_caddyfile))
         .route("/api/caddy/sites", get(caddy::list_sites).post(caddy::add_site))
-        .route("/api/caddy/sites/{domain}", delete(caddy::delete_site))
+        .route("/api/caddy/sites/{domain}", get(caddy::get_site).delete(caddy::delete_site))
         .route("/api/caddy/certificates", get(caddy::list_certificates))
         .route("/api/caddy/logs", get(caddy::get_logs))
         // Apache
@@ -125,7 +125,7 @@ where
         .route("/api/apache/modules", get(apache::list_modules))
         .route("/api/apache/modules/enable", post(apache::enable_module))
         .route("/api/apache/modules/disable", post(apache::disable_module))
-        .route("/api/apache/config", get(apache::get_config).post(apache::save_config))
+        .route("/api/apache/config", get(apache::get_config).post(apache::save_config).put(apache::save_config))
         .route("/api/apache/logs", get(apache::get_logs))
         // Runtimes (Node.js & Python)
         .route("/api/nodejs/status", get(runtimes::nodejs_status))

@@ -99,3 +99,41 @@ pub async fn add_rule(
         "Aturan firewall berhasil ditambahkan",
     ))
 }
+
+#[derive(Deserialize)]
+pub struct ToggleFirewallBody {
+    pub enable: Option<bool>,
+}
+
+pub async fn toggle_firewall(
+    user: AuthUser,
+    Json(body): Json<ToggleFirewallBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("firewall", "manage")?;
+    let enable = body.enable.unwrap_or(true);
+    let out = if enable {
+        run_safe_command("ufw", &["--force", "enable"], 5000).await
+    } else {
+        run_safe_command("ufw", &["disable"], 5000).await
+    };
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "enabled": enable }), "Status firewall diperbarui"))
+}
+
+pub async fn delete_rule(
+    user: AuthUser,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("firewall", "manage")?;
+    let num: u32 = id
+        .trim()
+        .parse()
+        .map_err(|_| AppError::BadRequest("Invalid rule number".into()))?;
+    let out = run_safe_command("ufw", &["--force", "delete", &num.to_string()], 5000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "deleted": num }), "Aturan firewall dihapus"))
+}

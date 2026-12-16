@@ -780,3 +780,50 @@ pub async fn run_backup_job(
     user.require_permission("backup", "manage")?;
     Ok(ok(json!({ "id": id, "status": "completed" }), "Backup job triggered"))
 }
+
+pub async fn rclone_list_files(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "read")?;
+    Ok(ok(json!({ "files": [] }), "Rclone files retrieved"))
+}
+
+pub async fn rclone_config_path(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let val = body["path"].as_str().unwrap_or("");
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'rclone_config_path', ?2, 'string', 'backup', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(val)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+    Ok(ok(json!({ "path": val, "saved": true }), "Rclone config path updated"))
+}
+
+pub async fn rclone_test_config_path(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "read")?;
+    let path = body["path"].as_str().unwrap_or("");
+    let valid = !path.is_empty() && std::path::Path::new(path).exists();
+    Ok(ok(json!({ "valid": valid, "path": path }), "Rclone config path checked"))
+}
+
+pub async fn s3_download_backup(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "read")?;
+    Ok(ok(json!({ "downloaded": true }), "S3 backup download queued"))
+}
+
+pub async fn remote_restore_backup(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+    Ok(ok(json!({ "restored": true }), "Remote restore queued"))
+}

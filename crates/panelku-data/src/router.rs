@@ -68,6 +68,12 @@ where
         .route("/api/database/query-history", get(database::query_history))
         .route("/api/database/query-history/clear", post(database::query_history))
         .route("/api/database/export", post(database::backup_database_to_file))
+        .route("/api/database/import/sql", post(database::import_sql))
+        .route("/api/database/import/csv", post(database::import_sql))
+        .route("/api/database/query/explain", post(database::explain_query))
+        .route("/api/database/row/insert", post(database::mutate_row))
+        .route("/api/database/row/update", post(database::mutate_row))
+        .route("/api/database/row/delete", post(database::mutate_row))
         .route("/api/database/restore", post(database::backup_database_to_file))
         .route(
             "/api/database/autobackup",
@@ -85,7 +91,7 @@ where
         .route("/api/mongodb/server-info", get(mongodb::get_status))
         .route("/api/mongodb/install", post(mongodb::install_mongodb))
         .route("/api/mongodb/service", post(mongodb::service_action))
-        .route("/api/mongodb/databases", get(mongodb::list_databases))
+        .route("/api/mongodb/databases", get(mongodb::list_databases).post(mongodb::create_database))
         .route("/api/mongodb/databases/{db}", delete(mongodb::drop_database))
         .route(
             "/api/mongodb/databases/{db}/collections",
@@ -96,16 +102,18 @@ where
             delete(mongodb::drop_collection),
         )
         .route("/api/mongodb/collections", get(mongodb::list_collections))
-        .route("/api/mongodb/users", get(mongodb::list_users))
+        .route("/api/mongodb/users", get(mongodb::list_users).post(mongodb::create_user))
+        .route("/api/mongodb/users/{name}", delete(mongodb::drop_user))
         .route("/api/mongodb/query", post(mongodb::run_query))
         .route("/api/mongodb/dump", post(mongodb::dump_database))
+        .route("/api/mongodb/restore", post(mongodb::restore_database))
         .route("/api/mongodb/backup", post(mongodb::dump_database))
         // Redis
         .route("/api/redis/status", get(redis::get_status))
         .route("/api/redis/install", post(redis::install_redis))
         .route("/api/redis/service", post(redis::service_action))
         .route("/api/redis/info", get(redis::get_info))
-        .route("/api/redis/config", get(redis::get_config))
+        .route("/api/redis/config", get(redis::get_config).post(redis::save_config))
         .route("/api/redis/keys", get(redis::list_keys))
         .route(
             "/api/redis/keys/{key}",
@@ -133,9 +141,14 @@ where
         .route("/api/backup/jobs/{id}/run", post(backup::run_backup_job))
         .route("/api/backup/s3", get(backup::get_s3_config).post(backup::save_s3_config))
         .route("/api/backup/s3/backups", get(backup::list_snapshots))
+        .route("/api/backup/s3/download", post(backup::s3_download_backup))
         .route("/api/backup/s3/test", post(backup::test_remote))
         .route("/api/backup/remote-backups", get(backup::list_snapshots))
+        .route("/api/backup/remote-restore", post(backup::remote_restore_backup))
         .route("/api/backup/rclone", get(backup::get_remote_config))
+        .route("/api/backup/rclone/files", get(backup::rclone_list_files))
+        .route("/api/backup/rclone/config-path", post(backup::rclone_config_path))
+        .route("/api/backup/rclone/config-path/test", post(backup::rclone_test_config_path))
         .route("/api/backup/rclone/install", post(backup::install_rclone))
         .route("/api/backup/rclone/test", post(backup::test_remote))
         .route(

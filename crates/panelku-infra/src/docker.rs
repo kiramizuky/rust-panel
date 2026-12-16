@@ -362,6 +362,82 @@ pub async fn remove_image(
     Ok(ok(json!({ "id": id, "removed": true }), "Image removed"))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateContainerBody {
+    pub name: Option<String>,
+    pub image: String,
+    pub ports: Option<Vec<String>>,
+    pub env: Option<Vec<String>>,
+    pub volumes: Option<Vec<String>>,
+    pub restart_policy: Option<String>,
+}
+
+pub async fn create_container(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    axum::Json(body): axum::Json<CreateContainerBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "execute")?;
+    let img = body.image.trim();
+    if img.is_empty() || img.contains(char::is_whitespace) {
+        return Err(AppError::BadRequest("Invalid Docker image".into()));
+    }
+    let mut args: Vec<String> = vec!["run".into(), "-d".into()];
+    if let Some(ref name) = body.name {
+        let n = name.trim();
+        if !n.is_empty() {
+            args.push("--name".into());
+            args.push(n.to_string());
+        }
+    }
+    if let Some(ref restart) = body.restart_policy {
+        if !restart.trim().is_empty() {
+            args.push("--restart".into());
+            args.push(restart.trim().to_string());
+        }
+    }
+    for p in body.ports.unwrap_or_default() {
+        if !p.trim().is_empty() {
+            args.push("-p".into());
+            args.push(p.trim().to_string());
+        }
+    }
+    for e in body.env.unwrap_or_default() {
+        if !e.trim().is_empty() {
+            args.push("-e".into());
+            args.push(e.trim().to_string());
+        }
+    }
+    for v in body.volumes.unwrap_or_default() {
+        if !v.trim().is_empty() {
+            args.push("-v".into());
+            args.push(v.trim().to_string());
+        }
+    }
+    args.push(img.to_string());
+    let guard = ctx.locks.try_acquire_owned("docker:create").map_err(AppError::Conflict)?;
+    let process_id = ctx
+        .processes
+        .spawn_command(format!("Run container {img}"), "docker", args, Some(guard))
+        .await;
+    Ok(ok(json!({ "processId": process_id }), "Container creation started"))
+}
+
+pub async fn get_compose_stack(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(name): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "read")?;
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return Err(AppError::BadRequest("Invalid stack name".into()));
+    }
+    let compose_file = ctx.storage_dir.join("stacks").join(&name).join("docker-compose.yml");
+    let yaml = tokio::fs::read_to_string(&compose_file).await.unwrap_or_default();
+    Ok(ok(json!({ "stack": { "name": name, "yaml": yaml } }), "Compose stack retrieved"))
+}
+
 pub async fn list_compose_stacks(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("docker", "read")?;
     let out = run_safe_command("docker", &["compose", "ls", "--format", "json"], 5000).await;
