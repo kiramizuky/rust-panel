@@ -61,7 +61,7 @@ pub async fn get_recording(
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("terminal", "read")?;
-    Err::<serde_json::Value, AppError>(AppError::NotFound(format!("Recording {id} not found")))
+    Err::<(), AppError>(AppError::NotFound(format!("Recording {id} not found")))
 }
 
 pub async fn copilot_stub(user: AuthUser) -> Result<impl IntoResponse, AppError> {

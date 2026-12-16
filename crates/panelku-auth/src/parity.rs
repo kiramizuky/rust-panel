@@ -481,7 +481,7 @@ pub async fn passkey_auth_options() -> Result<impl IntoResponse, AppError> {
 }
 
 pub async fn passkey_not_implemented() -> Result<impl IntoResponse, AppError> {
-    Err::<Value, AppError>(AppError::BadRequest(
+    Err::<(), AppError>(AppError::BadRequest(
         "WebAuthn cryptographic assertion verification requires full RP origin configuration".into(),
     ))
 }
@@ -620,11 +620,11 @@ pub async fn test_ldap(user: AuthUser) -> Result<impl IntoResponse, AppError> {
 }
 
 pub async fn ldap_login(Json(_body): Json<LdapLoginBody>) -> Result<impl IntoResponse, AppError> {
-    Err::<Value, AppError>(AppError::BadRequest("LDAP authentication is not enabled".into()))
+    Err::<(), AppError>(AppError::BadRequest("LDAP authentication is not enabled".into()))
 }
 
 pub async fn sso_authorize(Path(provider): Path<String>) -> Result<impl IntoResponse, AppError> {
-    Err::<Value, AppError>(AppError::BadRequest(format!(
+    Err::<(), AppError>(AppError::BadRequest(format!(
         "SSO provider '{provider}' is not configured"
     )))
 }
