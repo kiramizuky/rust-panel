@@ -33,13 +33,13 @@
 
 <div class="lp-glass-card mb-4" style="padding:0;overflow:hidden;">
   <div style="display:flex;border-bottom:1px solid var(--glass-border);overflow-x:auto;background:rgba(0,0,0,0.1);">
-    <button class="pl-tab active" data-tab="installed" onclick="PluginsPage.switchTab('installed')">
+    <button class="pl-tab active" data-tab="installed" data-lp-click="PluginsPage.switchTab" data-lp-arg="installed">
       <i class="bi bi-box-seam me-1"></i> Installed
     </button>
-    <button class="pl-tab" data-tab="marketplace" onclick="PluginsPage.switchTab('marketplace');PluginsPage.loadMarketplace()">
+    <button class="pl-tab" data-tab="marketplace" data-lp-click="PluginsPage.switchTab" data-lp-arg="marketplace">
       <i class="bi bi-shop me-1"></i> Marketplace
     </button>
-    <button class="pl-tab" data-tab="upload" onclick="PluginsPage.switchTab('upload')">
+    <button class="pl-tab" data-tab="upload" data-lp-click="PluginsPage.switchTab" data-lp-arg="upload">
       <i class="bi bi-upload me-1"></i> Upload
     </button>
   </div>
@@ -54,16 +54,16 @@
         <div id="pluginLastChecked" style="font-size:11px;color:var(--text-muted);margin-top:2px;">Update check: Never</div>
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <select id="pluginCheckInterval" class="lp-input" style="width:145px;font-size:12px;" onchange="PluginsPage.saveInterval(this.value)" title="Periodic Update Check Interval">
+        <select id="pluginCheckInterval" class="lp-input" style="width:145px;font-size:12px;" data-lp-change="PluginsPage.saveInterval" data-lp-pass-value title="Periodic Update Check Interval">
           <option value="0">Auto-Check: Off</option>
           <option value="1">Every 1 hour</option>
           <option value="6">Every 6 hours</option>
           <option value="12">Every 12 hours</option>
           <option value="24">Every 24 hours</option>
         </select>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="PluginsPage.checkUpdates()"><i class="bi bi-arrow-repeat me-1"></i>Check Updates</button>
-        <button class="btn-lp btn-lp-primary btn-lp-sm d-none" id="btnUpdateAllPlugins" onclick="PluginsPage.updateAll()"><i class="bi bi-cloud-arrow-down me-1"></i>Update All</button>
-        <input type="text" id="installedFilter" class="lp-input" style="width:180px;font-size:12px;" placeholder="Filter plugins..." oninput="PluginsPage.filterInstalled()">
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="PluginsPage.checkUpdates"><i class="bi bi-arrow-repeat me-1"></i>Check Updates</button>
+        <button class="btn-lp btn-lp-primary btn-lp-sm d-none" id="btnUpdateAllPlugins" data-lp-click="PluginsPage.updateAll"><i class="bi bi-cloud-arrow-down me-1"></i>Update All</button>
+        <input type="text" id="installedFilter" class="lp-input" style="width:180px;font-size:12px;" placeholder="Filter plugins..." data-lp-input="PluginsPage.filterInstalled">
       </div>
     </div>
     <div class="row g-3" id="pluginsContainer"></div>
@@ -76,7 +76,7 @@
         <i class="bi bi-shop text-warning me-1"></i> Plugin Marketplace
       </h5>
       <div style="display:flex;gap:8px;">
-        <select id="mkCategory" class="lp-input" style="width:140px;font-size:12px;" onchange="PluginsPage.filterMarketplace()">
+        <select id="mkCategory" class="lp-input" style="width:140px;font-size:12px;" data-lp-change="PluginsPage.filterMarketplace">
           <option value="all">All Categories</option>
           <option value="runtime">Runtime</option>
           <option value="security">Security</option>
@@ -87,7 +87,7 @@
           <option value="backup">Backup</option>
           <option value="smarthome">Smart Home</option>
         </select>
-        <input type="text" id="mkSearch" class="lp-input" style="width:180px;font-size:12px;" placeholder="Search marketplace..." oninput="PluginsPage.filterMarketplace()">
+        <input type="text" id="mkSearch" class="lp-input" style="width:180px;font-size:12px;" placeholder="Search marketplace..." data-lp-input="PluginsPage.filterMarketplace">
       </div>
     </div>
     <div class="row g-3" id="marketplaceContainer">
@@ -111,11 +111,11 @@
           <div style="border:2px dashed var(--glass-border);border-radius:10px;padding:24px;text-align:center;">
             <i class="bi bi-file-zip" style="font-size:32px;color:var(--text-muted);display:block;margin-bottom:8px;"></i>
             <p style="font-size:12px;color:var(--text-secondary);margin-bottom:10px;">Select a .zip plugin file</p>
-            <button class="btn-lp btn-lp-primary" onclick="PluginsPage.triggerUpload()">
+            <button class="btn-lp btn-lp-primary" data-lp-click="PluginsPage.triggerUpload">
               <i class="bi bi-folder2-open me-1"></i> Browse
             </button>
           </div>
-          <input type="file" id="pluginUploadInput" accept=".zip" style="display:none;" onchange="PluginsPage.uploadPlugin(this)">
+          <input type="file" id="pluginUploadInput" accept=".zip" style="display:none;" data-lp-change="PluginsPage.uploadPlugin" data-lp-pass-self>
         </div>
       </div>
       <div class="col-12 col-md-6">
@@ -165,7 +165,7 @@ plugin-name/
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);padding:15px 20px;">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn-lp btn-lp-primary" onclick="PluginsPage.submitConfig()">Save</button>
+        <button type="button" class="btn-lp btn-lp-primary" data-lp-click="PluginsPage.submitConfig">Save</button>
       </div>
     </div>
   </div>
@@ -184,6 +184,7 @@ plugin-name/
       if (btn) btn.classList.add('active');
       const content = document.getElementById(`tab-${tabId}`);
       if (content) content.classList.add('active');
+      if (tabId === 'marketplace') loadMarketplace();
     }
 
     // ── Installed Plugins ────────────────────────────────
@@ -470,6 +471,7 @@ plugin-name/
 
     return { switchTab, loadMarketplace, filterMarketplace, filterInstalled, triggerUpload, uploadPlugin, showConfigModal, submitConfig, uninstall, update, checkUpdates, updateAll, toggleAutoUpdate, saveInterval };
   })();
+  window.PluginsPage = PluginsPage;
 </script>
 
 {% endblock %}

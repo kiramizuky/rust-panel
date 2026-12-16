@@ -101,7 +101,7 @@ pub async fn create_website(
     proc.start_step(1, "Testing Nginx syntax (nginx -t)...");
     let test_out = run_safe_command("nginx", &["-t"], 8000).await;
     if test_out.ok {
-        let _ = run_safe_command("systemctl", &["reload", "nginx"], 8000).await;
+        let _ = panelku_core::distro::service_control("nginx", "reload").await;
     }
     proc.complete_step(1, if test_out.ok { "Reloaded" } else { "Saved (nginx not active)" });
     proc.finish(format!("Website {domain} created."));
@@ -240,7 +240,12 @@ pub async fn get_nginx_config(
         .fetch_optional(&ctx.db)
         .await?;
     let (domain,) = row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
-    let conf_path = format!("/etc/nginx/sites-available/{domain}.conf");
+    let (avail_path, _) = panelku_core::distro::nginx_vhost_paths(&domain);
+    let conf_path = if tokio::fs::try_exists(&avail_path).await.unwrap_or(false) {
+        avail_path
+    } else {
+        format!("/etc/nginx/conf.d/{domain}.conf")
+    };
     let config = tokio::fs::read_to_string(&conf_path).await.unwrap_or_default();
     Ok(ok(json!({ "domain": domain, "path": conf_path, "config": config }), "Nginx config retrieved"))
 }
@@ -257,7 +262,14 @@ pub async fn save_nginx_config(
         .fetch_optional(&ctx.db)
         .await?;
     let (domain,) = row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
-    let conf_path = format!("/etc/nginx/sites-available/{domain}.conf");
+    let (avail_path, _) = panelku_core::distro::nginx_vhost_paths(&domain);
+    let conf_path = if tokio::fs::try_exists(&avail_path).await.unwrap_or(false)
+        || std::path::Path::new(&avail_path).parent().is_some_and(|p| p.exists())
+    {
+        avail_path
+    } else {
+        format!("/etc/nginx/conf.d/{domain}.conf")
+    };
     let prev = tokio::fs::read_to_string(&conf_path).await.ok();
     tokio::fs::write(&conf_path, body.config.as_bytes())
         .await
@@ -270,7 +282,7 @@ pub async fn save_nginx_config(
         }
         return Err(AppError::BadRequest(format!("Nginx config test failed: {}", test.stderr)));
     }
-    let _ = run_safe_command("systemctl", &["reload", "nginx"], 5000).await;
+    let _ = panelku_core::distro::service_control("nginx", "reload").await;
     Ok(ok(json!({ "saved": true }), "Nginx configuration saved and reloaded"))
 }
 
@@ -325,11 +337,21 @@ pub async fn reset_nginx_config(
     let default_conf = format!(
         "server {{\n    listen 80;\n    server_name {domain};\n    root {root_dir};\n    index index.html index.htm;\n    location / {{ try_files $uri $uri/ =404; }}\n}}\n"
     );
-    let conf_path = format!("/etc/nginx/sites-available/{domain}.conf");
-    tokio::fs::write(&conf_path, default_conf.as_bytes())
+    let (avail_path, enabled_path) = panelku_core::distro::nginx_vhost_paths(&domain);
+    if let Some(parent) = std::path::Path::new(&avail_path).parent() {
+        let _ = tokio::fs::create_dir_all(parent).await;
+    }
+    tokio::fs::write(&avail_path, default_conf.as_bytes())
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?;
+    if let Some(en) = enabled_path {
+        if let Some(parent) = std::path::Path::new(&en).parent() {
+            let _ = tokio::fs::create_dir_all(parent).await;
+        }
+        #[cfg(unix)]
+        let _ = tokio::fs::symlink(&avail_path, &en).await;
+    }
     let _ = run_safe_command("nginx", &["-t"], 5000).await;
-    let _ = run_safe_command("systemctl", &["reload", "nginx"], 5000).await;
+    let _ = panelku_core::distro::service_control("nginx", "reload").await;
     Ok(ok(json!({ "reset": true }), "Nginx configuration reset to default"))
 }

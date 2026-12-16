@@ -363,11 +363,7 @@ pub async fn analytics_logs_system(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("analytics", "read")?;
     let kind = q.log_type.as_deref().unwrap_or("syslog");
-    let log_file = match kind {
-        "auth" => "/var/log/auth.log",
-        "kern" | "kernel" => "/var/log/kern.log",
-        _ => "/var/log/syslog",
-    };
+    let log_file = panelku_core::distro::syslog_path(kind);
     let out = panelku_core::guard::run_safe_command(
         "journalctl",
         &["-n", "150", "--no-pager"],

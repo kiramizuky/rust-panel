@@ -119,15 +119,13 @@ pub async fn install_caddy(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("websites", "manage")?;
     let guard = ctx.locks.try_acquire_owned("caddy:install").map_err(AppError::Conflict)?;
+    let install_cmd = panelku_core::distro::pkg_install_cmd("caddy").await;
     let process_id = ctx
         .processes
         .spawn_command(
             "Install Caddy Server",
             "bash",
-            vec![
-                "-c".into(),
-                "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y caddy".into(),
-            ],
+            vec!["-c".into(), install_cmd],
             Some(guard),
         )
         .await;
@@ -140,6 +138,7 @@ pub async fn uninstall_caddy(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("websites", "manage")?;
     let guard = ctx.locks.try_acquire_owned("caddy:install").map_err(AppError::Conflict)?;
+    let rm_cmd = panelku_core::distro::pkg_remove_cmd("caddy").await;
     let process_id = ctx
         .processes
         .spawn_command(
@@ -147,7 +146,7 @@ pub async fn uninstall_caddy(
             "bash",
             vec![
                 "-c".into(),
-                "systemctl stop caddy || true; DEBIAN_FRONTEND=noninteractive apt-get remove -y caddy".into(),
+                format!("systemctl stop caddy 2>/dev/null || rc-service caddy stop 2>/dev/null || true; {rm_cmd}"),
             ],
             Some(guard),
         )

@@ -215,15 +215,13 @@ pub async fn install_mongodb(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("mongodb", "manage")?;
     let guard = ctx.locks.try_acquire_owned("mongodb_install").map_err(AppError::Conflict)?;
+    let cmd = panelku_core::distro::pkg_install_cmd("mongodb").await;
     let process_id = ctx
         .processes
         .spawn_command(
             "Install MongoDB",
             "bash",
-            vec![
-                "-c".into(),
-                "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y mongodb || apt-get install -y mongodb-org".into(),
-            ],
+            vec!["-c".into(), cmd],
             Some(guard),
         )
         .await;

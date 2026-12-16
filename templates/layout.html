@@ -45,11 +45,11 @@
         <span class="position-absolute top-0 start-100 translate-middle p-1 bg-danger border border-light rounded-circle" style="width:10px; height:10px; margin-left:-6px; margin-top:6px;"></span>
       </a>
       <!-- Background Task Drawer Trigger -->
-      <button class="btn-lp btn-lp-ghost btn-lp-sm position-relative" id="taskDrawerBtn" onclick="LP.TaskDrawer.toggle()" title="Background Tasks & Queue" style="border-radius:50%;width:36px;height:36px;padding:0;display:flex;align-items:center;justify-content:center;">
+      <button class="btn-lp btn-lp-ghost btn-lp-sm position-relative" id="taskDrawerBtn" data-lp-click="LP.TaskDrawer.toggle" title="Background Tasks & Queue" style="border-radius:50%;width:36px;height:36px;padding:0;display:flex;align-items:center;justify-content:center;">
         <i class="bi bi-stack" id="taskDrawerIcon" style="font-size:16px;"></i>
         <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-primary d-none" id="taskDrawerBadge" style="font-size:10px;padding:3px 6px;margin-left:-8px;margin-top:6px;">0</span>
       </button>
-      <button class="btn-lp btn-lp-ghost btn-lp-sm" id="themeToggleBtn" onclick="LP.toggleTheme()" title="Toggle Dark/Light Mode" style="border-radius:50%;width:36px;height:36px;padding:0;display:flex;align-items:center;justify-content:center;">
+      <button class="btn-lp btn-lp-ghost btn-lp-sm" id="themeToggleBtn" data-lp-click="LP.toggleTheme" title="Toggle Dark/Light Mode" style="border-radius:50%;width:36px;height:36px;padding:0;display:flex;align-items:center;justify-content:center;">
         <i class="bi bi-moon-fill" id="themeIcon"></i>
       </button>
       <div class="dropdown">
@@ -57,7 +57,7 @@
           <div class="lp-user-initials" style="width:36px; height:36px; border-radius:50%; background:rgba(255,255,255,0.1); display:flex; align-items:center; justify-content:center; border:1px solid var(--glass-border);">A</div>
         </div>
         <ul class="dropdown-menu dropdown-menu-end" style="background:rgba(20,25,40,0.9); backdrop-filter:blur(15px); border:1px solid var(--glass-border); margin-top:10px;">
-          <li><button class="dropdown-item" onclick="LP.logout()" style="color:var(--accent-danger);"><i class="bi bi-box-arrow-right me-2"></i>Logout</button></li>
+          <li><button class="dropdown-item" data-lp-click="LP.logout" style="color:var(--accent-danger);"><i class="bi bi-box-arrow-right me-2"></i>Logout</button></li>
         </ul>
       </div>
     </div>
@@ -158,7 +158,7 @@
         </div>
       </div>
       <div style="display:flex; align-items:center; gap:8px;">
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="LP.TaskDrawer.loadTasks()" title="Refresh Tasks" style="width:30px; height:30px; padding:0; display:flex; align-items:center; justify-content:center;">
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="LP.TaskDrawer.loadTasks" title="Refresh Tasks" style="width:30px; height:30px; padding:0; display:flex; align-items:center; justify-content:center;">
           <i class="bi bi-arrow-clockwise"></i>
         </button>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="offcanvas" aria-label="Close"></button>
@@ -297,7 +297,7 @@
   <!-- OpenClaw AI Copilot Floating Widget -->
   <div id="aiWidgetContainer" style="position:fixed; bottom:25px; right:25px; z-index:9999; font-family:var(--font-sans);">
     <!-- Chat Trigger Button -->
-    <button id="aiTriggerBtn" class="lp-glass-card" onclick="toggleAIChat()" style="width:50px; height:50px; border-radius:50%; border:1px solid var(--glass-border); background:rgba(99,102,241,0.85); color:#fff; display:flex; align-items:center; justify-content:center; box-shadow:0 8px 32px rgba(0,0,0,0.3); transition:all 0.3s; cursor:pointer;" title="OpenClaw AI Copilot">
+    <button id="aiTriggerBtn" class="lp-glass-card" data-lp-click="toggleAIChat" style="width:50px; height:50px; border-radius:50%; border:1px solid var(--glass-border); background:rgba(99,102,241,0.85); color:#fff; display:flex; align-items:center; justify-content:center; box-shadow:0 8px 32px rgba(0,0,0,0.3); transition:all 0.3s; cursor:pointer;" title="OpenClaw AI Copilot">
       <i class="bi bi-robot" style="font-size:22px;"></i>
     </button>
     
@@ -313,8 +313,8 @@
           </div>
         </div>
         <div style="display:flex; align-items:center; gap:6px;">
-          <button class="btn-lp btn-lp-ghost btn-lp-sm p-0" id="aiExpandBtn" onclick="toggleAIChatExpand()" title="Expand / Collapse Window" style="width:26px; height:26px; display:flex; align-items:center; justify-content:center; border-radius:6px;"><i class="bi bi-arrows-fullscreen" style="font-size:12px;"></i></button>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm p-0" onclick="toggleAIChat()" title="Close" style="width:26px; height:26px; display:flex; align-items:center; justify-content:center; border-radius:50%;"><i class="bi bi-x-lg" style="font-size:12px;"></i></button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm p-0" id="aiExpandBtn" data-lp-click="toggleAIChatExpand" title="Expand / Collapse Window" style="width:26px; height:26px; display:flex; align-items:center; justify-content:center; border-radius:6px;"><i class="bi bi-arrows-fullscreen" style="font-size:12px;"></i></button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm p-0" data-lp-click="toggleAIChat" title="Close" style="width:26px; height:26px; display:flex; align-items:center; justify-content:center; border-radius:50%;"><i class="bi bi-x-lg" style="font-size:12px;"></i></button>
         </div>
       </div>
       
@@ -327,17 +327,17 @@
       
       <!-- Quick Action Chips -->
       <div id="aiQuickChips" style="padding:8px 14px; border-top:1px solid var(--glass-border); background:rgba(0,0,0,0.25); display:flex; gap:6px; overflow-x:auto; white-space:nowrap; scrollbar-width:thin;">
-        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:11px; border-radius:12px; border-color:rgba(255,255,255,0.15); color:var(--text-secondary);" onclick="sendAIMessage('cek penggunaan ram tertinggi')">⚡ RAM Tertinggi</button>
-        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:11px; border-radius:12px; border-color:rgba(255,255,255,0.15); color:var(--text-secondary);" onclick="sendAIMessage('cek penggunaan cpu tertinggi')">🔥 CPU Tertinggi</button>
-        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:11px; border-radius:12px; border-color:rgba(255,255,255,0.15); color:var(--text-secondary);" onclick="sendAIMessage('cek sisa storage disk')">💾 Cek Disk</button>
-        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:11px; border-radius:12px; border-color:rgba(255,255,255,0.15); color:var(--text-secondary);" onclick="sendAIMessage('cek port terbuka')">🌐 Cek Port</button>
-        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:11px; border-radius:12px; border-color:rgba(255,255,255,0.15); color:var(--text-secondary);" onclick="sendAIMessage('cek status container docker')">🐳 Cek Docker</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:11px; border-radius:12px; border-color:rgba(255,255,255,0.15); color:var(--text-secondary);" data-lp-click="sendAIMessage" data-lp-arg="cek penggunaan ram tertinggi">⚡ RAM Tertinggi</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:11px; border-radius:12px; border-color:rgba(255,255,255,0.15); color:var(--text-secondary);" data-lp-click="sendAIMessage" data-lp-arg="cek penggunaan cpu tertinggi">🔥 CPU Tertinggi</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:11px; border-radius:12px; border-color:rgba(255,255,255,0.15); color:var(--text-secondary);" data-lp-click="sendAIMessage" data-lp-arg="cek sisa storage disk">💾 Cek Disk</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:11px; border-radius:12px; border-color:rgba(255,255,255,0.15); color:var(--text-secondary);" data-lp-click="sendAIMessage" data-lp-arg="cek port terbuka">🌐 Cek Port</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:11px; border-radius:12px; border-color:rgba(255,255,255,0.15); color:var(--text-secondary);" data-lp-click="sendAIMessage" data-lp-arg="cek status container docker">🐳 Cek Docker</button>
       </div>
 
       <!-- Input Area -->
       <div style="padding:12px 16px; border-top:1px solid var(--glass-border); display:flex; gap:8px; background:rgba(0,0,0,0.3);">
-        <input type="text" id="aiChatInput" class="lp-input" style="flex:1; margin:0; padding:8px 14px; font-size:13px; height:40px;" placeholder="Ask about Linux, server configuration, or troubleshooting..." onkeypress="if(event.key==='Enter') sendAIMessage()">
-        <button class="btn-lp btn-lp-primary" onclick="sendAIMessage()" style="width:40px; height:40px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:8px;" title="Kirim"><i class="bi bi-send-fill" style="font-size:14px;"></i></button>
+        <input type="text" id="aiChatInput" class="lp-input" style="flex:1; margin:0; padding:8px 14px; font-size:13px; height:40px;" placeholder="Ask about Linux, server configuration, or troubleshooting..." data-lp-enter="sendAIMessage">
+        <button class="btn-lp btn-lp-primary" data-lp-click="sendAIMessage" style="width:40px; height:40px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:8px;" title="Kirim"><i class="bi bi-send-fill" style="font-size:14px;"></i></button>
       </div>
     </div>
   </div>
@@ -534,6 +534,9 @@
       }
       sendAIMessage(message, context);
     };
+    window.toggleAIChat = toggleAIChat;
+    window.toggleAIChatExpand = toggleAIChatExpand;
+    window.sendAIMessage = sendAIMessage;
   </script>
   <script src="/js/command-palette.js"></script>
 </body>

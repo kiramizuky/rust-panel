@@ -13,7 +13,7 @@
       <span class="spinner-grow spinner-grow-sm text-success me-2" id="streamStatusBadge" role="status" style="width: 8px; height: 8px;"></span>
       <span id="streamStatusText" style="color: #34d399; font-weight: 600; letter-spacing: 0.04em;">LIVE</span>
     </div>
-    <select class="form-select form-select-sm" id="refreshInterval" onchange="MonitorPage.setRefreshInterval(this.value)" style="width: auto; background-color: var(--glass-bg); border-color: var(--glass-border); color: var(--text-primary);">
+    <select class="form-select form-select-sm" id="refreshInterval" data-lp-change="MonitorPage.setRefreshInterval" data-lp-pass-value style="width: auto; background-color: var(--glass-bg); border-color: var(--glass-border); color: var(--text-primary);">
       <option value="1000">1s</option>
       <option value="2000">2s</option>
       <option value="3000" selected>3s</option>
@@ -72,7 +72,7 @@
     </div>
     <div class="row g-4">
       <div class="col-12 col-md-6">
-        <div class="lp-glass-card" style="cursor: pointer; transition: all 0.2s;" onclick="MonitorPage.openProcessesModal('cpu')" title="Click to view running processes">
+        <div class="lp-glass-card" style="cursor: pointer; transition: all 0.2s;" data-lp-click="MonitorPage.openProcessesModal" data-lp-arg="cpu" title="Click to view running processes">
           <div class="lp-card-header" style="border-bottom: 1px solid var(--glass-border); padding-bottom: 10px; margin-bottom: 15px;">
             <h3 class="lp-card-title m-0" style="font-size:16px;">CPU Usage <span class="badge bg-secondary ms-1" style="font-size: 10px; font-weight: normal;">Inspect</span></h3>
           </div>
@@ -83,7 +83,7 @@
         </div>
       </div>
       <div class="col-12 col-md-6">
-        <div class="lp-glass-card" style="cursor: pointer; transition: all 0.2s;" onclick="MonitorPage.openProcessesModal('mem')" title="Click to view running processes">
+        <div class="lp-glass-card" style="cursor: pointer; transition: all 0.2s;" data-lp-click="MonitorPage.openProcessesModal" data-lp-arg="mem" title="Click to view running processes">
           <div class="lp-card-header" style="border-bottom: 1px solid var(--glass-border); padding-bottom: 10px; margin-bottom: 15px;">
             <h3 class="lp-card-title m-0" style="font-size:16px;">Memory Usage <span id="memCapacityText" class="text-muted ms-1" style="font-size:11.5px; font-weight:normal;"></span> <span class="badge bg-secondary ms-1" style="font-size: 10px; font-weight: normal;">Inspect</span></h3>
           </div>
@@ -98,7 +98,7 @@
 
   <!-- Disks and Network -->
   <div class="col-12 col-lg-6">
-    <div class="lp-glass-card" style="cursor: pointer; transition: all 0.2s;" onclick="window.location='/filemanager'" title="Click to open File Manager">
+    <div class="lp-glass-card" style="cursor: pointer; transition: all 0.2s;" data-lp-href="/filemanager" title="Click to open File Manager">
       <div class="lp-card-header" style="border-bottom: 1px solid var(--glass-border); padding-bottom: 10px; margin-bottom: 15px;">
         <h3 class="lp-card-title m-0" style="font-size:16px;">Disks <span class="badge bg-secondary ms-1" style="font-size: 10px; font-weight: normal;">File Manager</span></h3>
       </div>
@@ -135,15 +135,15 @@
       <div class="modal-body" style="max-height: 500px; overflow-y: auto; padding: 20px;">
         <div class="d-flex justify-content-between align-items-center mb-3">
           <div class="d-flex gap-2 align-items-center">
-            <input type="text" id="processSearch" class="form-control form-control-sm" placeholder="Search processes..." oninput="MonitorPage.filterProcesses()" style="background-color: var(--glass-bg); border-color: var(--glass-border); color: var(--text-primary); width: 220px;">
+            <input type="text" id="processSearch" class="form-control form-control-sm" placeholder="Search processes..." data-lp-input="MonitorPage.filterProcesses" style="background-color: var(--glass-bg); border-color: var(--glass-border); color: var(--text-primary); width: 220px;">
             <div class="form-check form-switch ms-2 mb-0">
-              <input class="form-check-input" type="checkbox" id="memFormatToggle" onchange="MonitorPage.toggleMemFormat()">
+              <input class="form-check-input" type="checkbox" id="memFormatToggle" data-lp-change="MonitorPage.toggleMemFormat">
               <label class="form-check-label" for="memFormatToggle" style="font-size: 13px; color: var(--text-muted);">MB</label>
             </div>
           </div>
           <div class="btn-group btn-group-sm">
-            <button class="btn btn-outline-light btn-sm" id="btnSortCpu" onclick="MonitorPage.sortProcesses('cpu')">Sort by CPU</button>
-            <button class="btn btn-outline-light btn-sm" id="btnSortMem" onclick="MonitorPage.sortProcesses('mem')">Sort by RAM</button>
+            <button class="btn btn-outline-light btn-sm" id="btnSortCpu" data-lp-click="MonitorPage.sortProcesses" data-lp-arg="cpu">Sort by CPU</button>
+            <button class="btn btn-outline-light btn-sm" id="btnSortMem" data-lp-click="MonitorPage.sortProcesses" data-lp-arg="mem">Sort by RAM</button>
           </div>
         </div>
         <div class="table-responsive">
@@ -152,8 +152,8 @@
               <tr style="border-bottom: 1px solid rgba(255,255,255,0.08); color: var(--text-muted); font-weight: 600;">
                 <th style="padding: 10px;">PID</th>
                 <th style="padding: 10px;">Name</th>
-                <th style="cursor:pointer; padding: 10px;" onclick="MonitorPage.sortProcesses('cpu')">CPU % <i class="bi bi-arrow-down-up ms-1" style="font-size: 10px;"></i></th>
-                <th style="cursor:pointer; padding: 10px;" onclick="MonitorPage.sortProcesses('mem')">RAM % <i class="bi bi-arrow-down-up ms-1" style="font-size: 10px;"></i></th>
+                <th style="cursor:pointer; padding: 10px;" data-lp-click="MonitorPage.sortProcesses" data-lp-arg="cpu">CPU % <i class="bi bi-arrow-down-up ms-1" style="font-size: 10px;"></i></th>
+                <th style="cursor:pointer; padding: 10px;" data-lp-click="MonitorPage.sortProcesses" data-lp-arg="mem">RAM % <i class="bi bi-arrow-down-up ms-1" style="font-size: 10px;"></i></th>
                 <th style="padding: 10px;">User</th>
                 <th style="padding: 10px;">State</th>
                 <th style="padding: 10px; text-align: right;">Action</th>

@@ -214,22 +214,25 @@ pub async fn run_scan(
         }));
     }
 
-    // 8. Unattended Security Updates check
-    let auto_upg = tokio::fs::read_to_string("/etc/apt/apt.conf.d/20auto-upgrades")
-        .await
-        .unwrap_or_default();
-    if !auto_upg.contains("\"1\"") {
-        score -= 5;
-        findings.push(json!({
-            "id": "auto_updates_disabled",
-            "title": "Automatic Security Updates Not Enabled",
-            "severity": "low",
-            "cvss": 3.7,
-            "component": "APT Package Manager",
-            "remediable": true,
-            "remediation": "Enable Auto-Update in System -> Package Manager or /etc/apt/apt.conf.d/20auto-upgrades.",
-            "description": "Pembaruan keamanan otomatis APT belum diaktifkan.",
-        }));
+    // 8. Unattended Security Updates check (APT distros)
+    let pm = panelku_core::distro::detect_pm().await;
+    if pm == panelku_core::distro::PackageManager::Apt {
+        let auto_upg = tokio::fs::read_to_string("/etc/apt/apt.conf.d/20auto-upgrades")
+            .await
+            .unwrap_or_default();
+        if !auto_upg.contains("\"1\"") {
+            score -= 5;
+            findings.push(json!({
+                "id": "auto_updates_disabled",
+                "title": "Automatic Security Updates Not Enabled",
+                "severity": "low",
+                "cvss": 3.7,
+                "component": "APT Package Manager",
+                "remediable": true,
+                "remediation": "Enable Auto-Update in System -> Package Manager or /etc/apt/apt.conf.d/20auto-upgrades.",
+                "description": "Pembaruan keamanan otomatis APT belum diaktifkan.",
+            }));
+        }
     }
 
     // 9. Publicly Exposed Database / Redis Ports Check (0.0.0.0:3306, 5432, 6379, 27017)
@@ -257,22 +260,21 @@ pub async fn run_scan(
     }
 
     // 10. Pending OS Security Updates count
-    let apt_list = run_safe_command("apt", &["list", "--upgradable"], 8000).await;
-    if apt_list.ok {
-        let upg_count = apt_list.stdout.lines().filter(|l| l.contains("[upgradable")).count();
-        if upg_count > 0 {
-            score -= 5;
-            findings.push(json!({
-                "id": "os_packages_outdated",
-                "title": format!("{upg_count} OS Packages Have Pending Updates"),
-                "severity": "low",
-                "cvss": 4.0,
-                "component": "OS Packages (APT)",
-                "remediable": true,
-                "remediation": "Run `apt-get update && apt-get upgrade -y` or use System -> Upgrade.",
-                "description": format!("Terdapat {upg_count} paket sistem operasi yang belum diperbarui."),
-            }));
-        }
+    let upg_count = panelku_core::distro::pkg_upgradable_count().await;
+    if upg_count > 0 {
+        let (_, pm_label, _, _) = panelku_core::distro::pm_metadata(pm);
+        let upg_cmd = panelku_core::distro::pkg_upgrade_cmd().await;
+        score -= 5;
+        findings.push(json!({
+            "id": "os_packages_outdated",
+            "title": format!("{upg_count} OS Packages Have Pending Updates"),
+            "severity": "low",
+            "cvss": 4.0,
+            "component": format!("OS Packages ({pm_label})"),
+            "remediable": true,
+            "remediation": format!("Run `{upg_cmd}` or use System -> Upgrade."),
+            "description": format!("Terdapat {upg_count} paket sistem operasi ({pm_label}) yang belum diperbarui."),
+        }));
     }
 
     let final_score = score.max(0);
@@ -478,53 +480,64 @@ pub async fn remediate(
         .try_acquire_owned("vuln_remediate")
         .map_err(AppError::Conflict)?;
 
-    let (label, script) = match body.finding_id.as_str() {
+    let fail2ban_install = panelku_core::distro::pkg_install_cmd("fail2ban").await;
+    let fail2ban_script = format!("systemctl enable --now fail2ban || ({fail2ban_install} && systemctl enable --now fail2ban)");
+    let upgrade_script = panelku_core::distro::pkg_upgrade_cmd().await;
+    let is_apt = panelku_core::distro::detect_pm().await == panelku_core::distro::PackageManager::Apt;
+    let (label, script): (&str, String) = match body.finding_id.as_str() {
         "nginx_server_tokens" => (
             "Remediasi Nginx server_tokens off",
-            "if ! grep -qE '^[[:space:]]*server_tokens[[:space:]]+off;' /etc/nginx/nginx.conf; then sed -i '/http {/a \\    server_tokens off;' /etc/nginx/nginx.conf; fi && nginx -t && systemctl reload nginx",
+            "if ! grep -qE '^[[:space:]]*server_tokens[[:space:]]+off;' /etc/nginx/nginx.conf; then sed -i '/http {/a \\    server_tokens off;' /etc/nginx/nginx.conf; fi && nginx -t && systemctl reload nginx".into(),
         ),
         "ssh_disable_root" => (
             "Remediasi SSH PermitRootLogin",
-            "sed -i 's/^PermitRootLogin.*/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config && sshd -t && (systemctl reload ssh || systemctl reload sshd)",
+            "sed -i 's/^PermitRootLogin.*/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config && sshd -t && (systemctl reload ssh || systemctl reload sshd)".into(),
         ),
         "enable_firewall" => (
             "Aktivasi UFW Firewall",
-            "ufw allow 22/tcp && ufw --force enable",
+            "ufw allow 22/tcp && ufw --force enable".into(),
         ),
         "fail2ban_inactive" => (
             "Aktivasi Fail2Ban",
-            "systemctl enable --now fail2ban || (apt-get update && apt-get install -y fail2ban && systemctl enable --now fail2ban)",
+            fail2ban_script,
         ),
         "kernel_suid_dumpable" => (
             "Hardening fs.suid_dumpable=0",
-            "sysctl -w fs.suid_dumpable=0 && (grep -q '^fs.suid_dumpable' /etc/sysctl.conf && sed -i 's/^fs.suid_dumpable.*/fs.suid_dumpable = 0/' /etc/sysctl.conf || echo 'fs.suid_dumpable = 0' >> /etc/sysctl.conf)",
+            "sysctl -w fs.suid_dumpable=0 && (grep -q '^fs.suid_dumpable' /etc/sysctl.conf && sed -i 's/^fs.suid_dumpable.*/fs.suid_dumpable = 0/' /etc/sysctl.conf || echo 'fs.suid_dumpable = 0' >> /etc/sysctl.conf)".into(),
         ),
         "ssh_password_auth" => (
             "Disable SSH PasswordAuthentication",
-            "sed -i 's/^PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config && sshd -t && (systemctl reload ssh || systemctl reload sshd)",
+            "sed -i 's/^PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config && sshd -t && (systemctl reload ssh || systemctl reload sshd)".into(),
         ),
         "kernel_syncookies" => (
             "Enable net.ipv4.tcp_syncookies=1",
-            "sysctl -w net.ipv4.tcp_syncookies=1",
+            "sysctl -w net.ipv4.tcp_syncookies=1".into(),
         ),
         "kernel_aslr" => (
             "Enable full ASLR (randomize_va_space=2)",
-            "sysctl -w kernel.randomize_va_space=2",
+            "sysctl -w kernel.randomize_va_space=2".into(),
         ),
-        "auto_updates_disabled" => (
-            "Enable APT Unattended Security Updates",
-            "printf 'APT::Periodic::Update-Package-Lists \"1\";\\nAPT::Periodic::Unattended-Upgrade \"1\";\\n' > /etc/apt/apt.conf.d/20auto-upgrades",
-        ),
+        "auto_updates_disabled" => {
+            if !is_apt {
+                return Err(AppError::BadRequest(
+                    "Unattended upgrades remediation only applies to APT systems".into(),
+                ));
+            }
+            (
+                "Enable APT Unattended Security Updates",
+                "printf 'APT::Periodic::Update-Package-Lists \"1\";\\\\nAPT::Periodic::Unattended-Upgrade \"1\";\\\\n' > /etc/apt/apt.conf.d/20auto-upgrades".into(),
+            )
+        }
         "os_packages_outdated" => (
             "Upgrade Outdated OS Packages",
-            "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y",
+            upgrade_script,
         ),
         _ => return Err(AppError::BadRequest("ID temuan remediasi tidak dikenal".into())),
     };
 
     let process_id = ctx
         .processes
-        .spawn_command(label, "bash", vec!["-c".into(), script.into()], Some(guard))
+        .spawn_command(label, "bash", vec!["-c".into(), script], Some(guard))
         .await;
 
     panelku_core::record_audit(

@@ -395,6 +395,17 @@ const MongoDBPage = {
       else { LP.toast(res?.message || 'Restore failed', 'error'); }
     } catch { LP.toast('Restore error', 'error'); }
   },
+
+  clearQuery() {
+    const res = document.getElementById('mdbQueryResult');
+    if (res) {
+      const pre = res.querySelector('pre');
+      if (pre) pre.textContent = '';
+      res.style.display = 'none';
+    }
+    const input = document.getElementById('mdbQueryInput');
+    if (input) input.value = '';
+  },
 };
 
 // [FIX] Expose to window for LP.call() resolution

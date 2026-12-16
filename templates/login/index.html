@@ -69,6 +69,15 @@
       transform: translateY(-4px);
       box-shadow: 0 12px 24px rgba(0, 0, 0, 0.2);
     }
+    .forgot-pwd-link {
+      color: var(--text-muted);
+      font-size: 12px;
+      text-decoration: none;
+      transition: color 0.2s;
+    }
+    .forgot-pwd-link:hover {
+      color: var(--accent-primary);
+    }
     .feature-icon {
       width: 44px;
       height: 44px;
@@ -216,7 +225,7 @@
             </button>
 
             <!-- Passkey Login Button -->
-            <button type="button" id="passkeyBtn" class="btn-lp btn-lp-ghost w-100 d-flex align-items-center justify-content-center mt-2" style="padding:9px; font-size:14px; border-radius:10px; border:1px solid rgba(255,255,255,0.12);" onclick="loginWithPasskey()">
+            <button type="button" id="passkeyBtn" class="btn-lp btn-lp-ghost w-100 d-flex align-items-center justify-content-center mt-2" style="padding:9px; font-size:14px; border-radius:10px; border:1px solid rgba(255,255,255,0.12);" data-lp-click="loginWithPasskey">
               <i class="bi bi-key-fill text-primary me-2"></i>
               <span id="passkeyBtnText">Sign In with Passkey</span>
               <span id="passkeySpinner" class="spinner-border spinner-border-sm ms-2" style="display:none;"></span>
@@ -226,22 +235,22 @@
             <div id="ssoButtons" class="mt-4" style="border-top:1px solid rgba(255,255,255,0.08);padding-top:16px;">
               <p id="ssoLabel" style="color:var(--text-muted);font-size:12px;text-align:center;margin-bottom:12px;">Or continue with</p>
               <div style="display:flex;gap:8px;">
-                <button type="button" id="ssoGoogleBtn" class="btn-lp btn-lp-ghost" style="display:none;flex:1;align-items:center;justify-content:center;gap:8px;padding:8px;font-size:13px;border-radius:10px;" onclick="window.location.href='/api/auth/sso/google/authorize'" data-provider="google">
+                <button type="button" id="ssoGoogleBtn" class="btn-lp btn-lp-ghost" style="display:none;flex:1;align-items:center;justify-content:center;gap:8px;padding:8px;font-size:13px;border-radius:10px;" data-lp-href="/api/auth/sso/google/authorize" data-provider="google">
                   <i class="bi bi-google" style="font-size:16px;"></i> Google
                 </button>
-                <button type="button" id="ssoGithubBtn" class="btn-lp btn-lp-ghost" style="display:none;flex:1;align-items:center;justify-content:center;gap:8px;padding:8px;font-size:13px;border-radius:10px;" onclick="window.location.href='/api/auth/sso/github/authorize'" data-provider="github">
+                <button type="button" id="ssoGithubBtn" class="btn-lp btn-lp-ghost" style="display:none;flex:1;align-items:center;justify-content:center;gap:8px;padding:8px;font-size:13px;border-radius:10px;" data-lp-href="/api/auth/sso/github/authorize" data-provider="github">
                   <i class="bi bi-github" style="font-size:16px;"></i> GitHub
                 </button>
               </div>
               <div style="text-align:center;margin-top:8px;">
-                <button type="button" id="ldapLoginBtn" class="btn-lp btn-lp-ghost btn-lp-sm" style="display:none;font-size:11px;color:var(--text-muted);" onclick="showLdapLogin()">
+                <button type="button" id="ldapLoginBtn" class="btn-lp btn-lp-ghost btn-lp-sm" style="display:none;font-size:11px;color:var(--text-muted);" data-lp-click="showLdapLogin">
                   <i class="bi bi-building me-1"></i> LDAP / Enterprise Login
                 </button>
               </div>
             </div>
 
             <div class="text-center mt-3">
-              <a href="#" data-bs-toggle="modal" data-bs-target="#forgotModal" style="color:var(--text-muted); font-size:12px; text-decoration:none; transition: color 0.2s;" onmouseover="this.style.color='var(--accent-primary)'" onmouseout="this.style.color='var(--text-muted)'">Forgot password / Reset Database?</a>
+              <a href="#" class="forgot-pwd-link" data-bs-toggle="modal" data-bs-target="#forgotModal">Forgot password / Reset Database?</a>
             </div>
           </form>
         </div>
@@ -361,6 +370,7 @@
       const modal = new bootstrap.Modal(document.getElementById('ldapModal'));
       modal.show();
     }
+    window.showLdapLogin = showLdapLogin;
 
     document.getElementById('ldapForm')?.addEventListener('submit', async function(e) {
       e.preventDefault();

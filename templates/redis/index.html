@@ -35,7 +35,7 @@
       </p>
     </div>
   </div>
-  <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="RedisPage.refresh()"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
+  <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="RedisPage.refresh"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
 </div>
 
 <!-- Status Cards -->
@@ -106,11 +106,11 @@
 <!-- Main Tabs -->
 <div class="lp-glass-card mb-4" style="padding:0;overflow:hidden;">
   <div style="display:flex;border-bottom:1px solid var(--glass-border);overflow-x:auto;background:rgba(0,0,0,0.1);">
-    <button class="rd-tab active" data-tab="dashboard" onclick="RedisPage.switchTab('dashboard')"><i class="bi bi-speedometer2 me-1"></i> Dashboard</button>
-    <button class="rd-tab" data-tab="keys" onclick="RedisPage.switchTab('keys')"><i class="bi bi-key me-1"></i> Keys</button>
-    <button class="rd-tab" data-tab="config" onclick="RedisPage.switchTab('config')"><i class="bi bi-gear me-1"></i> Config</button>
-    <button class="rd-tab" data-tab="clients" onclick="RedisPage.switchTab('clients')"><i class="bi bi-people me-1"></i> Clients</button>
-    <button class="rd-tab" data-tab="slowlog" onclick="RedisPage.switchTab('slowlog')"><i class="bi bi-clock-history me-1"></i> Slow Log</button>
+    <button class="rd-tab active" data-tab="dashboard" data-lp-click="RedisPage.switchTab" data-lp-arg="dashboard"><i class="bi bi-speedometer2 me-1"></i> Dashboard</button>
+    <button class="rd-tab" data-tab="keys" data-lp-click="RedisPage.switchTab" data-lp-arg="keys"><i class="bi bi-key me-1"></i> Keys</button>
+    <button class="rd-tab" data-tab="config" data-lp-click="RedisPage.switchTab" data-lp-arg="config"><i class="bi bi-gear me-1"></i> Config</button>
+    <button class="rd-tab" data-tab="clients" data-lp-click="RedisPage.switchTab" data-lp-arg="clients"><i class="bi bi-people me-1"></i> Clients</button>
+    <button class="rd-tab" data-tab="slowlog" data-lp-click="RedisPage.switchTab" data-lp-arg="slowlog"><i class="bi bi-clock-history me-1"></i> Slow Log</button>
   </div>
 
   <!-- Tab: Dashboard -->
@@ -162,10 +162,10 @@
           </table>
         </div>
         <div class="d-flex gap-2 mt-3 flex-wrap">
-          <button class="btn-lp btn-lp-primary btn-sm" onclick="RedisPage.triggerSave()"><i class="bi bi-save me-1"></i> SAVE</button>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="RedisPage.triggerBgsave()"><i class="bi bi-arrow-repeat me-1"></i> BGSAVE</button>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" onclick="RedisPage.triggerFlushDb()"><i class="bi bi-trash me-1"></i> FLUSHDB</button>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" onclick="RedisPage.triggerFlushAll()"><i class="bi bi-trash-fill me-1"></i> FLUSHALL</button>
+          <button class="btn-lp btn-lp-primary btn-sm" data-lp-click="RedisPage.triggerSave"><i class="bi bi-save me-1"></i> SAVE</button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="RedisPage.triggerBgsave"><i class="bi bi-arrow-repeat me-1"></i> BGSAVE</button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-click="RedisPage.triggerFlushDb"><i class="bi bi-trash me-1"></i> FLUSHDB</button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-click="RedisPage.triggerFlushAll"><i class="bi bi-trash-fill me-1"></i> FLUSHALL</button>
         </div>
       </div>
     </div>
@@ -183,10 +183,10 @@
         <div class="lp-form-group"><label class="lp-label">Pattern</label><input type="text" id="rdKeyPattern" class="lp-input font-mono" value="*" placeholder="e.g. user:*"></div>
       </div>
       <div class="col-12 col-md-2 d-flex align-items-end">
-        <button class="btn-lp btn-lp-primary w-100" onclick="RedisPage.scanKeys()"><i class="bi bi-search me-1"></i> Scan</button>
+        <button class="btn-lp btn-lp-primary w-100" data-lp-click="RedisPage.scanKeys"><i class="bi bi-search me-1"></i> Scan</button>
       </div>
       <div class="col-12 col-md-2 d-flex align-items-end">
-        <button class="btn-lp btn-lp-ghost w-100" onclick="RedisPage.refreshKeys()"><i class="bi bi-arrow-clockwise"></i></button>
+        <button class="btn-lp btn-lp-ghost w-100" data-lp-click="RedisPage.refreshKeys"><i class="bi bi-arrow-clockwise"></i></button>
       </div>
     </div>
     <div class="table-responsive">
@@ -199,7 +199,7 @@
       <div class="d-flex justify-content-between mb-2">
         <h6 style="font-size:13px;font-weight:600;color:var(--text-primary);margin:0;"><span id="rdDetailKeyName"></span> <span id="rdDetailKeyType" class="lp-badge lp-badge-info" style="font-size:9px;"></span></h6>
         <div class="d-flex gap-2">
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="RedisPage.closeKeyDetail()"><i class="bi bi-x-lg"></i></button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="RedisPage.closeKeyDetail"><i class="bi bi-x-lg"></i></button>
         </div>
       </div>
       <pre id="rdDetailValue" style="background:#0a0a0f;color:#00ff88;padding:12px;border-radius:8px;font-size:12px;font-family:monospace;max-height:300px;overflow-y:auto;white-space:pre-wrap;word-break:break-all;margin:0;"></pre>
@@ -212,7 +212,7 @@
       <h5 style="font-size:15px;font-weight:600;color:var(--text-primary);margin:0;"><i class="bi bi-gear text-primary me-1"></i> Redis Configuration</h5>
       <div class="d-flex gap-2">
         <input type="text" id="rdConfigFilter" class="lp-input font-mono" style="width:200px;height:32px;font-size:12px;" placeholder="Filter: *maxmem*" value="*">
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="RedisPage.loadConfig()"><i class="bi bi-search"></i></button>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="RedisPage.loadConfig"><i class="bi bi-search"></i></button>
       </div>
     </div>
     <div class="table-responsive" style="max-height:500px;overflow-y:auto;">
@@ -227,7 +227,7 @@
   <div id="tab-clients" class="rd-tab-content" style="padding:20px;">
     <div class="d-flex justify-content-between align-items-center mb-3">
       <h5 style="font-size:15px;font-weight:600;color:var(--text-primary);margin:0;"><i class="bi bi-people text-primary me-1"></i> Connected Clients</h5>
-      <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="RedisPage.loadClients()"><i class="bi bi-arrow-clockwise"></i></button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="RedisPage.loadClients"><i class="bi bi-arrow-clockwise"></i></button>
     </div>
     <div class="table-responsive">
       <table class="lp-table" style="font-size:12px;">
@@ -241,7 +241,7 @@
   <div id="tab-slowlog" class="rd-tab-content" style="padding:20px;">
     <div class="d-flex justify-content-between align-items-center mb-3">
       <h5 style="font-size:15px;font-weight:600;color:var(--text-primary);margin:0;"><i class="bi bi-clock-history text-primary me-1"></i> Slow Queries</h5>
-      <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="RedisPage.loadSlowLog()"><i class="bi bi-arrow-clockwise"></i></button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="RedisPage.loadSlowLog"><i class="bi bi-arrow-clockwise"></i></button>
     </div>
     <div class="table-responsive">
       <table class="lp-table" style="font-size:12px;">
@@ -269,7 +269,7 @@
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn-lp btn-lp-primary" onclick="RedisPage.setKeyTtl()"><i class="bi bi-check me-1"></i> Set TTL</button>
+        <button type="button" class="btn-lp btn-lp-primary" data-lp-click="RedisPage.setKeyTtl"><i class="bi bi-check me-1"></i> Set TTL</button>
       </div>
     </div>
   </div>

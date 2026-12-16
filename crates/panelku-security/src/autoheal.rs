@@ -8,7 +8,20 @@ use panelku_core::{guard::run_safe_command, response::ok, AppError};
 
 use crate::router::SecurityCtx;
 
-const MONITORED_SERVICES: &[&str] = &["nginx", "caddy", "apache2", "mariadb", "mysql", "postgresql", "redis-server", "docker", "fail2ban"];
+const MONITORED_SERVICES: &[&str] = &[
+    "nginx",
+    "caddy",
+    "apache2",
+    "httpd",
+    "mariadb",
+    "mysql",
+    "mysqld",
+    "postgresql",
+    "redis-server",
+    "redis",
+    "docker",
+    "fail2ban",
+];
 
 async fn record_incident(
     db: &sqlx::SqlitePool,
@@ -258,9 +271,20 @@ pub async fn heal_module(
     user.require_permission("autoheal", "manage")?;
     match body.module.as_str() {
         "disk" => {
-            let _ = run_safe_command("apt-get", &["clean"], 10_000).await;
+            let clean_cmd = panelku_core::distro::pkg_clean_cmd().await;
+            let _ = run_safe_command("bash", &["-c", &clean_cmd], 15_000).await;
             let _ = run_safe_command("journalctl", &["--vacuum-time=7d"], 10_000).await;
-            record_incident(&ctx.db, "Disk Auto-Heal", "disk_cleanup", "medium", "Cleaned APT cache and rotated journals", "High disk usage", "apt-get clean && journalctl --vacuum-time=7d", "resolved").await;
+            record_incident(
+                &ctx.db,
+                "Disk Auto-Heal",
+                "disk_cleanup",
+                "medium",
+                "Cleaned package manager cache and rotated journals",
+                "High disk usage",
+                &format!("{clean_cmd} && journalctl --vacuum-time=7d"),
+                "resolved",
+            )
+            .await;
             Ok(ok(json!({ "module": "disk", "healed": true }), "Disk cleanup completed"))
         }
         "memory" => {
@@ -283,9 +307,20 @@ pub async fn emergency_clean(
     State(ctx): State<SecurityCtx>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("autoheal", "manage")?;
-    let _ = run_safe_command("apt-get", &["clean"], 10_000).await;
+    let clean_cmd = panelku_core::distro::pkg_clean_cmd().await;
+    let _ = run_safe_command("bash", &["-c", &clean_cmd], 15_000).await;
     let _ = run_safe_command("journalctl", &["--vacuum-time=3d"], 10_000).await;
     let _ = run_safe_command("bash", &["-c", "rm -rf /tmp/panelku_* /tmp/*.tmp 2>/dev/null || true"], 5000).await;
-    record_incident(&ctx.db, "Emergency Disk Clean", "emergency_clean", "high", "Performed emergency cleanup of APT cache, logs, and temp files", "Emergency disk threshold", "apt-get clean && journalctl --vacuum-time=3d", "resolved").await;
+    record_incident(
+        &ctx.db,
+        "Emergency Disk Clean",
+        "emergency_clean",
+        "high",
+        "Performed emergency cleanup of package cache, logs, and temp files",
+        "Emergency disk threshold",
+        &format!("{clean_cmd} && journalctl --vacuum-time=3d"),
+        "resolved",
+    )
+    .await;
     Ok(ok(json!({ "cleaned": true }), "Emergency cleanup completed"))
 }

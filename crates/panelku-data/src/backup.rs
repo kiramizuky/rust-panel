@@ -458,12 +458,13 @@ pub async fn install_rclone(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("backup", "manage")?;
     let guard = ctx.locks.try_acquire_owned("rclone_install").map_err(AppError::Conflict)?;
+    let cmd = panelku_core::distro::pkg_install_cmd("rclone").await;
     let process_id = ctx
         .processes
         .spawn_command(
             "Install Rclone",
             "bash",
-            vec!["-c".into(), "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y rclone".into()],
+            vec!["-c".into(), cmd],
             Some(guard),
         )
         .await;

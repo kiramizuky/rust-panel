@@ -47,7 +47,7 @@
     </div>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
-    <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="NodeJSPage.refresh()" title="Refresh">
+    <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="NodeJSPage.refresh" title="Refresh">
       <i class="bi bi-arrow-clockwise"></i> Refresh
     </button>
   </div>
@@ -104,16 +104,16 @@
 <!-- Main Content Tabs -->
 <div class="lp-glass-card mb-4" style="padding:0;overflow:hidden;">
   <div style="display:flex;border-bottom:1px solid var(--glass-border);overflow-x:auto;background:rgba(0,0,0,0.1);">
-    <button class="nodejs-tab active" data-tab="versions" onclick="NodeJSPage.switchTab('versions')">
+    <button class="nodejs-tab active" data-tab="versions" data-lp-click="NodeJSPage.switchTab" data-lp-arg="versions">
       <i class="bi bi-list-stars me-1"></i> Versions
     </button>
-    <button class="nodejs-tab" data-tab="packages" onclick="NodeJSPage.switchTab('packages')">
+    <button class="nodejs-tab" data-tab="packages" data-lp-click="NodeJSPage.switchTab" data-lp-arg="packages">
       <i class="bi bi-box-seam me-1"></i> NPM Packages
     </button>
-    <button class="nodejs-tab" data-tab="pm2" onclick="NodeJSPage.switchTab('pm2')">
+    <button class="nodejs-tab" data-tab="pm2" data-lp-click="NodeJSPage.switchTab" data-lp-arg="pm2">
       <i class="bi bi-cpu me-1"></i> PM2 Processes
     </button>
-    <button class="nodejs-tab" data-tab="info" onclick="NodeJSPage.switchTab('info')">
+    <button class="nodejs-tab" data-tab="info" data-lp-click="NodeJSPage.switchTab" data-lp-arg="info">
       <i class="bi bi-info-circle me-1"></i> Environment Info
     </button>
   </div>
@@ -131,7 +131,7 @@
               NVM (Node Version Manager) is required to manage multiple Node.js versions.
               Click the button below to install it automatically.
             </p>
-            <button class="btn-lp btn-lp-primary btn-sm mt-2" onclick="NodeJSPage.installNvm()">
+            <button class="btn-lp btn-lp-primary btn-sm mt-2" data-lp-click="NodeJSPage.installNvm">
               <i class="bi bi-download me-1"></i> Install NVM
             </button>
           </div>
@@ -145,7 +145,7 @@
         <h5 style="font-size:15px;font-weight:600;color:var(--text-primary);margin:0;">
           <i class="bi bi-list-stars text-primary me-1"></i> Installed Versions
         </h5>
-        <button class="btn-lp btn-lp-primary btn-sm" onclick="NodeJSPage.showInstallModal()">
+        <button class="btn-lp btn-lp-primary btn-sm" data-lp-click="NodeJSPage.showInstallModal">
           <i class="bi bi-plus-lg me-1"></i> Install Version
         </button>
       </div>
@@ -163,7 +163,7 @@
         <h5 style="font-size:15px;font-weight:600;color:var(--text-primary);margin:0;">
           <i class="bi bi-cloud-download text-info me-1"></i> Available LTS Versions
         </h5>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="NodeJSPage.loadRemoteVersions()">
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="NodeJSPage.loadRemoteVersions">
           <i class="bi bi-arrow-clockwise me-1"></i> Refresh
         </button>
       </div>
@@ -183,10 +183,10 @@
         <i class="bi bi-box-seam text-primary me-1"></i> Global NPM Packages
       </h5>
       <div style="display:flex;gap:8px;">
-        <button class="btn-lp btn-lp-primary btn-sm" onclick="NodeJSPage.showPkgInstallModal()">
+        <button class="btn-lp btn-lp-primary btn-sm" data-lp-click="NodeJSPage.showPkgInstallModal">
           <i class="bi bi-plus-lg me-1"></i> Install Package
         </button>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="NodeJSPage.loadGlobalPackages()">
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="NodeJSPage.loadGlobalPackages">
           <i class="bi bi-arrow-clockwise"></i>
         </button>
       </div>
@@ -214,7 +214,7 @@
       <div class="alert" style="background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.15);border-radius:10px;padding:12px 16px;font-size:13px;">
         <i class="bi bi-info-circle me-2 text-warning"></i>
         PM2 is not installed globally. 
-        <button class="btn-lp btn-lp-primary btn-sm ms-2" onclick="NodeJSPage.installPm2()">
+        <button class="btn-lp btn-lp-primary btn-sm ms-2" data-lp-click="NodeJSPage.installPm2">
           <i class="bi bi-download me-1"></i> Install PM2
         </button>
       </div>
@@ -224,10 +224,10 @@
         <i class="bi bi-cpu text-success me-1"></i> Running Processes
       </h5>
       <div style="display:flex;gap:8px;">
-        <button class="btn-lp btn-lp-primary btn-sm" onclick="NodeJSPage.showPm2StartModal()">
+        <button class="btn-lp btn-lp-primary btn-sm" data-lp-click="NodeJSPage.showPm2StartModal">
           <i class="bi bi-play-fill me-1"></i> Start Process
         </button>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="NodeJSPage.loadPm2List()">
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="NodeJSPage.loadPm2List">
           <i class="bi bi-arrow-clockwise"></i>
         </button>
       </div>
@@ -320,7 +320,7 @@
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn-lp btn-lp-primary" onclick="NodeJSPage.installVersion()">
+        <button type="button" class="btn-lp btn-lp-primary" data-lp-click="NodeJSPage.installVersion">
           <i class="bi bi-download me-1"></i> Install
         </button>
       </div>
@@ -346,7 +346,7 @@
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn-lp btn-lp-primary" onclick="NodeJSPage.installGlobalPackage()">
+        <button type="button" class="btn-lp btn-lp-primary" data-lp-click="NodeJSPage.installGlobalPackage">
           <i class="bi bi-download me-1"></i> Install
         </button>
       </div>
@@ -384,7 +384,7 @@
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn-lp btn-lp-primary" onclick="NodeJSPage.pm2Start()">
+        <button type="button" class="btn-lp btn-lp-primary" data-lp-click="NodeJSPage.pm2Start">
           <i class="bi bi-play-fill me-1"></i> Start
         </button>
       </div>

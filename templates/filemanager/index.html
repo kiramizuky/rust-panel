@@ -10,19 +10,19 @@
     </div>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
-    <button class="btn-lp btn-lp-ghost" id="toggleViewBtn" onclick="FMPage.toggleView()" title="Toggle View"><i class="bi bi-grid"></i></button>
-    <button class="btn-lp btn-lp-primary" onclick="FMPage.createFile()"><i class="bi bi-file-earmark-plus"></i> New File</button>
-    <button class="btn-lp btn-lp-primary" onclick="FMPage.createFolder()"><i class="bi bi-folder-plus"></i> New Folder</button>
-    <button class="btn-lp btn-lp-primary" onclick="FMPage.showUploadModal()"><i class="bi bi-upload"></i> Upload</button>
-    <button class="btn-lp btn-lp-ghost text-info" onclick="FMPage.openTerminal()" title="Open Terminal at Current Path"><i class="bi bi-terminal-fill me-1"></i> Open Terminal</button>
+    <button class="btn-lp btn-lp-ghost" id="toggleViewBtn" data-lp-click="FMPage.toggleView" title="Toggle View"><i class="bi bi-grid"></i></button>
+    <button class="btn-lp btn-lp-primary" data-lp-click="FMPage.createFile"><i class="bi bi-file-earmark-plus"></i> New File</button>
+    <button class="btn-lp btn-lp-primary" data-lp-click="FMPage.createFolder"><i class="bi bi-folder-plus"></i> New Folder</button>
+    <button class="btn-lp btn-lp-primary" data-lp-click="FMPage.showUploadModal"><i class="bi bi-upload"></i> Upload</button>
+    <button class="btn-lp btn-lp-ghost text-info" data-lp-click="FMPage.openTerminal" title="Open Terminal at Current Path"><i class="bi bi-terminal-fill me-1"></i> Open Terminal</button>
   </div>
 </div>
 
 <!-- Toolbar -->
 <div class="lp-glass-card" style="padding:0;">
   <div class="lp-card-header" style="background:rgba(0,0,0,0.2); border-bottom:1px solid var(--glass-border); padding:10px 20px; display:flex; align-items:center; gap:10px;">
-    <button class="btn-lp btn-lp-ghost btn-lp-sm" id="upBtn" onclick="FMPage.goUp()" title="Go Up" disabled><i class="bi bi-arrow-up"></i></button>
-    <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FMPage.refresh()" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
+    <button class="btn-lp btn-lp-ghost btn-lp-sm" id="upBtn" data-lp-click="FMPage.goUp" title="Go Up" disabled><i class="bi bi-arrow-up"></i></button>
+    <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="FMPage.refresh" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
     
     <!-- Quick Bookmarks -->
     <div class="dropdown">
@@ -30,10 +30,10 @@
         <i class="bi bi-bookmark-star"></i>
       </button>
       <ul class="dropdown-menu dropdown-menu-dark" style="font-size:13px;">
-        <li><a class="dropdown-item" href="#" onclick="FMPage.navigate('/')"><i class="bi bi-hdd me-2"></i>Root (/)</a></li>
-        <li><a class="dropdown-item" href="#" onclick="FMPage.navigate('/var/log')"><i class="bi bi-card-text me-2"></i>/var/log</a></li>
-        <li><a class="dropdown-item" href="#" onclick="FMPage.navigate('/etc')"><i class="bi bi-gear me-2"></i>/etc</a></li>
-        <li><a class="dropdown-item" href="#" onclick="FMPage.navigate('/home')"><i class="bi bi-house me-2"></i>/home</a></li>
+        <li><button type="button" class="dropdown-item" data-lp-click="FMPage.navigate" data-lp-arg="/"><i class="bi bi-hdd me-2"></i>Root (/)</button></li>
+        <li><button type="button" class="dropdown-item" data-lp-click="FMPage.navigate" data-lp-arg="/var/log"><i class="bi bi-card-text me-2"></i>/var/log</button></li>
+        <li><button type="button" class="dropdown-item" data-lp-click="FMPage.navigate" data-lp-arg="/etc"><i class="bi bi-gear me-2"></i>/etc</button></li>
+        <li><button type="button" class="dropdown-item" data-lp-click="FMPage.navigate" data-lp-arg="/home"><i class="bi bi-house me-2"></i>/home</button></li>
       </ul>
     </div>
 
@@ -42,27 +42,27 @@
       <div id="fmBreadcrumbs" style="display:flex; gap:4px; font-size:11px; overflow-x:auto; padding-bottom:2px; color:var(--text-muted); font-family:monospace; white-space:nowrap; scrollbar-width:none;">
         <!-- Breadcrumbs injected by JS -->
       </div>
-      <input type="text" id="currentPath" class="lp-input font-mono" style="padding:4px 8px; margin:0; font-size:12px; height:28px;" onkeypress="if(event.key==='Enter') FMPage.navigate(this.value)" placeholder="/">
+      <input type="text" id="currentPath" class="lp-input font-mono" style="padding:4px 8px; margin:0; font-size:12px; height:28px;" data-lp-enter="FMPage.navigate" data-lp-pass-value placeholder="/">
     </div>
     
     <!-- Search Bar -->
     <div class="input-group" style="width: 200px;">
       <span class="input-group-text" style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-right:none; font-size:12px;"><i class="bi bi-search"></i></span>
-      <input type="text" id="fmSearchInput" class="lp-input" style="height:32px; font-size:12px; border-left:none;" placeholder="Search files..." onkeypress="if(event.key==='Enter') FMPage.searchFiles(this.value)">
+      <input type="text" id="fmSearchInput" class="lp-input" style="height:32px; font-size:12px; border-left:none;" placeholder="Search files..." data-lp-enter="FMPage.searchFiles" data-lp-pass-value>
     </div>
 
-    <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" onclick="FMPage.openTerminal()" title="Open Terminal Here"><i class="bi bi-terminal-fill me-1"></i> Terminal</button>
+    <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="FMPage.openTerminal" title="Open Terminal Here"><i class="bi bi-terminal-fill me-1"></i> Terminal</button>
   </div>
 
   <!-- Bulk Actions Bar -->
   <div id="fmBulkBar" style="display:none; background: rgba(59,130,246,0.3); border-bottom:1px solid rgba(59,130,246,0.4); padding:8px 20px; align-items:center; gap:12px;">
     <span class="text-white font-mono" style="font-size:12px; font-weight:600;"><i class="bi bi-check2-all me-1"></i> <span id="bulkSelectedCount">0</span> selected</span>
     <div style="flex:1; display:flex; gap:8px; justify-content:flex-end;">
-      <button class="btn-lp btn-lp-ghost btn-lp-sm text-warning" id="fmBulkExtractBtn" onclick="FMPage.bulkExtract()" style="display:none;"><i class="bi bi-box-arrow-up-right me-1"></i> Extract</button>
-      <button class="btn-lp btn-lp-ghost btn-lp-sm text-white" onclick="FMPage.bulkCompress()"><i class="bi bi-file-zip-fill me-1"></i> Compress</button>
-      <button class="btn-lp btn-lp-ghost btn-lp-sm text-white" onclick="FMPage.bulkDownload()"><i class="bi bi-download me-1"></i> Download</button>
-      <button class="btn-lp btn-lp-ghost btn-lp-sm text-white" onclick="FMPage.bulkChmod()"><i class="bi bi-key-fill me-1"></i> Permission</button>
-      <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" onclick="FMPage.bulkDelete()"><i class="bi bi-trash3-fill me-1"></i> Delete</button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm text-warning" id="fmBulkExtractBtn" data-lp-click="FMPage.bulkExtract" style="display:none;"><i class="bi bi-box-arrow-up-right me-1"></i> Extract</button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm text-white" data-lp-click="FMPage.bulkCompress"><i class="bi bi-file-zip-fill me-1"></i> Compress</button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm text-white" data-lp-click="FMPage.bulkDownload"><i class="bi bi-download me-1"></i> Download</button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm text-white" data-lp-click="FMPage.bulkChmod"><i class="bi bi-key-fill me-1"></i> Permission</button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-click="FMPage.bulkDelete"><i class="bi bi-trash3-fill me-1"></i> Delete</button>
     </div>
   </div>
 
@@ -80,7 +80,7 @@
 <div id="fmSplitView" class="fm-split-container" style="display:none;">
   <!-- Toolbar -->
   <div class="fm-split-toolbar">
-    <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FM.closeSplitView()" title="Back to Grid View">
+    <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="FM.closeSplitView" title="Back to Grid View">
       <i class="bi bi-arrow-left me-1"></i> Back
     </button>
     <div class="fm-split-tabs" id="fmSplitTabs"></div>
@@ -93,10 +93,10 @@
         <i class="bi bi-diagram-2"></i>
         <span id="fmTreeTitle" class="font-mono fw-semibold">Explorer</span>
         <div class="ms-auto fm-tree-actions">
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FM.refreshTree()" title="Refresh Tree" style="padding:2px 6px;">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="FM.refreshTree" title="Refresh Tree" style="padding:2px 6px;">
             <i class="bi bi-arrow-clockwise"></i>
           </button>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FM.goTreeUp()" title="Go Up" style="padding:2px 6px;">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="FM.goTreeUp" title="Go Up" style="padding:2px 6px;">
             <i class="bi bi-arrow-up-short"></i>
           </button>
         </div>
@@ -106,9 +106,9 @@
         <i class="bi bi-search fm-tree-search-icon"></i>
         <input type="text" class="lp-input" id="fmTreeFilterInput"
           placeholder="Filter files..."
-          oninput="FM.filterTree(this.value)"
+          data-lp-input="FM.filterTree" data-lp-pass-value
           style="font-size:11px; padding:5px 8px 5px 28px; margin:0; border:none; background:rgba(0,0,0,0.35); border-radius:0; width:100%;">
-        <button class="fm-tree-search-clear" id="fmTreeFilterClear" onclick="FM.clearTreeFilter()" style="display:none;">
+        <button class="fm-tree-search-clear" id="fmTreeFilterClear" data-lp-click="FM.clearTreeFilter" style="display:none;">
           <i class="bi bi-x-lg"></i>
         </button>
       </div>
@@ -131,16 +131,16 @@
         <span id="fmEditorPath" class="font-mono">No file selected</span>
         <span id="fmEditorUnsaved" class="fm-unsaved-badge" style="display:none;">● unsaved</span>
         <div class="ms-auto d-flex align-items-center gap-1">
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FM.openSearchBar(false)" title="Find in file (Ctrl+F)" style="padding:2px 8px; font-size:12px;">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="FM.openSearchBar" title="Find in file (Ctrl+F)" style="padding:2px 8px; font-size:12px;">
             <i class="bi bi-search me-1"></i>Find
           </button>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FM.openSearchBar(true)" title="Replace in file (Ctrl+H)" style="padding:2px 8px; font-size:12px;">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="FM.openSearchBar" data-lp-arg="true" title="Replace in file (Ctrl+H)" style="padding:2px 8px; font-size:12px;">
             <i class="bi bi-arrow-left-right me-1"></i>Replace
           </button>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FM.jumpToLinePrompt()" title="Jump to Line (Ctrl+G)" style="padding:2px 8px; font-size:12px;">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="FM.jumpToLinePrompt" title="Jump to Line (Ctrl+G)" style="padding:2px 8px; font-size:12px;">
             <i class="bi bi-arrow-return-right me-1"></i>Go to Line
           </button>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" id="fmThemeToggle" onclick="FM.toggleEditorTheme()" title="Toggle Editor Theme" style="padding:2px 8px; font-size:13px;">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" id="fmThemeToggle" data-lp-click="FM.toggleEditorTheme" title="Toggle Editor Theme" style="padding:2px 8px; font-size:13px;">
             <i class="bi bi-sun-fill" id="fmThemeIcon"></i>
           </button>
         </div>
@@ -149,26 +149,26 @@
       <!-- Modern Find & Replace Bar -->
       <div id="fmSearchBar" class="fm-search-bar" style="display: none;">
         <div class="fm-search-row">
-          <button class="fm-search-toggle-btn" id="fmSearchToggleReplace" onclick="FM.toggleReplaceMode()" title="Toggle Replace (Ctrl+H)">
+          <button class="fm-search-toggle-btn" id="fmSearchToggleReplace" data-lp-click="FM.toggleReplaceMode" title="Toggle Replace (Ctrl+H)">
             <i class="bi bi-chevron-right" id="fmSearchToggleReplaceIcon"></i>
           </button>
           <div class="fm-search-input-wrap">
             <input type="text" id="fmFindInput" class="fm-search-input" placeholder="Find (Ctrl+F)..." autocomplete="off" spellcheck="false">
             <div class="fm-search-options">
-              <button class="fm-search-opt-btn" id="fmOptCase" onclick="FM.toggleSearchOption('case')" title="Match Case (Alt+C)">Aa</button>
-              <button class="fm-search-opt-btn" id="fmOptWord" onclick="FM.toggleSearchOption('word')" title="Match Whole Word (Alt+W)">\b</button>
-              <button class="fm-search-opt-btn" id="fmOptRegex" onclick="FM.toggleSearchOption('regex')" title="Use Regular Expression (Alt+R)">.*</button>
+              <button class="fm-search-opt-btn" id="fmOptCase" data-lp-click="FM.toggleSearchOption" data-lp-arg="case" title="Match Case (Alt+C)">Aa</button>
+              <button class="fm-search-opt-btn" id="fmOptWord" data-lp-click="FM.toggleSearchOption" data-lp-arg="word" title="Match Whole Word (Alt+W)">\b</button>
+              <button class="fm-search-opt-btn" id="fmOptRegex" data-lp-click="FM.toggleSearchOption" data-lp-arg="regex" title="Use Regular Expression (Alt+R)">.*</button>
             </div>
           </div>
           <span class="fm-search-count" id="fmSearchCount">No results</span>
           <div class="fm-search-nav-btns">
-            <button class="fm-search-action-btn" onclick="FM.findPrev()" title="Previous Match (Shift+Enter / Shift+F3)">
+            <button class="fm-search-action-btn" data-lp-click="FM.findPrev" title="Previous Match (Shift+Enter / Shift+F3)">
               <i class="bi bi-arrow-up"></i>
             </button>
-            <button class="fm-search-action-btn" onclick="FM.findNext()" title="Next Match (Enter / F3)">
+            <button class="fm-search-action-btn" data-lp-click="FM.findNext" title="Next Match (Enter / F3)">
               <i class="bi bi-arrow-down"></i>
             </button>
-            <button class="fm-search-action-btn" onclick="FM.closeSearchBar()" title="Close (Esc)">
+            <button class="fm-search-action-btn" data-lp-click="FM.closeSearchBar" title="Close (Esc)">
               <i class="bi bi-x-lg"></i>
             </button>
           </div>
@@ -179,8 +179,8 @@
             <input type="text" id="fmReplaceInput" class="fm-search-input" placeholder="Replace (Ctrl+H)..." autocomplete="off" spellcheck="false">
           </div>
           <div class="fm-replace-actions">
-            <button class="btn-lp btn-lp-ghost btn-lp-sm py-0 px-2" style="font-size: 11px; height: 26px;" onclick="FM.replaceCurrent()" title="Replace current match">Replace</button>
-            <button class="btn-lp btn-lp-ghost btn-lp-sm py-0 px-2" style="font-size: 11px; height: 26px;" onclick="FM.replaceAll()" title="Replace all occurrences (Ctrl+Alt+Enter)">Replace All</button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm py-0 px-2" style="font-size: 11px; height: 26px;" data-lp-click="FM.replaceCurrent" title="Replace current match">Replace</button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm py-0 px-2" style="font-size: 11px; height: 26px;" data-lp-click="FM.replaceAll" title="Replace all occurrences (Ctrl+Alt+Enter)">Replace All</button>
           </div>
         </div>
       </div>
@@ -192,18 +192,18 @@
         <div class="fm-preview-container" id="fmPreviewContainer">
           <!-- Zoom Controls Toolbar -->
           <div class="fm-zoom-toolbar" id="fmZoomToolbar">
-            <button class="fm-zoom-btn" onclick="FM.zoomOut()" title="Zoom Out" id="fmZoomOut">
+            <button class="fm-zoom-btn" data-lp-click="FM.zoomOut" title="Zoom Out" id="fmZoomOut">
               <i class="bi bi-zoom-out"></i>
             </button>
-            <button class="fm-zoom-btn fm-zoom-level" id="fmZoomLevel" onclick="FM.zoomReset()" title="Reset to 100% (Ctrl+0)">100%</button>
-            <button class="fm-zoom-btn" onclick="FM.zoomIn()" title="Zoom In" id="fmZoomIn">
+            <button class="fm-zoom-btn fm-zoom-level" id="fmZoomLevel" data-lp-click="FM.zoomReset" title="Reset to 100% (Ctrl+0)">100%</button>
+            <button class="fm-zoom-btn" data-lp-click="FM.zoomIn" title="Zoom In" id="fmZoomIn">
               <i class="bi bi-zoom-in"></i>
             </button>
             <span class="fm-zoom-separator"></span>
-            <button class="fm-zoom-btn" onclick="FM.zoomFitWidth()" title="Fit to Width" id="fmZoomFitWidth">
+            <button class="fm-zoom-btn" data-lp-click="FM.zoomFitWidth" title="Fit to Width" id="fmZoomFitWidth">
               <i class="bi bi-arrows-angle-expand"></i>
             </button>
-            <button class="fm-zoom-btn" onclick="FM.zoomFitPage()" title="Fit to Page" id="fmZoomFitPage">
+            <button class="fm-zoom-btn" data-lp-click="FM.zoomFitPage" title="Fit to Page" id="fmZoomFitPage">
               <i class="bi bi-arrows-fullscreen"></i>
             </button>
           </div>
@@ -222,7 +222,7 @@
             <kbd style="background:rgba(255,255,255,0.14); color:var(--text-secondary); font-size:10px; padding:2px 5px; border-radius:3px; margin-left:4px;">Ctrl+G</kbd> Line
             <kbd style="background:rgba(255,255,255,0.14); color:var(--text-secondary); font-size:10px; padding:2px 5px; border-radius:3px; margin-left:4px;">Ctrl+S</kbd> Save
           </small>
-          <button class="btn-lp btn-lp-primary btn-lp-sm" id="fmEditorSaveBtn" onclick="FM.saveSplitEditor()">
+          <button class="btn-lp btn-lp-primary btn-lp-sm" id="fmEditorSaveBtn" data-lp-click="FM.saveSplitEditor">
             <i class="bi bi-floppy me-1"></i> Save
           </button>
         </div>
@@ -233,18 +233,18 @@
 
 <!-- Context Menu -->
 <div id="fmContextMenu" style="display:none; position:fixed; background:var(--bg-secondary); border:1px solid var(--glass-border); border-radius:8px; min-width:170px; z-index:9000; box-shadow:0 8px 24px rgba(0,0,0,0.4); padding:4px 0;">
-  <div class="fm-ctx-item" onclick="FMPage.openSelected()"><i class="bi bi-folder2-open"></i> Open</div>
-  <div class="fm-ctx-item text-warning" id="fmCtxExtract" onclick="FMPage.extractSelected()" style="display:none;"><i class="bi bi-box-arrow-up-right"></i> Extract / Unzip</div>
-  <div class="fm-ctx-item" onclick="FMPage.zipSelected()"><i class="bi bi-file-zip"></i> Compress (ZIP)</div>
-  <div class="fm-ctx-item" onclick="FMPage.renameSelected()"><i class="bi bi-pencil"></i> Rename</div>
-  <div class="fm-ctx-item" onclick="FMPage.copySelected()"><i class="bi bi-clipboard"></i> Copy</div>
-  <div class="fm-ctx-item" onclick="FMPage.moveSelected()"><i class="bi bi-scissors"></i> Cut</div>
-  <div class="fm-ctx-item" id="fmCtxPaste" onclick="FMPage.pasteItem()" style="display:none;"><i class="bi bi-clipboard-check"></i> Paste</div>
-  <div class="fm-ctx-item" onclick="FMPage.downloadSelected()"><i class="bi bi-download"></i> Download</div>
-  <div class="fm-ctx-item text-info" onclick="FMPage.openTerminal()"><i class="bi bi-terminal"></i> Open Terminal Here</div>
+  <div class="fm-ctx-item" data-lp-click="FMPage.openSelected"><i class="bi bi-folder2-open"></i> Open</div>
+  <div class="fm-ctx-item text-warning" id="fmCtxExtract" data-lp-click="FMPage.extractSelected" style="display:none;"><i class="bi bi-box-arrow-up-right"></i> Extract / Unzip</div>
+  <div class="fm-ctx-item" data-lp-click="FMPage.zipSelected"><i class="bi bi-file-zip"></i> Compress (ZIP)</div>
+  <div class="fm-ctx-item" data-lp-click="FMPage.renameSelected"><i class="bi bi-pencil"></i> Rename</div>
+  <div class="fm-ctx-item" data-lp-click="FMPage.copySelected"><i class="bi bi-clipboard"></i> Copy</div>
+  <div class="fm-ctx-item" data-lp-click="FMPage.moveSelected"><i class="bi bi-scissors"></i> Cut</div>
+  <div class="fm-ctx-item" id="fmCtxPaste" data-lp-click="FMPage.pasteItem" style="display:none;"><i class="bi bi-clipboard-check"></i> Paste</div>
+  <div class="fm-ctx-item" data-lp-click="FMPage.downloadSelected"><i class="bi bi-download"></i> Download</div>
+  <div class="fm-ctx-item text-info" data-lp-click="FMPage.openTerminal"><i class="bi bi-terminal"></i> Open Terminal Here</div>
   <hr style="margin:4px 0; border-color:var(--glass-border)">
-  <div class="fm-ctx-item text-primary" onclick="FMPage.showProperties()"><i class="bi bi-info-circle"></i> Properties</div>
-  <div class="fm-ctx-item text-danger" onclick="FMPage.deleteSelected()"><i class="bi bi-trash"></i> Delete</div>
+  <div class="fm-ctx-item text-primary" data-lp-click="FMPage.showProperties"><i class="bi bi-info-circle"></i> Properties</div>
+  <div class="fm-ctx-item text-danger" data-lp-click="FMPage.deleteSelected"><i class="bi bi-trash"></i> Delete</div>
 </div>
 
 <!-- File Properties / Details Modal -->
@@ -296,7 +296,7 @@
         </table>
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:12px 20px;">
-        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" onclick="FMPage.copyPropPath()"><i class="bi bi-clipboard me-1"></i> Copy Path</button>
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="FMPage.copyPropPath"><i class="bi bi-clipboard me-1"></i> Copy Path</button>
         <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-bs-dismiss="modal">Close</button>
       </div>
     </div>
@@ -324,11 +324,11 @@
       <div class="modal-body" style="padding: 20px;">
         
         <!-- Drag & Drop Zone inside Modal -->
-        <div id="modalDragZone" style="border: 2px dashed rgba(255,255,255,0.25); border-radius: 10px; padding: 30px 20px; text-align: center; background: rgba(0,0,0,0.3); cursor: pointer; transition: all 0.2s;" onmouseover="this.style.borderColor='var(--accent-primary)'; this.style.background='rgba(59,130,246,0.15)';" onmouseout="this.style.borderColor='rgba(255,255,255,0.25)'; this.style.background='rgba(0,0,0,0.3)';" onclick="document.getElementById('modalFileInput').click()">
+        <div id="modalDragZone" style="border: 2px dashed rgba(255,255,255,0.25); border-radius: 10px; padding: 30px 20px; text-align: center; background: rgba(0,0,0,0.3); cursor: pointer; transition: all 0.2s;" data-lp-trigger-click="modalFileInput">
           <i class="bi bi-cloud-arrow-up-fill text-muted" style="font-size: 40px; display: block; margin-bottom: 12px; transition: color 0.2s;"></i>
           <span class="text-white" style="font-size: 13.5px; font-weight: 600; display: block;">Drag & Drop files here</span>
           <span style="font-size: 11.5px; color: var(--text-muted); display: block; margin-top: 4px;">or click to browse local files</span>
-          <input type="file" id="modalFileInput" style="display:none;" multiple onchange="FMPage.handleSelectedUploads(this.files)">
+          <input type="file" id="modalFileInput" style="display:none;" multiple data-lp-change="FMPage.handleSelectedUploads" data-lp-pass-files>
         </div>
 
         <!-- Files list preview -->
@@ -339,7 +339,7 @@
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1); padding:15px 20px;">
         <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
-        <button type="button" id="btnStartUpload" class="btn-lp btn-lp-primary btn-lp-sm" onclick="FMPage.startSelectedUploads()" disabled><i class="bi bi-upload me-1"></i> Start Upload</button>
+        <button type="button" id="btnStartUpload" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="FMPage.startSelectedUploads" disabled><i class="bi bi-upload me-1"></i> Start Upload</button>
       </div>
     </div>
   </div>
@@ -364,20 +364,21 @@
         <div class="mb-3">
           <label for="extractDestPath" class="form-label text-muted" style="font-size:12px;">Extract to Directory</label>
           <div class="input-group">
-            <input type="text" class="lp-input font-mono" id="extractDestPath" placeholder="/" style="width:100%; border-radius:6px;" onkeypress="if(event.key==='Enter') FMPage.confirmExtract()">
+            <input type="text" class="lp-input font-mono" id="extractDestPath" placeholder="/" style="width:100%; border-radius:6px;" data-lp-enter="FMPage.confirmExtract">
           </div>
           <small class="text-muted" style="font-size:11px; display:block; margin-top:4px;">Files will be extracted into this directory location.</small>
         </div>
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1); padding:15px 20px;">
         <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" id="btnStartExtract" class="btn-lp btn-lp-primary btn-lp-sm" onclick="FMPage.confirmExtract()"><i class="bi bi-box-arrow-up-right me-1"></i> Extract</button>
+        <button type="button" id="btnStartExtract" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="FMPage.confirmExtract"><i class="bi bi-box-arrow-up-right me-1"></i> Extract</button>
       </div>
     </div>
   </div>
 </div>
 
 <style>
+  #modalDragZone:hover { border-color:var(--accent-primary) !important; background:rgba(59,130,246,0.15) !important; }
   #dropOverlay { display:none; }
   #dropOverlay.visible { display:flex !important; }
   .fm-item {

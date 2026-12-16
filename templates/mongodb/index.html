@@ -38,7 +38,7 @@
       </p>
     </div>
   </div>
-  <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="MongoDBPage.refresh()"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
+  <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="MongoDBPage.refresh"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
 </div>
 
 <!-- Status Cards -->
@@ -99,7 +99,7 @@
         <p style="margin:6px 0 0 0;font-size:13px;color:var(--text-muted);">
           Install MongoDB server and mongosh client to manage databases via this panel.
         </p>
-        <button class="btn-lp btn-lp-primary btn-sm mt-2" onclick="MongoDBPage.installMongo()">
+        <button class="btn-lp btn-lp-primary btn-sm mt-2" data-lp-click="MongoDBPage.installMongo">
           <i class="bi bi-download me-1"></i> Install MongoDB
         </button>
       </div>
@@ -110,11 +110,11 @@
 <!-- Main Tabs -->
 <div class="lp-glass-card mb-4" style="padding:0;overflow:hidden;">
   <div style="display:flex;border-bottom:1px solid var(--glass-border);overflow-x:auto;background:rgba(0,0,0,0.1);">
-    <button class="mdb-tab active" data-tab="overview" onclick="MongoDBPage.switchTab('overview')"><i class="bi bi-speedometer2 me-1"></i> Overview</button>
-    <button class="mdb-tab" data-tab="databases" onclick="MongoDBPage.switchTab('databases')"><i class="bi bi-database me-1"></i> Databases</button>
-    <button class="mdb-tab" data-tab="users" onclick="MongoDBPage.switchTab('users')"><i class="bi bi-people me-1"></i> Users</button>
-    <button class="mdb-tab" data-tab="query" onclick="MongoDBPage.switchTab('query')"><i class="bi bi-terminal me-1"></i> Query Console</button>
-    <button class="mdb-tab" data-tab="backup" onclick="MongoDBPage.switchTab('backup')"><i class="bi bi-cloud-arrow-up me-1"></i> Backup</button>
+    <button class="mdb-tab active" data-tab="overview" data-lp-click="MongoDBPage.switchTab" data-lp-arg="overview"><i class="bi bi-speedometer2 me-1"></i> Overview</button>
+    <button class="mdb-tab" data-tab="databases" data-lp-click="MongoDBPage.switchTab" data-lp-arg="databases"><i class="bi bi-database me-1"></i> Databases</button>
+    <button class="mdb-tab" data-tab="users" data-lp-click="MongoDBPage.switchTab" data-lp-arg="users"><i class="bi bi-people me-1"></i> Users</button>
+    <button class="mdb-tab" data-tab="query" data-lp-click="MongoDBPage.switchTab" data-lp-arg="query"><i class="bi bi-terminal me-1"></i> Query Console</button>
+    <button class="mdb-tab" data-tab="backup" data-lp-click="MongoDBPage.switchTab" data-lp-arg="backup"><i class="bi bi-cloud-arrow-up me-1"></i> Backup</button>
   </div>
 
   <!-- Tab: Overview -->
@@ -149,7 +149,7 @@
   <div id="tab-databases" class="mdb-tab-content" style="padding:20px;">
     <div class="d-flex justify-content-between align-items-center mb-3">
       <h5 style="font-size:15px;font-weight:600;color:var(--text-primary);margin:0;"><i class="bi bi-database text-primary me-1"></i> Databases</h5>
-      <button class="btn-lp btn-lp-primary btn-sm" onclick="MongoDBPage.showCreateDb()"><i class="bi bi-plus-lg me-1"></i> Create Database</button>
+      <button class="btn-lp btn-lp-primary btn-sm" data-lp-click="MongoDBPage.showCreateDb"><i class="bi bi-plus-lg me-1"></i> Create Database</button>
     </div>
     <div id="mdbDatabaseList" style="display:flex;flex-direction:column;gap:8px;">
       <div style="padding:20px;text-align:center;color:var(--text-muted);"><div class="spinner-border spinner-border-sm text-primary me-2"></div> Loading...</div>
@@ -162,7 +162,7 @@
         <h5 style="font-size:15px;font-weight:600;color:var(--text-primary);margin:0;">
           <i class="bi bi-collection text-info me-1"></i> Collections: <span id="mdbCurrentDbName" style="font-family:monospace;"></span>
         </h5>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="MongoDBPage.backToDatabases()"><i class="bi bi-arrow-left me-1"></i> Back</button>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="MongoDBPage.backToDatabases"><i class="bi bi-arrow-left me-1"></i> Back</button>
       </div>
       <div id="mdbCollectionList" style="display:flex;flex-direction:column;gap:6px;">
         <div style="padding:15px;text-align:center;color:var(--text-muted);font-size:13px;">Select a database to view collections.</div>
@@ -174,7 +174,7 @@
   <div id="tab-users" class="mdb-tab-content" style="padding:20px;">
     <div class="d-flex justify-content-between align-items-center mb-3">
       <h5 style="font-size:15px;font-weight:600;color:var(--text-primary);margin:0;"><i class="bi bi-people text-primary me-1"></i> MongoDB Users</h5>
-      <button class="btn-lp btn-lp-primary btn-sm" onclick="MongoDBPage.showCreateUser()"><i class="bi bi-plus-lg me-1"></i> Create User</button>
+      <button class="btn-lp btn-lp-primary btn-sm" data-lp-click="MongoDBPage.showCreateUser"><i class="bi bi-plus-lg me-1"></i> Create User</button>
     </div>
     <div class="table-responsive">
       <table class="lp-table">
@@ -197,8 +197,8 @@
         <textarea id="mdbQueryInput" class="lp-input font-mono" rows="4" placeholder='db.users.find({}).limit(10).toArray()' style="font-size:12px;resize:vertical;"></textarea>
         <small style="font-size:11px;color:var(--text-muted);">Run any MongoDB JavaScript expression on the selected database.</small>
       </div>
-      <button class="btn-lp btn-lp-primary" onclick="MongoDBPage.runQuery()"><i class="bi bi-play-fill me-1"></i> Run Query</button>
-      <button class="btn-lp btn-lp-ghost btn-lp-sm ms-2" onclick="document.getElementById('mdbQueryResult').textContent='';document.getElementById('mdbQueryInput').value=''">Clear</button>
+      <button class="btn-lp btn-lp-primary" data-lp-click="MongoDBPage.runQuery"><i class="bi bi-play-fill me-1"></i> Run Query</button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm ms-2" data-lp-click="MongoDBPage.clearQuery">Clear</button>
     </div>
     <div id="mdbQueryResult" style="display:none;margin-top:15px;">
       <h6 style="font-size:12px;font-weight:600;color:var(--text-muted);margin-bottom:8px;">Result</h6>
@@ -216,7 +216,7 @@
             <label class="lp-label">Database (leave empty for all)</label>
             <select id="mdbBackupDb" class="lp-input"><option value="">All databases</option></select>
           </div>
-          <button class="btn-lp btn-lp-primary" onclick="MongoDBPage.runBackup()"><i class="bi bi-cloud-arrow-up me-1"></i> Run mongodump</button>
+          <button class="btn-lp btn-lp-primary" data-lp-click="MongoDBPage.runBackup"><i class="bi bi-cloud-arrow-up me-1"></i> Run mongodump</button>
         </div>
       </div>
       <div class="col-12 col-md-6">
@@ -230,7 +230,7 @@
             <label class="lp-label">Database Name (optional, leave empty for all)</label>
             <input type="text" id="mdbRestoreDb" class="lp-input" placeholder="my_database">
           </div>
-          <button class="btn-lp btn-lp-primary" onclick="MongoDBPage.runRestore()"><i class="bi bi-cloud-arrow-down me-1"></i> Run mongorestore</button>
+          <button class="btn-lp btn-lp-primary" data-lp-click="MongoDBPage.runRestore"><i class="bi bi-cloud-arrow-down me-1"></i> Run mongorestore</button>
         </div>
       </div>
     </div>
@@ -253,7 +253,7 @@
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn-lp btn-lp-primary" onclick="MongoDBPage.createDatabase()"><i class="bi bi-plus-circle me-1"></i> Create</button>
+        <button type="button" class="btn-lp btn-lp-primary" data-lp-click="MongoDBPage.createDatabase"><i class="bi bi-plus-circle me-1"></i> Create</button>
       </div>
     </div>
   </div>
@@ -284,7 +284,7 @@
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn-lp btn-lp-primary" onclick="MongoDBPage.createUser()"><i class="bi bi-person-plus me-1"></i> Create</button>
+        <button type="button" class="btn-lp btn-lp-primary" data-lp-click="MongoDBPage.createUser"><i class="bi bi-person-plus me-1"></i> Create</button>
       </div>
     </div>
   </div>

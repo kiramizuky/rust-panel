@@ -729,12 +729,14 @@ pub async fn compose_proxy(
         "server {{\n    listen 80;\n    server_name {domain};\n    location / {{\n        proxy_pass http://127.0.0.1:{};\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n    }}\n}}\n",
         body.port
     );
-    let path = format!("/etc/nginx/sites-available/{domain}.conf");
+    let (path, enabled_opt) = panelku_core::distro::nginx_vhost_paths(&domain);
     tokio::fs::write(&path, conf.as_bytes())
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?;
-    let _ = run_safe_command("ln", &["-sf", &path, &format!("/etc/nginx/sites-enabled/{domain}.conf")], 3000).await;
+    if let Some(enabled_path) = enabled_opt {
+        let _ = run_safe_command("ln", &["-sf", &path, &enabled_path], 3000).await;
+    }
     let _ = run_safe_command("nginx", &["-t"], 5000).await;
-    let _ = run_safe_command("systemctl", &["reload", "nginx"], 5000).await;
+    let _ = panelku_core::distro::service_control("nginx", "reload").await;
     Ok(ok(json!({ "domain": domain, "port": body.port }), "Reverse proxy configured"))
 }

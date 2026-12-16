@@ -99,15 +99,15 @@ pub async fn install_redis(
         .locks
         .try_acquire_owned("redis:install")
         .map_err(AppError::Conflict)?;
+    let install_cmd = panelku_core::distro::pkg_install_cmd("redis").await;
+    let svc_name = panelku_core::distro::resolve_service_name("redis").await;
+    let full_cmd = format!("{install_cmd} && (systemctl enable --now {svc_name} || rc-service {svc_name} start || true)");
     let process_id = ctx
         .processes
         .spawn_command(
             "Install Redis Server",
             "bash",
-            vec![
-                "-c".into(),
-                "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y redis-server && systemctl enable --now redis-server".into(),
-            ],
+            vec!["-c".into(), full_cmd],
             Some(guard),
         )
         .await;

@@ -22,8 +22,7 @@ struct PluginDef {
     name: &'static str,
     category: &'static str,
     binary: &'static str,
-    install_cmd: &'static str,
-    uninstall_cmd: &'static str,
+    logical_pkg: &'static str,
 }
 
 const CATALOG: &[PluginDef] = &[
@@ -32,80 +31,70 @@ const CATALOG: &[PluginDef] = &[
         name: "Docker Engine & Compose",
         category: "containers",
         binary: "docker",
-        install_cmd: "curl -fsSL https://get.docker.com | sh",
-        uninstall_cmd: "apt-get remove -y docker-ce docker-ce-cli containerd.io",
+        logical_pkg: "docker",
     },
     PluginDef {
         id: "nginx",
         name: "Nginx Web Server",
         category: "webserver",
         binary: "nginx",
-        install_cmd: "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y nginx",
-        uninstall_cmd: "DEBIAN_FRONTEND=noninteractive apt-get remove -y nginx",
+        logical_pkg: "nginx",
     },
     PluginDef {
         id: "caddy",
         name: "Caddy Web Server",
         category: "webserver",
         binary: "caddy",
-        install_cmd: "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y caddy",
-        uninstall_cmd: "DEBIAN_FRONTEND=noninteractive apt-get remove -y caddy",
+        logical_pkg: "caddy",
     },
     PluginDef {
         id: "apache",
         name: "Apache HTTP Server",
         category: "webserver",
         binary: "apache2",
-        install_cmd: "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y apache2",
-        uninstall_cmd: "DEBIAN_FRONTEND=noninteractive apt-get remove -y apache2",
+        logical_pkg: "apache",
     },
     PluginDef {
         id: "mariadb",
         name: "MariaDB / MySQL Server",
         category: "database",
         binary: "mysql",
-        install_cmd: "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y mariadb-server",
-        uninstall_cmd: "DEBIAN_FRONTEND=noninteractive apt-get remove -y mariadb-server",
+        logical_pkg: "mariadb",
     },
     PluginDef {
         id: "postgres",
         name: "PostgreSQL Server",
         category: "database",
         binary: "psql",
-        install_cmd: "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y postgresql",
-        uninstall_cmd: "DEBIAN_FRONTEND=noninteractive apt-get remove -y postgresql",
+        logical_pkg: "postgres",
     },
     PluginDef {
         id: "redis",
         name: "Redis In-Memory Store",
         category: "database",
         binary: "redis-server",
-        install_cmd: "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y redis-server",
-        uninstall_cmd: "DEBIAN_FRONTEND=noninteractive apt-get remove -y redis-server",
+        logical_pkg: "redis",
     },
     PluginDef {
         id: "certbot",
         name: "Certbot Let's Encrypt SSL",
         category: "security",
         binary: "certbot",
-        install_cmd: "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y certbot python3-certbot-nginx",
-        uninstall_cmd: "DEBIAN_FRONTEND=noninteractive apt-get remove -y certbot",
+        logical_pkg: "certbot",
     },
     PluginDef {
         id: "rclone",
         name: "Rclone Cloud Sync",
         category: "backup",
         binary: "rclone",
-        install_cmd: "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y rclone",
-        uninstall_cmd: "DEBIAN_FRONTEND=noninteractive apt-get remove -y rclone",
+        logical_pkg: "rclone",
     },
     PluginDef {
         id: "fail2ban",
         name: "Fail2Ban Intrusion Prevention",
         category: "security",
         binary: "fail2ban-client",
-        install_cmd: "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y fail2ban",
-        uninstall_cmd: "DEBIAN_FRONTEND=noninteractive apt-get remove -y fail2ban",
+        logical_pkg: "fail2ban",
     },
 ];
 
@@ -153,12 +142,18 @@ pub async fn install_or_update_plugin(
         .try_acquire_owned(&lock_key)
         .map_err(AppError::Conflict)?;
 
+    let cmd = if def.id == "docker" {
+        "curl -fsSL https://get.docker.com | sh".to_string()
+    } else {
+        panelku_core::distro::pkg_install_cmd(def.logical_pkg).await
+    };
+
     let process_id = ctx
         .processes
         .spawn_command(
             format!("Install/Update {}", def.name),
             "bash",
-            vec!["-c".into(), def.install_cmd.to_string()],
+            vec!["-c".into(), cmd],
             Some(guard),
         )
         .await;
@@ -185,12 +180,14 @@ pub async fn uninstall_plugin(
         .try_acquire_owned(&lock_key)
         .map_err(AppError::Conflict)?;
 
+    let cmd = panelku_core::distro::pkg_remove_cmd(def.logical_pkg).await;
+
     let process_id = ctx
         .processes
         .spawn_command(
             format!("Uninstall {}", def.name),
             "bash",
-            vec!["-c".into(), def.uninstall_cmd.to_string()],
+            vec!["-c".into(), cmd],
             Some(guard),
         )
         .await;

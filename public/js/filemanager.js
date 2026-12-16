@@ -1421,7 +1421,7 @@ const FMPage = (() => {
     if (!bar || !findInput) return;
 
     _searchState.isOpen = true;
-    _searchState.isReplace = showReplace;
+    _searchState.isReplace = (showReplace === true || showReplace === 'true');
     bar.style.display = 'flex';
 
     if (replaceRow) {

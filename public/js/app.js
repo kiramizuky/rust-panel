@@ -1237,6 +1237,7 @@ window.LP = LP;
   const dispatch = (el, attr, ev) => {
     const fn = el.getAttribute(attr);
     if (!fn) return;
+    if (el.hasAttribute('data-lp-pass-files')) return LP.call(fn, el.files);
     if (el.hasAttribute('data-lp-pass-self')) return LP.call(fn, el);
     if (el.hasAttribute('data-lp-pass-value')) return LP.call(fn, el.value);
     if (el.hasAttribute('data-lp-arg')) return LP.call(fn, el.getAttribute('data-lp-arg'));
@@ -1244,6 +1245,12 @@ window.LP = LP;
     return LP.call(fn);
   };
   document.addEventListener('click', (e) => {
+    const hrefEl = e.target.closest('[data-lp-href]');
+    if (hrefEl) {
+      const url = hrefEl.getAttribute('data-lp-href');
+      if (url) window.location.href = url;
+      return;
+    }
     const trig = e.target.closest('[data-lp-trigger-click]');
     if (trig) {
       document.getElementById(trig.getAttribute('data-lp-trigger-click'))?.click();
@@ -1263,5 +1270,10 @@ window.LP = LP;
   document.addEventListener('submit', (e) => {
     const el = e.target.closest('[data-lp-submit]');
     if (el) dispatch(el, 'data-lp-submit', e);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const el = e.target.closest('[data-lp-enter]');
+    if (el) dispatch(el, 'data-lp-enter', e);
   });
 })();

@@ -47,7 +47,7 @@
     </div>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
-    <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="ApachePage.refresh()" title="Refresh">
+    <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="ApachePage.refresh" title="Refresh">
       <i class="bi bi-arrow-clockwise"></i> Refresh
     </button>
   </div>
@@ -61,7 +61,7 @@
     <p style="color:var(--text-muted);font-size:14px;margin-bottom:20px;">
       Apache web server is not installed on this system. Click the button below to install it.
     </p>
-    <button class="btn-lp btn-lp-primary" onclick="ApachePage.installApache()">
+    <button class="btn-lp btn-lp-primary" data-lp-click="ApachePage.installApache">
       <i class="bi bi-download me-2"></i> Install Apache
     </button>
   </div>
@@ -119,19 +119,19 @@
   <!-- Main Content Tabs -->
   <div class="lp-glass-card mb-4" style="padding:0;overflow:hidden;">
     <div style="display:flex;border-bottom:1px solid var(--glass-border);overflow-x:auto;background:rgba(0,0,0,0.1);">
-      <button class="apache-tab active" data-tab="vhosts" onclick="ApachePage.switchTab('vhosts')">
+      <button class="apache-tab active" data-tab="vhosts" data-lp-click="ApachePage.switchTab" data-lp-arg="vhosts">
         <i class="bi bi-globe2 me-1"></i> Virtual Hosts
       </button>
-      <button class="apache-tab" data-tab="modules" onclick="ApachePage.switchTab('modules')">
+      <button class="apache-tab" data-tab="modules" data-lp-click="ApachePage.switchTab" data-lp-arg="modules">
         <i class="bi bi-puzzle me-1"></i> Modules
       </button>
-      <button class="apache-tab" data-tab="config" onclick="ApachePage.switchTab('config')">
+      <button class="apache-tab" data-tab="config" data-lp-click="ApachePage.switchTab" data-lp-arg="config">
         <i class="bi bi-file-earmark-text me-1"></i> Config
       </button>
-      <button class="apache-tab" data-tab="logs" onclick="ApachePage.switchTab('logs')">
+      <button class="apache-tab" data-tab="logs" data-lp-click="ApachePage.switchTab" data-lp-arg="logs">
         <i class="bi bi-journal-text me-1"></i> Logs
       </button>
-      <button class="apache-tab" data-tab="service" onclick="ApachePage.switchTab('service')">
+      <button class="apache-tab" data-tab="service" data-lp-click="ApachePage.switchTab" data-lp-arg="service">
         <i class="bi bi-gear me-1"></i> Service
       </button>
     </div>
@@ -142,7 +142,7 @@
         <h5 style="font-size:15px;font-weight:600;color:var(--text-primary);margin:0;">
           <i class="bi bi-globe2 text-primary me-1"></i> Virtual Hosts (Vhosts)
         </h5>
-        <button class="btn-lp btn-lp-primary btn-sm" onclick="ApachePage.showCreateVhostModal()">
+        <button class="btn-lp btn-lp-primary btn-sm" data-lp-click="ApachePage.showCreateVhostModal">
           <i class="bi bi-plus-lg me-1"></i> Add Vhost
         </button>
       </div>
@@ -172,8 +172,8 @@
           <i class="bi bi-puzzle text-primary me-1"></i> Apache Modules
         </h5>
         <div>
-          <input type="text" id="moduleFilterInput" class="lp-input" style="width:200px;display:inline-block;margin-right:8px;" placeholder="Filter modules..." oninput="ApachePage.filterModules()">
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="ApachePage.loadModules()">
+          <input type="text" id="moduleFilterInput" class="lp-input" style="width:200px;display:inline-block;margin-right:8px;" placeholder="Filter modules..." data-lp-input="ApachePage.filterModules">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="ApachePage.loadModules">
             <i class="bi bi-arrow-clockwise"></i>
           </button>
         </div>
@@ -193,10 +193,10 @@
           <i class="bi bi-file-earmark-text text-primary me-1"></i> Main Configuration
         </h5>
         <div style="display:flex;gap:8px;">
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="ApachePage.loadConfig()">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="ApachePage.loadConfig">
             <i class="bi bi-arrow-clockwise me-1"></i> Reload
           </button>
-          <button class="btn-lp btn-lp-primary btn-sm" onclick="ApachePage.saveConfig()">
+          <button class="btn-lp btn-lp-primary btn-sm" data-lp-click="ApachePage.saveConfig">
             <i class="bi bi-floppy me-1"></i> Save & Reload
           </button>
         </div>
@@ -215,14 +215,14 @@
           <i class="bi bi-journal-text text-primary me-1"></i> Log Viewer
         </h5>
         <div style="display:flex;gap:8px;align-items:center;">
-          <select id="logVhostSelect" class="lp-input" style="width:180px;display:inline-block;" onchange="ApachePage.loadLogs()">
+          <select id="logVhostSelect" class="lp-input" style="width:180px;display:inline-block;" data-lp-change="ApachePage.loadLogs">
             <option value="">All vhosts (main)</option>
           </select>
-          <select id="logTypeSelect" class="lp-input" style="width:120px;display:inline-block;" onchange="ApachePage.loadLogs()">
+          <select id="logTypeSelect" class="lp-input" style="width:120px;display:inline-block;" data-lp-change="ApachePage.loadLogs">
             <option value="access">Access</option>
             <option value="error">Error</option>
           </select>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="ApachePage.loadLogs()">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="ApachePage.loadLogs">
             <i class="bi bi-arrow-clockwise"></i>
           </button>
         </div>
@@ -245,21 +245,21 @@
               <i class="bi bi-gear me-1"></i> Service Control
             </h6>
             <div style="display:flex;flex-wrap:wrap;gap:10px;">
-              <button class="btn-lp btn-lp-success" onclick="ApachePage.serviceAction('start')">
+              <button class="btn-lp btn-lp-success" data-lp-click="ApachePage.serviceAction" data-lp-arg="start">
                 <i class="bi bi-play-fill me-1"></i> Start
               </button>
-              <button class="btn-lp btn-lp-warning" onclick="ApachePage.serviceAction('stop')">
+              <button class="btn-lp btn-lp-warning" data-lp-click="ApachePage.serviceAction" data-lp-arg="stop">
                 <i class="bi bi-stop-fill me-1"></i> Stop
               </button>
-              <button class="btn-lp btn-lp-primary" onclick="ApachePage.serviceAction('restart')">
+              <button class="btn-lp btn-lp-primary" data-lp-click="ApachePage.serviceAction" data-lp-arg="restart">
                 <i class="bi bi-arrow-repeat me-1"></i> Restart
               </button>
-              <button class="btn-lp btn-lp-info" onclick="ApachePage.serviceAction('reload')">
+              <button class="btn-lp btn-lp-info" data-lp-click="ApachePage.serviceAction" data-lp-arg="reload">
                 <i class="bi bi-arrow-clockwise me-1"></i> Reload
               </button>
             </div>
             <hr style="border-color:var(--glass-border);margin:16px 0;">
-            <button class="btn-lp btn-lp-primary" onclick="ApachePage.testConfig()" style="width:100%;">
+            <button class="btn-lp btn-lp-primary" data-lp-click="ApachePage.testConfig" style="width:100%;">
               <i class="bi bi-check-circle me-1"></i> Test Configuration
             </button>
           </div>
@@ -305,7 +305,7 @@
         </div>
         <div class="lp-form-group mb-3">
           <label class="lp-label">Type</label>
-          <select id="cvType" class="lp-input" onchange="ApachePage.toggleCreateVhostFields()">
+          <select id="cvType" class="lp-input" data-lp-change="ApachePage.toggleCreateVhostFields">
             <option value="static">Static HTML</option>
             <option value="proxy">Reverse Proxy</option>
             <option value="php">PHP-FPM</option>
@@ -339,7 +339,7 @@
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn-lp btn-lp-primary" onclick="ApachePage.createVhost()">
+        <button type="button" class="btn-lp btn-lp-primary" data-lp-click="ApachePage.createVhost">
           <i class="bi bi-plus-lg me-1"></i> Create
         </button>
       </div>

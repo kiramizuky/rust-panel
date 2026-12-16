@@ -22,12 +22,10 @@ pub async fn get_services_status(user: AuthUser) -> Result<impl IntoResponse, Ap
     user.require_permission("system", "read")?;
     let mut statuses = serde_json::Map::new();
     for svc in WATCHED_SERVICES {
-        let out = run_safe_command("systemctl", &["is-active", svc], 4000).await;
-        let state = out.stdout.trim();
-        let active = out.ok && state == "active";
+        let (_unit, active, state) = panelku_core::distro::service_is_active(svc).await;
         statuses.insert(
             svc.to_string(),
-            json!({ "active": active, "status": if state.is_empty() { "unknown" } else { state } }),
+            json!({ "active": active, "status": state }),
         );
     }
     Ok(ok(statuses, "Host services retrieved"))
@@ -58,7 +56,7 @@ pub async fn manage_service(
     );
     proc.start_step(0, "Running systemctl...");
 
-    let out = run_safe_command("systemctl", &[&body.action, &body.service], 15000).await;
+    let out = panelku_core::distro::service_control(&body.service, &body.action).await;
     if out.ok {
         proc.complete_step(0, "Success");
         proc.finish(format!("{} {} succeeded", body.action, body.service));
@@ -192,44 +190,29 @@ pub async fn install_package(
     if pkg.is_empty() || !pkg.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err(AppError::BadRequest("Invalid package name".into()));
     }
-    let apt_pkg = match pkg {
-        "mysql" => "mariadb-server",
-        "postgres" | "postgresql" => "postgresql",
-        "sqlite" => "sqlite3",
-        "docker" => "docker.io",
-        "redis" => "redis-server",
-        other => other,
-    };
+    let pm = panelku_core::distro::detect_pm().await;
+    let mapped_pkg = panelku_core::distro::map_package(pm, pkg);
     let guard = ctx
         .locks
-        .try_acquire_owned(&format!("apt:install:{apt_pkg}"))
+        .try_acquire_owned(&format!("pkg:install:{pkg}"))
         .map_err(AppError::Conflict)?;
-    let cmd = format!(
-        "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y {apt_pkg}"
-    );
+    let cmd = panelku_core::distro::pkg_install_cmd(pkg).await;
     let process_id = ctx
         .processes
         .spawn_command(
-            format!("Install {apt_pkg}"),
+            format!("Install {mapped_pkg}"),
             "bash",
             vec!["-c".into(), cmd],
             Some(guard),
         )
         .await;
-    Ok(ok(json!({ "processId": process_id, "package": apt_pkg }), "Package installation started"))
+    Ok(ok(json!({ "processId": process_id, "package": mapped_pkg }), "Package installation started"))
 }
 
 pub async fn package_manager_info(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
-    let apt = run_safe_command("which", &["apt-get"], 2000).await.ok;
-    let dnf = run_safe_command("which", &["dnf"], 2000).await.ok;
-    let (manager, name, update_name, upgrade_name) = if apt {
-        ("apt", "APT", "Update Lists (apt update)", "Upgrade Packages (apt upgrade)")
-    } else if dnf {
-        ("dnf", "DNF", "Check Updates (dnf check-update)", "Upgrade Packages (dnf upgrade)")
-    } else {
-        ("unknown", "Package Manager", "Update Lists", "Upgrade Packages")
-    };
+    let pm = panelku_core::distro::detect_pm().await;
+    let (manager, name, update_name, upgrade_name) = panelku_core::distro::pm_metadata(pm);
     Ok(ok(
         json!({
             "manager": manager,
@@ -252,26 +235,26 @@ pub async fn package_manager_action(
     }
     let guard = ctx
         .locks
-        .try_acquire_owned("apt:system")
+        .try_acquire_owned("pkg:system")
         .map_err(AppError::Conflict)?;
     let cmd_str = if action == "update" {
-        "DEBIAN_FRONTEND=noninteractive apt-get update"
+        panelku_core::distro::pkg_update_cmd().await
     } else {
-        "DEBIAN_FRONTEND=noninteractive apt-get upgrade -y"
+        panelku_core::distro::pkg_upgrade_cmd().await
     };
     let process_id = ctx
         .processes
         .spawn_command(
             format!("System {action}"),
             "bash",
-            vec!["-c".into(), cmd_str.into()],
+            vec!["-c".into(), cmd_str.clone()],
             Some(guard),
         )
         .await;
     Ok(ok(
         json!({
             "processId": process_id,
-            "log": format!("Operation 'apt-get {action}' started in background (Process ID: {process_id})."),
+            "log": format!("Operation '{cmd_str}' started in background (Process ID: {process_id})."),
         }),
         "System package operation started",
     ))
@@ -691,7 +674,7 @@ pub async fn get_php_config(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
     let ver = sanitize_php_version(q.version.as_deref().unwrap_or("8.2"))?;
-    let path = format!("/etc/php/{ver}/fpm/pool.d/www.conf");
+    let (path, _svc) = panelku_core::distro::php_fpm_pool_path(&ver);
     let content = tokio::fs::read_to_string(&path).await.unwrap_or_default();
 
     let mut max_children = 5u32;
@@ -735,7 +718,7 @@ pub async fn save_php_config(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "manage")?;
     let ver = sanitize_php_version(&body.version)?;
-    let path = format!("/etc/php/{ver}/fpm/pool.d/www.conf");
+    let (path, svc) = panelku_core::distro::php_fpm_pool_path(&ver);
     let content = tokio::fs::read_to_string(&path)
         .await
         .map_err(|_| AppError::NotFound(format!("PHP {ver}-FPM config not found at {path}")))?;
@@ -792,8 +775,7 @@ pub async fn save_php_config(
         .await
         .map_err(|e| AppError::Internal(format!("Failed to write {path}: {e}")))?;
 
-    let svc = format!("php{ver}-fpm");
-    let _ = run_safe_command("systemctl", &["reload", &svc], 5000).await;
+    let _ = panelku_core::distro::service_control(&svc, "reload").await;
 
     Ok(ok(json!({ "version": ver, "saved": true }), "PHP-FPM configuration saved"))
 }

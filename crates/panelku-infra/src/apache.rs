@@ -18,8 +18,9 @@ pub async fn get_status(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "read")?;
 
-    let installed = run_safe_command("which", &["apache2"], 3000).await.ok
-        || run_safe_command("which", &["httpd"], 3000).await.ok;
+    let has_apache2 = run_safe_command("which", &["apache2"], 3000).await.ok;
+    let has_httpd = run_safe_command("which", &["httpd"], 3000).await.ok;
+    let installed = has_apache2 || has_httpd;
 
     if !installed {
         return Ok(ok(
@@ -32,9 +33,9 @@ pub async fn get_status(
         ));
     }
 
-    let svc = run_safe_command("systemctl", &["is-active", "apache2"], 3000).await;
-    let running = svc.ok && svc.stdout.trim() == "active";
-    let ver = run_safe_command("apache2", &["-v"], 3000).await;
+    let (_unit, running, _state) = panelku_core::distro::service_is_active("apache").await;
+    let bin = if has_apache2 { "apache2" } else { "httpd" };
+    let ver = run_safe_command(bin, &["-v"], 3000).await;
     let version = ver.stdout.lines().next().unwrap_or("").trim().to_string();
 
     Ok(ok(
@@ -68,7 +69,7 @@ pub async fn service_action(
         .try_acquire("apache_service")
         .map_err(AppError::Conflict)?;
 
-    let out = run_safe_command("systemctl", &[&body.action, "apache2"], 15_000).await;
+    let out = panelku_core::distro::service_control("apache", &body.action).await;
     if !out.ok {
         return Err(AppError::Internal(format!(
             "Gagal {} Apache: {}",
@@ -88,7 +89,12 @@ pub async fn test_config(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "read")?;
 
-    let out = run_safe_command("apachectl", &["-t"], 10_000).await;
+    let bin = if run_safe_command("which", &["apachectl"], 1500).await.ok {
+        "apachectl"
+    } else {
+        "httpd"
+    };
+    let out = run_safe_command(bin, &["-t"], 10_000).await;
     Ok(ok(
         json!({
             "valid": out.ok,
@@ -113,15 +119,13 @@ pub async fn install_apache(
         .locks
         .try_acquire_owned("apache:install")
         .map_err(AppError::Conflict)?;
+    let install_cmd = panelku_core::distro::pkg_install_cmd("apache").await;
     let process_id = ctx
         .processes
         .spawn_command(
-            "Install Apache2",
+            "Install Apache",
             "bash",
-            vec![
-                "-c".into(),
-                "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y apache2".into(),
-            ],
+            vec!["-c".into(), install_cmd],
             Some(guard),
         )
         .await;
@@ -146,20 +150,26 @@ fn sanitize_name(name: &str) -> Result<String, AppError> {
 pub async fn list_vhosts(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "read")?;
     let mut vhosts = Vec::new();
-    let avail_dir = std::path::Path::new("/etc/apache2/sites-available");
-    let enabled_dir = std::path::Path::new("/etc/apache2/sites-enabled");
+    let (avail_str, enabled_opt, _) = panelku_core::distro::apache_vhost_dir();
+    let avail_dir = std::path::Path::new(avail_str);
+    let enabled_dir = enabled_opt.map(std::path::Path::new);
     if let Ok(mut rd) = tokio::fs::read_dir(avail_dir).await {
         while let Ok(Some(entry)) = rd.next_entry().await {
             let fname = entry.file_name().to_string_lossy().into_owned();
-            if !fname.ends_with(".conf") {
+            let is_disabled = fname.ends_with(".conf.disabled");
+            if !fname.ends_with(".conf") && !is_disabled {
                 continue;
             }
-            let enabled = enabled_dir.join(&fname).exists();
+            let display_name = fname.trim_end_matches(".disabled").to_string();
+            let enabled = match enabled_dir {
+                Some(ed) => ed.join(&display_name).exists(),
+                None => !is_disabled,
+            };
             let content = tokio::fs::read_to_string(entry.path()).await.unwrap_or_default();
             let server_name = content
                 .lines()
                 .find_map(|l| l.trim().strip_prefix("ServerName "))
-                .unwrap_or(fname.trim_end_matches(".conf"))
+                .unwrap_or(display_name.trim_end_matches(".conf"))
                 .trim()
                 .to_string();
             let doc_root = content
@@ -169,7 +179,7 @@ pub async fn list_vhosts(user: AuthUser) -> Result<impl IntoResponse, AppError> 
                 .trim()
                 .to_string();
             vhosts.push(json!({
-                "name": fname,
+                "name": display_name,
                 "enabled": enabled,
                 "serverName": server_name,
                 "rootDirectory": doc_root,
@@ -209,16 +219,27 @@ pub async fn create_vhost(
         .filter(|s| !s.is_empty())
         .map(|a| format!("    ServerAlias {a}\n"))
         .unwrap_or_default();
+    let (avail_dir, enabled_opt, _) = panelku_core::distro::apache_vhost_dir();
+    let log_dir_var = if std::path::Path::new("/var/log/apache2").exists() {
+        "${APACHE_LOG_DIR}"
+    } else {
+        "/var/log/httpd"
+    };
     let conf = format!(
-        "<VirtualHost *:{port}>\n    ServerName {domain}\n{alias_line}    DocumentRoot {root}\n    ErrorLog ${{APACHE_LOG_DIR}}/{domain}-error.log\n    CustomLog ${{APACHE_LOG_DIR}}/{domain}-access.log combined\n</VirtualHost>\n"
+        "<VirtualHost *:{port}>\n    ServerName {domain}\n{alias_line}    DocumentRoot {root}\n    ErrorLog {log_dir_var}/{domain}-error.log\n    CustomLog {log_dir_var}/{domain}-access.log combined\n</VirtualHost>\n"
     );
     let fname = format!("{domain}.conf");
-    let path = format!("/etc/apache2/sites-available/{fname}");
+    let path = format!("{avail_dir}/{fname}");
+    tokio::fs::create_dir_all(avail_dir)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to prepare vhost dir: {e}")))?;
     tokio::fs::write(&path, conf)
         .await
         .map_err(|e| AppError::Internal(format!("Failed to write vhost: {e}")))?;
-    let _ = run_safe_command("a2ensite", &[&fname], 5000).await;
-    let _ = run_safe_command("systemctl", &["reload", "apache2"], 5000).await;
+    if enabled_opt.is_some() {
+        let _ = run_safe_command("a2ensite", &[&fname], 5000).await;
+    }
+    let _ = panelku_core::distro::service_control("apache", "reload").await;
     Ok(ok(json!({ "name": fname }), "Apache vhost created"))
 }
 
@@ -228,10 +249,15 @@ pub async fn get_vhost(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "read")?;
     let safe = sanitize_name(&name)?;
-    let path = format!("/etc/apache2/sites-available/{safe}");
-    let content = tokio::fs::read_to_string(&path)
-        .await
-        .map_err(|_| AppError::NotFound("Vhost config not found".into()))?;
+    let (avail_dir, _, _) = panelku_core::distro::apache_vhost_dir();
+    let path = format!("{avail_dir}/{safe}");
+    let disabled_path = format!("{avail_dir}/{safe}.disabled");
+    let content = match tokio::fs::read_to_string(&path).await {
+        Ok(c) => c,
+        Err(_) => tokio::fs::read_to_string(&disabled_path)
+            .await
+            .map_err(|_| AppError::NotFound("Vhost config not found".into()))?,
+    };
     Ok(ok(json!({ "vhost": { "name": safe, "content": content } }), "Apache vhost retrieved"))
 }
 
@@ -241,10 +267,13 @@ pub async fn delete_vhost(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "manage")?;
     let safe = sanitize_name(&name)?;
-    let _ = run_safe_command("a2dissite", &[&safe], 5000).await;
-    let path = format!("/etc/apache2/sites-available/{safe}");
-    let _ = tokio::fs::remove_file(&path).await;
-    let _ = run_safe_command("systemctl", &["reload", "apache2"], 5000).await;
+    let (avail_dir, enabled_opt, _) = panelku_core::distro::apache_vhost_dir();
+    if enabled_opt.is_some() {
+        let _ = run_safe_command("a2dissite", &[&safe], 5000).await;
+    }
+    let _ = tokio::fs::remove_file(format!("{avail_dir}/{safe}")).await;
+    let _ = tokio::fs::remove_file(format!("{avail_dir}/{safe}.disabled")).await;
+    let _ = panelku_core::distro::service_control("apache", "reload").await;
     Ok(ok(json!({ "deleted": true }), "Apache vhost deleted"))
 }
 
@@ -260,12 +289,28 @@ pub async fn toggle_vhost(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "manage")?;
     let safe = sanitize_name(&body.name)?;
-    let cmd = if body.enable { "a2ensite" } else { "a2dissite" };
-    let out = run_safe_command(cmd, &[&safe], 5000).await;
-    if !out.ok {
-        return Err(AppError::Internal(out.stderr));
+    let (avail_dir, enabled_opt, _) = panelku_core::distro::apache_vhost_dir();
+    if enabled_opt.is_some() {
+        let cmd = if body.enable { "a2ensite" } else { "a2dissite" };
+        let out = run_safe_command(cmd, &[&safe], 5000).await;
+        if !out.ok {
+            return Err(AppError::Internal(out.stderr));
+        }
+    } else {
+        let active_path = format!("{avail_dir}/{safe}");
+        let disabled_path = format!("{avail_dir}/{safe}.disabled");
+        let (from, to) = if body.enable {
+            (&disabled_path, &active_path)
+        } else {
+            (&active_path, &disabled_path)
+        };
+        if std::path::Path::new(from).exists() {
+            tokio::fs::rename(from, to)
+                .await
+                .map_err(|e| AppError::Internal(e.to_string()))?;
+        }
     }
-    let _ = run_safe_command("systemctl", &["reload", "apache2"], 5000).await;
+    let _ = panelku_core::distro::service_control("apache", "reload").await;
     Ok(ok(json!({ "name": safe, "enabled": body.enable }), "Apache vhost toggled"))
 }
 
@@ -273,19 +318,35 @@ pub async fn list_modules(user: AuthUser) -> Result<impl IntoResponse, AppError>
     user.require_permission("apache", "read")?;
     let mut enabled = Vec::new();
     let mut available = Vec::new();
-    if let Ok(mut rd) = tokio::fs::read_dir("/etc/apache2/mods-enabled").await {
-        while let Ok(Some(e)) = rd.next_entry().await {
-            let n = e.file_name().to_string_lossy().into_owned();
-            if let Some(base) = n.strip_suffix(".load") {
-                enabled.push(base.to_string());
+    if std::path::Path::new("/etc/apache2/mods-available").exists() {
+        if let Ok(mut rd) = tokio::fs::read_dir("/etc/apache2/mods-enabled").await {
+            while let Ok(Some(e)) = rd.next_entry().await {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if let Some(base) = n.strip_suffix(".load") {
+                    enabled.push(base.to_string());
+                }
             }
         }
-    }
-    if let Ok(mut rd) = tokio::fs::read_dir("/etc/apache2/mods-available").await {
-        while let Ok(Some(e)) = rd.next_entry().await {
-            let n = e.file_name().to_string_lossy().into_owned();
-            if let Some(base) = n.strip_suffix(".load") {
-                available.push(base.to_string());
+        if let Ok(mut rd) = tokio::fs::read_dir("/etc/apache2/mods-available").await {
+            while let Ok(Some(e)) = rd.next_entry().await {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if let Some(base) = n.strip_suffix(".load") {
+                    available.push(base.to_string());
+                }
+            }
+        }
+    } else {
+        let bin = if run_safe_command("which", &["apachectl"], 1500).await.ok {
+            "apachectl"
+        } else {
+            "httpd"
+        };
+        let out = run_safe_command(bin, &["-M"], 5000).await;
+        for line in out.stdout.lines() {
+            if let Some(m) = line.trim().strip_suffix("_module (shared)").or_else(|| line.trim().strip_suffix("_module (static)")) {
+                let name = m.trim().to_string();
+                enabled.push(name.clone());
+                available.push(name);
             }
         }
     }
@@ -308,11 +369,16 @@ pub async fn enable_module(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "manage")?;
     let safe = sanitize_name(&body.name)?;
+    if !run_safe_command("which", &["a2enmod"], 1500).await.ok {
+        return Err(AppError::BadRequest(
+            "a2enmod hanya tersedia pada distro berbasis Debian/Ubuntu; edit LoadModule pada httpd.conf.d untuk distro lain.".into(),
+        ));
+    }
     let out = run_safe_command("a2enmod", &[&safe], 5000).await;
     if !out.ok {
         return Err(AppError::Internal(out.stderr));
     }
-    let _ = run_safe_command("systemctl", &["reload", "apache2"], 5000).await;
+    let _ = panelku_core::distro::service_control("apache", "reload").await;
     Ok(ok(json!({ "name": safe, "enabled": true }), "Module enabled"))
 }
 
@@ -322,17 +388,22 @@ pub async fn disable_module(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "manage")?;
     let safe = sanitize_name(&body.name)?;
+    if !run_safe_command("which", &["a2dismod"], 1500).await.ok {
+        return Err(AppError::BadRequest(
+            "a2dismod hanya tersedia pada distro berbasis Debian/Ubuntu; edit LoadModule pada httpd.conf.d untuk distro lain.".into(),
+        ));
+    }
     let out = run_safe_command("a2dismod", &[&safe], 5000).await;
     if !out.ok {
         return Err(AppError::Internal(out.stderr));
     }
-    let _ = run_safe_command("systemctl", &["reload", "apache2"], 5000).await;
+    let _ = panelku_core::distro::service_control("apache", "reload").await;
     Ok(ok(json!({ "name": safe, "enabled": false }), "Module disabled"))
 }
 
 pub async fn get_config(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "read")?;
-    let path = "/etc/apache2/apache2.conf";
+    let (_, _, path) = panelku_core::distro::apache_vhost_dir();
     let content = tokio::fs::read_to_string(path).await.unwrap_or_default();
     Ok(ok(
         json!({ "config": { "path": path, "content": content } }),
@@ -350,15 +421,20 @@ pub async fn save_config(
     Json(body): Json<SaveConfigBody>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "manage")?;
-    let path = "/etc/apache2/apache2.conf";
+    let (_, _, path) = panelku_core::distro::apache_vhost_dir();
     tokio::fs::write(path, &body.content)
         .await
         .map_err(|e| AppError::Internal(format!("Failed to write {path}: {e}")))?;
-    let test = run_safe_command("apachectl", &["-t"], 10_000).await;
+    let bin = if run_safe_command("which", &["apachectl"], 1500).await.ok {
+        "apachectl"
+    } else {
+        "httpd"
+    };
+    let test = run_safe_command(bin, &["-t"], 10_000).await;
     if !test.ok {
         return Err(AppError::BadRequest(format!("Invalid Apache config: {}", test.stderr)));
     }
-    let _ = run_safe_command("systemctl", &["reload", "apache2"], 5000).await;
+    let _ = panelku_core::distro::service_control("apache", "reload").await;
     Ok(ok(json!({ "saved": true }), "Apache config saved and reloaded"))
 }
 
@@ -373,12 +449,19 @@ pub async fn get_logs(
     axum::extract::Query(q): axum::extract::Query<ApacheLogsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "read")?;
-    let log_file = if q.log_type.as_deref() == Some("access") {
-        "/var/log/apache2/access.log"
+    let log_dir = if std::path::Path::new("/var/log/apache2").exists() {
+        "/var/log/apache2"
     } else {
-        "/var/log/apache2/error.log"
+        "/var/log/httpd"
     };
-    let raw = tokio::fs::read_to_string(log_file).await.unwrap_or_default();
+    let log_file = if q.log_type.as_deref() == Some("access") {
+        format!("{log_dir}/access.log")
+    } else if std::path::Path::new(&format!("{log_dir}/error.log")).exists() {
+        format!("{log_dir}/error.log")
+    } else {
+        format!("{log_dir}/error_log")
+    };
+    let raw = tokio::fs::read_to_string(&log_file).await.unwrap_or_default();
     let lines: Vec<String> = raw
         .lines()
         .rev()
