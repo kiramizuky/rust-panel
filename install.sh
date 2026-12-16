@@ -1,0 +1,380 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# PanelKu Rust â€” One-Click Installer & Lifecycle Manager
+# Repo: git@github.com:kiramizuky/rust-panel.git (SSH, conflict-free sync)
+# Supports: install | update | backup | restore | reset | status | logs
+# ==============================================================================
+
+set -euo pipefail
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+CYAN='\033[0;36m'
+NC='\033[0m'
+
+COMMAND="install"
+PANEL_DIR="${PANELKU_INSTALL_DIR:-/opt/panelku-rust}"
+BACKUP_DIR="${PANELKU_BACKUP_DIR:-/var/backups/panelku-rust}"
+PANEL_PORT="${PANELKU_PORT:-8443}"
+REPO_URL="${PANELKU_REPO_URL:-git@github.com:kiramizuky/rust-panel.git}"
+REPO_BRANCH="${PANELKU_BRANCH:-main}"
+SERVICE_NAME="panelku-rust"
+PANEL_USER="${PANELKU_USER:-root}"
+HARD_RESET=0
+RESTORE_FILE=""
+NEW_ADMIN_PASSWORD=""
+
+log()   { echo -e "${GREEN}[âœ“]${NC} $1"; }
+warn()  { echo -e "${YELLOW}[!]${NC} $1"; }
+error() { echo -e "${RED}[âœ—]${NC} $1"; exit 1; }
+info()  { echo -e "${BLUE}[â†’]${NC} $1"; }
+
+# Allow SSH first-time host key acceptance without interactive prompt
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o StrictHostKeyChecking=accept-new}"
+
+usage() {
+  cat <<EOF
+PanelKu Rust Installer & Lifecycle Manager
+
+Usage:
+  sudo bash install.sh [COMMAND] [OPTIONS]
+
+Commands:
+  install            Install PanelKu Rust from GitHub SSH (default)
+  update             Backup, conflict-free git pull, rebuild & restart
+  backup             Create backup archive (.env, SQLite DB, storage, binary)
+  restore [file]     Restore from backup archive (latest if file omitted)
+  reset              Reset admin password & restart (--hard wipes DB + .env)
+  status             Show systemd service status
+  logs               Show recent journald logs
+
+Options:
+  --port, -p <port>    Listen port (default: 8443)
+  --dir, -d <path>     Install directory (default: /opt/panelku-rust)
+  --branch, -b <br>    Git branch (default: main)
+  --repo, -r <url>     Git SSH URL (default: git@github.com:kiramizuky/rust-panel.git)
+  --user, -u <user>    Systemd service user (default: root)
+  --hard               For 'reset': wipe DB & regenerate secrets (creates backup first)
+  --help, -h           Show this help message
+EOF
+  exit 0
+}
+
+# Parse command + flags
+if [ $# -gt 0 ]; then
+  case "$1" in
+    install|update|backup|restore|reset|status|logs)
+      COMMAND="$1"
+      shift
+      ;;
+  esac
+fi
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --port|-p)   PANEL_PORT="$2"; shift 2 ;;
+    --dir|-d)    PANEL_DIR="$2"; shift 2 ;;
+    --branch|-b) REPO_BRANCH="$2"; shift 2 ;;
+    --repo|-r)   REPO_URL="$2"; shift 2 ;;
+    --user|-u)   PANEL_USER="$2"; shift 2 ;;
+    --hard)      HARD_RESET=1; shift ;;
+    --help|-h)   usage ;;
+    *)
+      if [ "$COMMAND" = "restore" ] && [ -z "$RESTORE_FILE" ]; then
+        RESTORE_FILE="$1"
+      fi
+      shift
+      ;;
+  esac
+done
+
+check_root() {
+  if [ "$EUID" -ne 0 ]; then
+    error "Jalankan script ini sebagai root (gunakan sudo)."
+  fi
+}
+
+detect_pm() {
+  if command -v apt-get >/dev/null 2>&1; then PM="apt"
+  elif command -v dnf >/dev/null 2>&1; then PM="dnf"
+  elif command -v yum >/dev/null 2>&1; then PM="yum"
+  elif command -v pacman >/dev/null 2>&1; then PM="pacman"
+  elif command -v apk >/dev/null 2>&1; then PM="apk"
+  elif command -v zypper >/dev/null 2>&1; then PM="zypper"
+  else PM="unknown"
+  fi
+}
+
+install_dependencies() {
+  detect_pm
+  info "Menginstal dependensi sistem ($PM)..."
+  case "$PM" in
+    apt)
+      DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
+      DEBIAN_FRONTEND=noninteractive apt-get install -y curl git openssh-client openssl pkg-config build-essential sqlite3 nginx ufw || true
+      ;;
+    dnf|yum)
+      $PM install -y curl git openssh-clients openssl pkgconfig gcc gcc-c++ make sqlite nginx ufw || true
+      ;;
+    pacman)
+      pacman -Sy --noconfirm --needed curl git openssh openssl pkgconf base-devel sqlite nginx ufw || true
+      ;;
+    apk)
+      apk add --no-cache curl git openssh-client openssl pkgconfig build-base sqlite nginx ufw || true
+      ;;
+    zypper)
+      zypper install -y curl git openssh openssl pkg-config gcc gcc-c++ make sqlite3 nginx ufw || true
+      ;;
+    *)
+      warn "Package manager tidak dikenal; pastikan git, ssh, openssl, gcc, dan sqlite3 sudah terpasang."
+      ;;
+  esac
+}
+
+ensure_rust() {
+  if [ -f "$HOME/.cargo/env" ]; then
+    # shellcheck disable=SC1091
+    source "$HOME/.cargo/env"
+  fi
+  if ! command -v cargo >/dev/null 2>&1; then
+    info "Menginstal Rust toolchain (rustup)..."
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+    # shellcheck disable=SC1091
+    source "$HOME/.cargo/env"
+  fi
+  log "Rust ready: $(rustc --version)"
+}
+
+# Conflict-free SSH Git sync: preserves .env, storage/, and target/
+sync_repo() {
+  info "Menyelaraskan source dari ${REPO_URL} (branch: ${REPO_BRANCH})..."
+
+  if [ -d "$PANEL_DIR/.git" ]; then
+    git -C "$PANEL_DIR" remote set-url origin "$REPO_URL"
+    git -C "$PANEL_DIR" fetch --prune origin "$REPO_BRANCH" || error "Gagal fetch via SSH. Pastikan SSH key terdaftar di GitHub (ssh -T git@github.com)."
+    git -C "$PANEL_DIR" checkout -B "$REPO_BRANCH" "origin/$REPO_BRANCH"
+    git -C "$PANEL_DIR" reset --hard "origin/$REPO_BRANCH"
+    # Bersihkan file untracked yang bisa memicu konflik, KECUALI .env, storage/, target/
+    git -C "$PANEL_DIR" clean -fd -e .env -e storage/ -e target/
+    log "Source berhasil diperbarui tanpa konflik"
+  else
+    if [ -d "$PANEL_DIR" ] && [ -n "$(ls -A "$PANEL_DIR" 2>/dev/null || true)" ]; then
+      local tmp_preserve="/tmp/panelku_rust_preserve_$(date +%s)"
+      mkdir -p "$tmp_preserve"
+      [ -f "$PANEL_DIR/.env" ] && cp -a "$PANEL_DIR/.env" "$tmp_preserve/"
+      [ -d "$PANEL_DIR/storage" ] && cp -a "$PANEL_DIR/storage" "$tmp_preserve/"
+      mv "$PANEL_DIR" "${PANEL_DIR}.non_git.bak.$(date +%s)"
+      mkdir -p "$(dirname "$PANEL_DIR")"
+      git clone --depth 1 --branch "$REPO_BRANCH" "$REPO_URL" "$PANEL_DIR" || error "Gagal clone ${REPO_URL}"
+      [ -f "$tmp_preserve/.env" ] && mv "$tmp_preserve/.env" "$PANEL_DIR/.env"
+      [ -d "$tmp_preserve/storage" ] && cp -a "$tmp_preserve/storage/." "$PANEL_DIR/storage/"
+      rm -rf "$tmp_preserve"
+    else
+      mkdir -p "$(dirname "$PANEL_DIR")"
+      git clone --depth 1 --branch "$REPO_BRANCH" "$REPO_URL" "$PANEL_DIR" || error "Gagal clone ${REPO_URL}"
+    fi
+    log "Repository berhasil di-clone ke $PANEL_DIR"
+  fi
+}
+
+build_binary() {
+  cd "$PANEL_DIR"
+  info "Mengkompilasi PanelKu Rust (release)..."
+  cargo build --release --workspace
+  mkdir -p "$PANEL_DIR/bin" "$PANEL_DIR/storage/backups"
+  cp -f "$PANEL_DIR/target/release/panelku-server" "$PANEL_DIR/bin/panelku-server"
+  chmod +x "$PANEL_DIR/bin/panelku-server"
+  log "Binary siap di $PANEL_DIR/bin/panelku-server"
+}
+
+write_env_if_missing() {
+  if [ ! -f "$PANEL_DIR/.env" ]; then
+    local app_secret vault_secret
+    app_secret="$(openssl rand -hex 32)"
+    vault_secret="$(openssl rand -hex 32)"
+    NEW_ADMIN_PASSWORD="$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-16)"
+    cat > "$PANEL_DIR/.env" <<EOF
+PANELKU_ENV=production
+HOST=0.0.0.0
+PORT=${PANEL_PORT}
+DB_PATH=${PANEL_DIR}/storage/panelku.db
+STORAGE_DIR=${PANEL_DIR}/storage
+STATIC_DIR=${PANEL_DIR}/public
+TEMPLATES_DIR=${PANEL_DIR}/templates
+PLUGINS_DIR=${PANEL_DIR}/plugins
+APP_SECRET=${app_secret}
+VAULT_SECRET=${vault_secret}
+ADMIN_INIT_PASSWORD=${NEW_ADMIN_PASSWORD}
+EOF
+    chmod 600 "$PANEL_DIR/.env"
+    log "File .env produksi dibuat"
+  fi
+}
+
+install_service() {
+  cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
+[Unit]
+Description=PanelKu Rust Server (Axum + SQLx + Tokio)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=${PANEL_USER}
+Group=${PANEL_USER}
+WorkingDirectory=${PANEL_DIR}
+EnvironmentFile=${PANEL_DIR}/.env
+ExecStart=${PANEL_DIR}/bin/panelku-server
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
+  systemctl restart "$SERVICE_NAME"
+  sleep 2
+  if systemctl is-active --quiet "$SERVICE_NAME"; then
+    log "Service $SERVICE_NAME aktif dan berjalan"
+  else
+    warn "Service belum aktif; cek log dengan: journalctl -u $SERVICE_NAME -n 30 --no-pager"
+  fi
+}
+
+cmd_backup() {
+  [ -d "$PANEL_DIR" ] || error "Direktori $PANEL_DIR tidak ditemukan."
+  mkdir -p "$BACKUP_DIR"
+  local ts archive tmp_dir
+  ts="$(date +%Y%m%d_%H%M%S)"
+  archive="${BACKUP_DIR}/panelku-backup-${ts}.tar.gz"
+  tmp_dir="/tmp/panelku_bk_${ts}"
+  mkdir -p "$tmp_dir"
+
+  info "Membuat backup ke ${archive}..."
+  [ -f "$PANEL_DIR/.env" ] && cp -a "$PANEL_DIR/.env" "$tmp_dir/.env"
+  [ -x "$PANEL_DIR/bin/panelku-server" ] && cp -a "$PANEL_DIR/bin/panelku-server" "$tmp_dir/panelku-server"
+
+  if [ -d "$PANEL_DIR/storage" ]; then
+    mkdir -p "$tmp_dir/storage"
+    cp -a "$PANEL_DIR/storage/." "$tmp_dir/storage/"
+    # Gunakan sqlite3 online backup jika tersedia agar DB konsisten
+    if [ -f "$PANEL_DIR/storage/panelku.db" ] && command -v sqlite3 >/dev/null 2>&1; then
+      sqlite3 "$PANEL_DIR/storage/panelku.db" ".backup '${tmp_dir}/storage/panelku.db'"
+    fi
+  fi
+
+  tar -czf "$archive" -C "$tmp_dir" .
+  chmod 600 "$archive"
+  rm -rf "$tmp_dir"
+  log "Backup selesai: $archive"
+}
+
+cmd_restore() {
+  local target="${RESTORE_FILE:-}"
+  if [ -z "$target" ]; then
+    target="$(ls -1t "${BACKUP_DIR}"/panelku-backup-*.tar.gz 2>/dev/null | head -1 || true)"
+  fi
+  [ -n "$target" ] && [ -f "$target" ] || error "File backup tidak ditemukan (${BACKUP_DIR})."
+
+  info "Merestore dari ${target}..."
+  systemctl stop "$SERVICE_NAME" 2>/dev/null || true
+
+  local tmp_dir="/tmp/panelku_restore_$(date +%s)"
+  mkdir -p "$tmp_dir"
+  tar -xzf "$target" -C "$tmp_dir"
+
+  mkdir -p "$PANEL_DIR/storage" "$PANEL_DIR/bin"
+  [ -f "$tmp_dir/.env" ] && cp -f "$tmp_dir/.env" "$PANEL_DIR/.env" && chmod 600 "$PANEL_DIR/.env"
+  [ -f "$tmp_dir/panelku-server" ] && cp -f "$tmp_dir/panelku-server" "$PANEL_DIR/bin/panelku-server" && chmod +x "$PANEL_DIR/bin/panelku-server"
+  [ -d "$tmp_dir/storage" ] && cp -a "$tmp_dir/storage/." "$PANEL_DIR/storage/"
+
+  rm -rf "$tmp_dir"
+  systemctl start "$SERVICE_NAME" 2>/dev/null || true
+  log "Restore selesai dan service dijalankan ulang"
+}
+
+cmd_update() {
+  [ -d "$PANEL_DIR" ] || error "PanelKu Rust belum terinstal di $PANEL_DIR. Jalankan 'install' terlebih dahulu."
+  cmd_backup
+  local latest_bk
+  latest_bk="$(ls -1t "${BACKUP_DIR}"/panelku-backup-*.tar.gz 2>/dev/null | head -1 || true)"
+
+  ensure_rust
+  sync_repo
+  build_binary
+
+  info "Merestart service $SERVICE_NAME..."
+  systemctl restart "$SERVICE_NAME"
+  sleep 2
+  if ! systemctl is-active --quiet "$SERVICE_NAME"; then
+    warn "Service gagal start setelah update! Melakukan rollback otomatis..."
+    if [ -n "$latest_bk" ]; then
+      RESTORE_FILE="$latest_bk"
+      cmd_restore
+    fi
+    error "Update gagal dan sudah di-rollback."
+  fi
+  log "Update PanelKu Rust selesai!"
+}
+
+cmd_reset() {
+  [ -d "$PANEL_DIR" ] || error "PanelKu Rust belum terinstal di $PANEL_DIR."
+  cmd_backup
+  systemctl stop "$SERVICE_NAME" 2>/dev/null || true
+
+  if [ "$HARD_RESET" = "1" ]; then
+    warn "Hard reset: menghapus SQLite DB & membuat ulang .env (backup sudah dibuat)..."
+    rm -f "$PANEL_DIR/storage/panelku.db" "$PANEL_DIR/storage/panelku.db-wal" "$PANEL_DIR/storage/panelku.db-shm"
+    rm -f "$PANEL_DIR/.env"
+    write_env_if_missing
+  else
+    info "Soft reset: membersihkan session aktif & merestart service..."
+    if [ -f "$PANEL_DIR/storage/panelku.db" ] && command -v sqlite3 >/dev/null 2>&1; then
+      sqlite3 "$PANEL_DIR/storage/panelku.db" "DELETE FROM sessions;" || true
+    fi
+  fi
+
+  systemctl start "$SERVICE_NAME"
+  log "Reset selesai."
+  if [ -n "$NEW_ADMIN_PASSWORD" ]; then
+    echo -e "  Login baru: ${YELLOW}admin${NC} / ${YELLOW}${NEW_ADMIN_PASSWORD}${NC}"
+  fi
+}
+
+cmd_install() {
+  install_dependencies
+  ensure_rust
+  sync_repo
+  build_binary
+  write_env_if_missing
+  install_service
+
+  if command -v ufw >/dev/null 2>&1; then
+    ufw allow "${PANEL_PORT}/tcp" comment 'PanelKu Rust' >/dev/null 2>&1 || true
+  fi
+
+  echo ""
+  echo -e "${GREEN}â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•${NC}"
+  echo -e "${GREEN}  PanelKu Rust terinstal & berjalan!    ${NC}"
+  echo -e "${GREEN}â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•${NC}"
+  echo -e "  URL:   ${CYAN}http://$(hostname -I | awk '{print $1}'):${PANEL_PORT}${NC}"
+  if [ -n "$NEW_ADMIN_PASSWORD" ]; then
+    echo -e "  Login: ${YELLOW}admin${NC} / ${YELLOW}${NEW_ADMIN_PASSWORD}${NC}"
+  fi
+  echo ""
+}
+
+check_root
+case "$COMMAND" in
+  install) cmd_install ;;
+  update)  cmd_update ;;
+  backup)  cmd_backup ;;
+  restore) cmd_restore ;;
+  reset)   cmd_reset ;;
+  status)  systemctl status "$SERVICE_NAME" --no-pager ;;
+  logs)    journalctl -u "$SERVICE_NAME" -n 50 --no-pager ;;
+esac
