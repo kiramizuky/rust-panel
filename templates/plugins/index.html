@@ -274,7 +274,7 @@ plugin-name/
       try {
         const res = await LP.get('/plugins/marketplace');
         if (res?.success) {
-          marketplaceData = res.data || [];
+          marketplaceData = Array.isArray(res.data) ? res.data : (res.data?.plugins || []);
           filterMarketplace();
         } else {
           container.innerHTML = '<div class="col-12" style="text-align:center;padding:30px;color:var(--accent-danger);">Failed to load marketplace</div>';
@@ -289,7 +289,7 @@ plugin-name/
       const q = document.getElementById('mkSearch').value.toLowerCase();
       const filtered = marketplaceData.filter(p => {
         if (cat !== 'all' && p.category !== cat) return false;
-        if (q && !p.name.toLowerCase().includes(q) && !p.description.toLowerCase().includes(q)) return false;
+        if (q && !(p.name || '').toLowerCase().includes(q) && !(p.description || '').toLowerCase().includes(q)) return false;
         return true;
       });
 

@@ -143,8 +143,64 @@ async fn page_plugin_view(
     State(ctx): State<UiCtx>,
     axum::extract::Path(name): axum::extract::Path<String>,
     nonce: Option<Extension<CspNonce>>,
-) -> Result<impl IntoResponse, AppError> {
-    render_page(&ctx, "plugins/index.html", Some(&format!("Plugin: {name}")), nonce).await
+) -> Result<axum::response::Response, AppError> {
+    let clean = name.trim();
+    if clean.is_empty()
+        || !clean
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err(AppError::BadRequest("Invalid plugin identifier".into()));
+    }
+
+    let native_redirect = match clean {
+        "cdn-manager" => Some("/cdn"),
+        "gpu-manager" => Some("/gpu"),
+        "iot-manager" => Some("/iot"),
+        "mail-manager" => Some("/mail"),
+        "power-manager" => Some("/power"),
+        "whatsapp-manager" => Some("/whatsapp"),
+        _ => None,
+    };
+    if let Some(target) = native_redirect {
+        return Ok(axum::response::Redirect::temporary(target).into_response());
+    }
+
+    let tmpl = ctx
+        .env
+        .get_template("plugins/detail.html")
+        .map_err(|e| AppError::Internal(format!("Template error (plugins/detail.html): {e}")))?;
+
+    let loaded_plugins = panelku_plugins::load_plugin_manifests(&ctx.plugins_dir);
+    let plugin = loaded_plugins
+        .iter()
+        .find(|m| m.id == clean)
+        .cloned()
+        .unwrap_or_else(|| panelku_plugins::loader::PluginManifest {
+            id: clean.to_string(),
+            name: clean.to_string(),
+            version: "1.0.0".to_string(),
+            description: "Plugin runtime workspace & configuration".to_string(),
+            path: format!("/plugins/{clean}"),
+            icon: "bi-plugin".to_string(),
+            color: "#38bdf8".to_string(),
+        });
+
+    let rendered = tmpl
+        .render(context! {
+            title => plugin.name.clone(),
+            pluginId => clean,
+            plugin => plugin,
+            loadedPlugins => loaded_plugins,
+        })
+        .map_err(|e| AppError::Internal(format!("Render error (plugins/detail.html): {e}")))?;
+
+    let final_html = match nonce {
+        Some(Extension(CspNonce(n))) => inject_nonce(rendered, &n),
+        None => rendered,
+    };
+
+    Ok((StatusCode::OK, Html(final_html)).into_response())
 }
 
 pub fn ui_router<S>() -> Router<S>

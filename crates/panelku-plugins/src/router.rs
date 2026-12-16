@@ -29,12 +29,25 @@ where
     Router::new()
         // Plugins & Marketplace & Dynamic Loader
         .route("/api/plugins", get(plugins::list_plugins))
-        .route("/api/plugins/marketplace", get(plugins::list_plugins))
+        .route("/api/plugins/marketplace", get(plugins::list_marketplace))
         .route("/api/plugins/loaded", get(loader::list_loaded_plugins))
+        .route("/api/plugins/install", post(plugins::install_plugin_body))
+        .route("/api/plugins/proxy", post(plugins::update_plugin_proxy))
+        .route("/api/plugins/uninstall", post(plugins::uninstall_plugin_body))
+        .route("/api/plugins/update", post(plugins::update_plugin_body))
+        .route("/api/plugins/update-all", post(plugins::update_all_plugins))
         .route("/api/plugins/updates", get(plugins::check_plugin_updates))
-        .route("/api/plugins/check-updates", get(plugins::check_plugin_updates))
-        .route("/api/plugins/policy", get(plugins::check_plugin_updates))
+        .route(
+            "/api/plugins/check-updates",
+            get(plugins::check_plugin_updates).post(plugins::check_plugin_updates),
+        )
+        .route(
+            "/api/plugins/policy",
+            get(plugins::get_policy).post(plugins::save_policy),
+        )
         .route("/api/plugins/auto-update", post(plugins::set_auto_update))
+        .route("/api/plugins/{id}/detail", get(plugins::get_plugin_detail))
+        .route("/api/plugins/{id}/action", post(plugins::plugin_action))
         .route("/api/plugins/{id}/toggle", post(loader::toggle_plugin))
         .route(
             "/api/plugins/{id}/install",

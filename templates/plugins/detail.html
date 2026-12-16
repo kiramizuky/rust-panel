@@ -1,0 +1,296 @@
+{% extends "layout.html" %}
+{% block body %}
+<div id="pluginDetailRoot" data-plugin-id="{{ pluginId | default('') }}">
+  <div class="lp-hero-header">
+    <div class="lp-hero-title-wrap">
+      <div class="lp-hero-icon" id="plHeroIconBox">
+        <i class="bi {{ plugin.icon | default('bi-plugin') }}" id="plHeroIcon" style="color:{{ plugin.color | default('#38bdf8') }};"></i>
+      </div>
+      <div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h1 class="lp-page-title" id="plTitle" style="margin:0;">{{ plugin.name | default(pluginId) }}</h1>
+          <span class="lp-badge lp-badge-ghost" id="plVersionBadge">v{{ plugin.version | default('1.0.0') }}</span>
+          <span class="lp-badge lp-badge-ghost" id="plCategoryBadge" style="text-transform:uppercase;font-size:10px;">plugin</span>
+        </div>
+        <p class="lp-page-subtitle" id="plDesc">{{ plugin.description | default('Plugin runtime workspace & configuration') }}</p>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <a href="/plugins" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;">
+        <i class="bi bi-arrow-left me-1"></i> All Plugins
+      </a>
+      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="btnRefreshPlugin">
+        <i class="bi bi-arrow-clockwise me-1"></i> Refresh
+      </button>
+    </div>
+  </div>
+
+  <div class="row g-3 mb-4">
+    <!-- Runtime Status & Controls -->
+    <div class="col-12 col-lg-5">
+      <div class="lp-glass-card h-100" style="padding:20px;">
+        <h5 style="font-size:14px;font-weight:600;margin-bottom:14px;">
+          <i class="bi bi-cpu text-info me-1"></i> Runtime &amp; Service Control
+        </h5>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:10px;background:rgba(0,0,0,0.18);margin-bottom:14px;">
+          <div>
+            <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;">Status</div>
+            <div id="plRuntimeBadge" style="margin-top:4px;">
+              <span class="lp-badge lp-badge-ghost"><span class="lp-badge-dot"></span>Checking...</span>
+            </div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;">Install State</div>
+            <div id="plInstallState" style="font-size:13px;font-weight:600;color:var(--text-primary);margin-top:4px;">-</div>
+          </div>
+        </div>
+
+        <div id="plMetaDetails" style="font-size:12px;color:var(--text-secondary);margin-bottom:16px;line-height:1.7;"></div>
+
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px;">
+          <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="btnDeployPlugin">
+            <i class="bi bi-rocket-takeoff me-1"></i> Deploy / Install
+          </button>
+          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-success" id="btnStartPlugin">
+            <i class="bi bi-play-circle me-1"></i> Start
+          </button>
+          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-warning" id="btnRestartPlugin">
+            <i class="bi bi-arrow-repeat me-1"></i> Restart
+          </button>
+          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-danger" id="btnStopPlugin">
+            <i class="bi bi-stop-circle me-1"></i> Stop
+          </button>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <a href="#" id="btnOpenProxyUi" target="_blank" rel="noopener noreferrer" class="btn-lp btn-lp-primary w-100 d-none" style="text-decoration:none;text-align:center;">
+            <i class="bi bi-box-arrow-up-right me-1"></i> Open External / Proxy UI
+          </a>
+          <a href="#" id="btnOpenNativeUi" class="btn-lp btn-lp-ghost w-100 d-none" style="text-decoration:none;text-align:center;">
+            <i class="bi bi-window me-1"></i> Open Dedicated Panel Module
+          </a>
+          <button type="button" class="btn-lp btn-lp-ghost text-danger w-100 btn-lp-sm" id="btnUninstallPlugin">
+            <i class="bi bi-trash me-1"></i> Uninstall / Disable Plugin
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Configuration -->
+    <div class="col-12 col-lg-7">
+      <div class="lp-glass-card h-100" style="padding:20px;">
+        <h5 style="font-size:14px;font-weight:600;margin-bottom:14px;">
+          <i class="bi bi-sliders text-primary me-1"></i> Plugin Configuration &amp; Reverse Proxy
+        </h5>
+
+        <div class="mb-3">
+          <label class="lp-label" for="plProxyInput">Proxy / External Web UI URL (Optional)</label>
+          <div style="display:flex;gap:8px;">
+            <input type="url" id="plProxyInput" class="form-control lp-input" placeholder="e.g. http://192.168.1.234:3000">
+            <button type="button" class="btn-lp btn-lp-primary" id="btnSaveProxy">
+              <i class="bi bi-check2 me-1"></i> Save
+            </button>
+          </div>
+          <small style="color:var(--text-muted);font-size:11px;display:block;margin-top:6px;">
+            When set, clicking Open on the plugins page will launch this Web UI URL in a new tab.
+          </small>
+        </div>
+
+        <div class="mb-3" id="plDeployPortRow" style="display:none;">
+          <label class="lp-label" for="plPortInput">Container Host Port</label>
+          <input type="number" id="plPortInput" class="form-control lp-input" min="1" max="65535" placeholder="3000" style="max-width:180px;">
+        </div>
+
+        <div class="form-check form-switch mb-3" style="font-size:13px;color:var(--text-secondary);">
+          <input class="form-check-input" type="checkbox" id="plAutoUpdateSwitch">
+          <label class="form-check-label" for="plAutoUpdateSwitch">Enable automatic updates for this plugin</label>
+        </div>
+
+        <hr style="border-color:var(--glass-border);">
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h6 style="font-size:13px;font-weight:600;margin:0;color:var(--text-primary);">
+            <i class="bi bi-terminal text-warning me-1"></i> Runtime Output &amp; Logs
+          </h6>
+          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="btnFetchLogs">
+            <i class="bi bi-journal-text me-1"></i> Reload Logs
+          </button>
+        </div>
+        <pre id="plLogsOutput" style="background:rgba(0,0,0,0.28);border:1px solid var(--glass-border);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;line-height:1.5;max-height:240px;overflow:auto;color:var(--text-secondary);margin:0;">Loading plugin details...</pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const PluginDetailPage = (() => {
+    const rootEl = document.getElementById('pluginDetailRoot');
+    const pluginId = (rootEl?.dataset.pluginId || '').trim() || window.location.pathname.split('/').filter(Boolean).pop() || '';
+    let currentPlugin = null;
+
+    function badgeForStatus(st) {
+      const s = String(st || '').toLowerCase();
+      if (s === 'running' || s === 'ready' || s === 'installed') {
+        return `<span class="lp-badge lp-badge-success"><span class="lp-badge-dot"></span>${LP.escHtml(st)}</span>`;
+      }
+      if (s === 'exited' || s === 'stopped') {
+        return `<span class="lp-badge lp-badge-danger"><span class="lp-badge-dot"></span>${LP.escHtml(st)}</span>`;
+      }
+      return `<span class="lp-badge lp-badge-ghost"><span class="lp-badge-dot"></span>${LP.escHtml(st || 'available')}</span>`;
+    }
+
+    async function loadDetail() {
+      if (!pluginId) return;
+      try {
+        const res = await LP.get(`/plugins/${encodeURIComponent(pluginId)}/detail`);
+        if (!res?.success || !res.data?.plugin) {
+          LP.toast(res?.message || 'Plugin tidak ditemukan', 'error');
+          return;
+        }
+        const p = res.data.plugin;
+        currentPlugin = p;
+
+        document.getElementById('plTitle').textContent = p.name || pluginId;
+        document.getElementById('plDesc').textContent = p.description || '';
+        document.getElementById('plVersionBadge').textContent = `v${p.version || '1.0.0'}`;
+        document.getElementById('plCategoryBadge').textContent = p.category || 'plugin';
+
+        const iconEl = document.getElementById('plHeroIcon');
+        if (iconEl) {
+          iconEl.className = `bi ${p.icon || 'bi-plugin'}`;
+          iconEl.style.color = p.color || '#38bdf8';
+        }
+
+        document.getElementById('plRuntimeBadge').innerHTML = badgeForStatus(p.runtimeStatus);
+        document.getElementById('plInstallState').textContent = p.installed ? 'Installed / Enabled' : 'Not Installed';
+
+        const metaLines = [];
+        metaLines.push(`<div><strong>Plugin ID:</strong> <code>${LP.escHtml(p.id)}</code></div>`);
+        if (p.dockerImage) metaLines.push(`<div><strong>Docker Image:</strong> <code>${LP.escHtml(p.dockerImage)}</code></div>`);
+        if (p.containerName) metaLines.push(`<div><strong>Container:</strong> <code>${LP.escHtml(p.containerName)}</code></div>`);
+        if (p.defaultPort) {
+          metaLines.push(`<div><strong>Default Port:</strong> <code>${LP.escHtml(String(p.defaultPort))}</code></div>`);
+          document.getElementById('plDeployPortRow').style.display = '';
+          const portInput = document.getElementById('plPortInput');
+          if (portInput && !portInput.value) portInput.value = String(p.defaultPort);
+        }
+        document.getElementById('plMetaDetails').innerHTML = metaLines.join('');
+
+        document.getElementById('plProxyInput').value = p.proxyUrl || '';
+        document.getElementById('plAutoUpdateSwitch').checked = Boolean(p.autoUpdate);
+
+        const proxyBtn = document.getElementById('btnOpenProxyUi');
+        if (p.proxyUrl) {
+          proxyBtn.href = p.proxyUrl;
+          proxyBtn.classList.remove('d-none');
+        } else if (p.defaultPort && p.runtimeStatus === 'running') {
+          proxyBtn.href = `${window.location.protocol}//${window.location.hostname}:${p.defaultPort}`;
+          proxyBtn.classList.remove('d-none');
+        } else {
+          proxyBtn.classList.add('d-none');
+        }
+
+        const nativeBtn = document.getElementById('btnOpenNativeUi');
+        if (p.nativeRoute) {
+          nativeBtn.href = p.nativeRoute;
+          nativeBtn.classList.remove('d-none');
+        } else {
+          nativeBtn.classList.add('d-none');
+        }
+
+        const logsEl = document.getElementById('plLogsOutput');
+        logsEl.textContent = (res.data.logs || '').trim() || 'No runtime logs available yet.';
+      } catch (err) {
+        LP.toast(err?.message || 'Failed to load plugin details', 'error');
+      }
+    }
+
+    async function runAction(action) {
+      const portVal = Number(document.getElementById('plPortInput')?.value || 0);
+      const body = { action };
+      if (portVal > 0) body.port = portVal;
+      try {
+        const res = await LP.post(`/plugins/${encodeURIComponent(pluginId)}/action`, body);
+        if (res?.success) {
+          if (res.data?.processId && LP.ProcessModal) {
+            LP.ProcessModal.open(res.data.processId, {
+              title: `${currentPlugin?.name || pluginId} (${action})`,
+              onComplete: () => loadDetail()
+            });
+          } else {
+            LP.toast(res.message || `Action ${action} completed`, 'success');
+            if (res.data?.output) {
+              document.getElementById('plLogsOutput').textContent = res.data.output;
+            }
+            await loadDetail();
+          }
+        } else {
+          LP.toast(res?.message || `Action ${action} failed`, 'error');
+        }
+      } catch (err) {
+        LP.toast(err?.message || `Error executing ${action}`, 'error');
+      }
+    }
+
+    async function saveProxy() {
+      const proxyUrl = document.getElementById('plProxyInput').value.trim();
+      try {
+        const res = await LP.post('/plugins/proxy', { id: pluginId, proxyUrl });
+        if (res?.success) {
+          LP.toast(res.message || 'Proxy saved', 'success');
+          await loadDetail();
+        } else {
+          LP.toast(res?.message || 'Failed saving proxy', 'error');
+        }
+      } catch (err) {
+        LP.toast(err?.message || 'Error saving proxy', 'error');
+      }
+    }
+
+    async function toggleAutoUpdate(checked) {
+      try {
+        const res = await LP.post('/plugins/policy', { pluginId, autoUpdate: checked });
+        if (res?.success) LP.toast('Auto-update updated', 'success');
+      } catch {
+        LP.toast('Failed to update policy', 'error');
+      }
+    }
+
+    async function uninstallPlugin() {
+      if (typeof LP.confirm === 'function') {
+        const ok = await LP.confirm(`Uninstall/disable plugin ${currentPlugin?.name || pluginId}?`);
+        if (!ok) return;
+      }
+      try {
+        const res = await LP.post('/plugins/uninstall', { id: pluginId });
+        if (res?.success) {
+          LP.toast(res.message || 'Plugin uninstalled', 'success');
+          window.location.href = '/plugins';
+        } else {
+          LP.toast(res?.message || 'Failed to uninstall plugin', 'error');
+        }
+      } catch (err) {
+        LP.toast(err?.message || 'Uninstall failed', 'error');
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('btnRefreshPlugin')?.addEventListener('click', loadDetail);
+      document.getElementById('btnDeployPlugin')?.addEventListener('click', () => runAction('deploy'));
+      document.getElementById('btnStartPlugin')?.addEventListener('click', () => runAction('start'));
+      document.getElementById('btnRestartPlugin')?.addEventListener('click', () => runAction('restart'));
+      document.getElementById('btnStopPlugin')?.addEventListener('click', () => runAction('stop'));
+      document.getElementById('btnFetchLogs')?.addEventListener('click', () => runAction('logs'));
+      document.getElementById('btnSaveProxy')?.addEventListener('click', saveProxy);
+      document.getElementById('btnUninstallPlugin')?.addEventListener('click', uninstallPlugin);
+      document.getElementById('plAutoUpdateSwitch')?.addEventListener('change', (e) => {
+        toggleAutoUpdate(e.target.checked);
+      });
+      loadDetail();
+    });
+
+    return { loadDetail };
+  })();
+</script>
+{% endblock %}
