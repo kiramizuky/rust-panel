@@ -73,12 +73,12 @@ pub async fn stats(user: AuthUser) -> Result<impl IntoResponse, AppError> {
 pub async fn services(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
     let mut results = Vec::new();
-    for svc in ["nginx", "caddy", "apache2", "mariadb", "mysql", "postgresql", "redis-server", "docker"] {
-        let out = run_safe_command("systemctl", &["is-active", svc], 2500).await;
+    for svc in ["nginx", "caddy", "apache", "mariadb", "postgresql", "redis", "docker"] {
+        let (unit, active, state) = panelku_core::distro::service_is_active(svc).await;
         results.push(json!({
-            "name": svc,
-            "active": out.ok && out.stdout.trim() == "active",
-            "state": out.stdout.trim(),
+            "name": unit,
+            "active": active,
+            "state": state,
         }));
     }
     Ok(ok(json!({ "services": results }), "Agent services retrieved"))

@@ -9,7 +9,7 @@
     </div>
   </div>
   <div style="display:flex;gap:10px">
-    <button class="btn-lp btn-lp-ghost" onclick="GPU.loadData()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+    <button class="btn-lp btn-lp-ghost" data-lp-click="GPU.loadData"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
   </div>
 </div>
 
@@ -18,7 +18,7 @@
     <i class="bi bi-cpu" style="font-size:48px;color:var(--text-muted);opacity:0.3;"></i>
     <h4 style="margin:20px 0 10px;">No NVIDIA GPU Detected</h4>
     <p style="color:var(--text-muted);font-size:13px;">This server does not have an NVIDIA GPU or the NVIDIA driver is not installed.</p>
-    <button class="btn-lp btn-lp-primary mt-3" onclick="GPU.checkGpu()"><i class="bi bi-arrow-clockwise"></i> Check Again</button>
+    <button class="btn-lp btn-lp-primary mt-3" data-lp-click="GPU.checkGpu"><i class="bi bi-arrow-clockwise"></i> Check Again</button>
   </div>
 </div>
 
@@ -52,11 +52,11 @@
         <label class="lp-label">Power Limit (Watts)</label>
         <div style="display:flex;gap:8px;">
           <input type="number" id="gpuPowerWatts" class="lp-input" placeholder="e.g. 150" style="flex:1;font-size:12px;">
-          <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="GPU.setPowerLimit()">Set</button>
+          <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="GPU.setPowerLimit">Set</button>
         </div>
       </div>
     </div>
-    <button class="btn-lp btn-lp-danger btn-lp-sm mt-3" onclick="GPU.resetGpu()"><i class="bi bi-arrow-counterclockwise"></i> Reset Selected GPU</button>
+    <button class="btn-lp btn-lp-danger btn-lp-sm mt-3" data-lp-click="GPU.resetGpu"><i class="bi bi-arrow-counterclockwise"></i> Reset Selected GPU</button>
   </div>
 </div>
 

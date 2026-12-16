@@ -32,7 +32,8 @@ pub async fn get_status(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("redis", "read")?;
 
-    let installed = run_safe_command("which", &["redis-server"], 3000).await.ok;
+    let installed = run_safe_command("which", &["redis-server"], 3000).await.ok
+        || run_safe_command("which", &["redis-cli"], 3000).await.ok;
     if !installed {
         return Ok(ok(
             json!({ "installed": false, "running": false }),
@@ -40,10 +41,7 @@ pub async fn get_status(
         ));
     }
 
-    let svc = run_safe_command("systemctl", &["is-active", "redis-server"], 3000).await;
-    let svc_alt = run_safe_command("systemctl", &["is-active", "redis"], 3000).await;
-    let running = (svc.ok && svc.stdout.trim() == "active")
-        || (svc_alt.ok && svc_alt.stdout.trim() == "active");
+    let (_unit, running, _state) = panelku_core::distro::service_is_active("redis").await;
     let ping = run_safe_command("redis-cli", &["PING"], 3000).await;
 
     Ok(ok(
@@ -72,10 +70,7 @@ pub async fn service_action(
         .try_acquire("redis_service")
         .map_err(AppError::Conflict)?;
 
-    let mut out = run_safe_command("systemctl", &[&body.action, "redis-server"], 15_000).await;
-    if !out.ok {
-        out = run_safe_command("systemctl", &[&body.action, "redis"], 15_000).await;
-    }
+    let out = panelku_core::distro::service_control("redis", &body.action).await;
 
     if !out.ok {
         return Err(AppError::Internal(format!(

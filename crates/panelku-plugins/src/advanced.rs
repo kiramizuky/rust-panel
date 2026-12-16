@@ -163,10 +163,9 @@ pub async fn analytics_services(user: AuthUser) -> Result<impl IntoResponse, App
     let mut services = Vec::new();
     let mut running = 0usize;
     let mut failed = 0usize;
-    for svc in ["nginx", "caddy", "apache2", "mariadb", "mysql", "postgresql", "redis-server", "docker", "ssh"] {
-        let out = panelku_core::guard::run_safe_command("systemctl", &["is-active", svc], 2000).await;
-        let status = out.stdout.trim().to_string();
-        let state = if out.ok && status == "active" {
+    for svc in ["nginx", "caddy", "apache", "mariadb", "postgresql", "redis", "docker", "ssh"] {
+        let (unit, active, status) = panelku_core::distro::service_is_active(svc).await;
+        let state = if active {
             running += 1;
             "active"
         } else if status == "failed" {
@@ -176,7 +175,7 @@ pub async fn analytics_services(user: AuthUser) -> Result<impl IntoResponse, App
             "inactive"
         };
         services.push(json!({
-            "name": svc,
+            "name": unit,
             "active": state,
             "sub": if state == "active" { "running" } else { status.as_str() },
             "status": status,
@@ -412,8 +411,20 @@ pub async fn analytics_logs_web(
     let svc = q.service.as_deref().unwrap_or("nginx");
     let kind = q.log_type.as_deref().unwrap_or("access");
     let path = match (svc, kind) {
-        ("apache" | "apache2", "error") => "/var/log/apache2/error.log",
-        ("apache" | "apache2", _) => "/var/log/apache2/access.log",
+        ("apache" | "apache2" | "httpd", "error") => {
+            if std::path::Path::new("/var/log/apache2/error.log").exists() {
+                "/var/log/apache2/error.log"
+            } else {
+                "/var/log/httpd/error_log"
+            }
+        }
+        ("apache" | "apache2" | "httpd", _) => {
+            if std::path::Path::new("/var/log/apache2/access.log").exists() {
+                "/var/log/apache2/access.log"
+            } else {
+                "/var/log/httpd/access_log"
+            }
+        }
         (_, "error") => "/var/log/nginx/error.log",
         _ => "/var/log/nginx/access.log",
     };

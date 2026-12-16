@@ -7,10 +7,12 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=/opt/panelku-rust
 EnvironmentFile=/opt/panelku-rust/.env
-ExecStart=/opt/panelku-rust/panelku-server
+ExecStart=/opt/panelku-rust/bin/panelku-server
 Restart=always
 RestartSec=3
 LimitNOFILE=65535
+UMask=0077
+PrivateTmp=true
 NoNewPrivileges=false
 
 [Install]

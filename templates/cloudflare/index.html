@@ -9,7 +9,7 @@
     </div>
   </div>
   <div style="display:flex;gap:10px">
-    <button class="btn-lp btn-lp-ghost" onclick="CloudflarePage.loadStatus()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+    <button class="btn-lp btn-lp-ghost" data-lp-click="CloudflarePage.loadStatus"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
   </div>
 </div>
 
@@ -25,14 +25,14 @@
         <div style="font-size:11px; color:var(--text-muted); margin-top:5px;" id="tunnelContainerInfo"></div>
       </div>
 
-      <form id="cloudflareForm" onsubmit="CloudflarePage.startTunnel(event)">
+      <form id="cloudflareForm" data-lp-submit="CloudflarePage.startTunnel">
         <div class="lp-form-group">
           <label class="lp-label">Cloudflare Tunnel Token</label>
           <textarea id="cfToken" class="lp-input font-mono" rows="5" placeholder="Paste your Cloudflare Zero Trust Tunnel Token here..." required></textarea>
         </div>
         <div class="d-flex gap-2 mt-4">
           <button type="submit" class="btn-lp btn-lp-primary flex-fill" id="btnStart">Connect Tunnel</button>
-          <button type="button" class="btn-lp btn-lp-danger" id="btnStop" onclick="CloudflarePage.stopTunnel()" style="display:none;">Disconnect</button>
+          <button type="button" class="btn-lp btn-lp-danger" id="btnStop" data-lp-click="CloudflarePage.stopTunnel" style="display:none;">Disconnect</button>
         </div>
       </form>
     </div>
@@ -119,6 +119,7 @@ const CloudflarePage = (() => {
 
   return { loadStatus, startTunnel, stopTunnel };
 })();
+window.CloudflarePage = CloudflarePage;
 
 document.addEventListener('DOMContentLoaded', () => {
   CloudflarePage.loadStatus();

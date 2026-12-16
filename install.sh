@@ -83,6 +83,7 @@ while [ $# -gt 0 ]; do
     --repo|-r)   REPO_URL="$2"; shift 2 ;;
     --user|-u)   PANEL_USER="$2"; shift 2 ;;
     --ssh-key)   SSH_KEY_PATH="$2"; shift 2 ;;
+    --upgrade)   UPGRADE_PACKAGES=1; shift ;;
     --hard)      HARD_RESET=1; shift ;;
     --help|-h)   usage ;;
     *)
@@ -111,6 +112,7 @@ configure_git_ssh() {
   # Saat dijalankan via sudo, gunakan SSH key milik $SUDO_USER jika /root/.ssh belum punya key
   if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
     local root_has_key=0
+    local k
     for k in /root/.ssh/id_ed25519 /root/.ssh/id_rsa /root/.ssh/id_ecdsa; do
       [ -f "$k" ] && root_has_key=1 && break
     done
@@ -148,7 +150,7 @@ upgrade_packages() {
       DEBIAN_FRONTEND=noninteractive apt-get upgrade -y || true
       ;;
     dnf|yum)
-      $PM upgrade -y || true
+      "$PM" upgrade -y || true
       ;;
     pacman)
       pacman -Syu --noconfirm || true
@@ -178,7 +180,7 @@ install_dependencies() {
       DEBIAN_FRONTEND=noninteractive apt-get install -y curl git openssh-client openssl pkg-config build-essential sqlite3 nginx ufw || true
       ;;
     dnf|yum)
-      $PM install -y curl git openssh-clients openssl pkgconfig gcc gcc-c++ make sqlite nginx ufw || true
+      "$PM" install -y curl git openssh-clients openssl pkgconfig gcc gcc-c++ make sqlite nginx ufw || true
       ;;
     pacman)
       pacman -Sy --noconfirm --needed curl git openssh openssl pkgconf base-devel sqlite nginx ufw || true
@@ -223,8 +225,9 @@ sync_repo() {
     log "Source berhasil diperbarui tanpa konflik"
   else
     if [ -d "$PANEL_DIR" ] && [ -n "$(ls -A "$PANEL_DIR" 2>/dev/null || true)" ]; then
-      local tmp_preserve="/tmp/panelku_rust_preserve_$(date +%s)"
-      mkdir -p "$tmp_preserve"
+      local tmp_preserve
+      tmp_preserve="$(mktemp -d /tmp/panelku_preserve.XXXXXX)"
+      chmod 700 "$tmp_preserve"
       [ -f "$PANEL_DIR/.env" ] && cp -a "$PANEL_DIR/.env" "$tmp_preserve/"
       [ -d "$PANEL_DIR/storage" ] && cp -a "$PANEL_DIR/storage" "$tmp_preserve/"
       mv "$PANEL_DIR" "${PANEL_DIR}.non_git.bak.$(date +%s)"
@@ -242,10 +245,11 @@ sync_repo() {
 }
 
 build_binary() {
-  cd "$PANEL_DIR"
+  cd "$PANEL_DIR" || error "Gagal masuk ke direktori $PANEL_DIR"
   info "Mengkompilasi PanelKu Rust (release)..."
   cargo build --release --workspace
   mkdir -p "$PANEL_DIR/bin" "$PANEL_DIR/storage/backups"
+  chmod 700 "$PANEL_DIR/storage"
   cp -f "$PANEL_DIR/target/release/panelku-server" "$PANEL_DIR/bin/panelku-server"
   chmod +x "$PANEL_DIR/bin/panelku-server"
   log "Binary siap di $PANEL_DIR/bin/panelku-server"
@@ -276,6 +280,12 @@ EOF
 }
 
 install_service() {
+  mkdir -p "$PANEL_DIR/storage"
+  chmod 700 "$PANEL_DIR/storage"
+  [ -f "$PANEL_DIR/.env" ] && chmod 600 "$PANEL_DIR/.env"
+  if [ "$PANEL_USER" != "root" ] && id "$PANEL_USER" >/dev/null 2>&1; then
+    chown -R "${PANEL_USER}:${PANEL_USER}" "$PANEL_DIR/storage" "$PANEL_DIR/.env" 2>/dev/null || true
+  fi
   cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
 [Unit]
 Description=PanelKu Rust Server (Axum + SQLx + Tokio)
@@ -292,6 +302,8 @@ ExecStart=${PANEL_DIR}/bin/panelku-server
 Restart=always
 RestartSec=3
 LimitNOFILE=65535
+UMask=0077
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
@@ -310,11 +322,12 @@ EOF
 cmd_backup() {
   [ -d "$PANEL_DIR" ] || error "Direktori $PANEL_DIR tidak ditemukan."
   mkdir -p "$BACKUP_DIR"
+  chmod 700 "$BACKUP_DIR"
   local ts archive tmp_dir
   ts="$(date +%Y%m%d_%H%M%S)"
   archive="${BACKUP_DIR}/panelku-backup-${ts}.tar.gz"
-  tmp_dir="/tmp/panelku_bk_${ts}"
-  mkdir -p "$tmp_dir"
+  tmp_dir="$(mktemp -d /tmp/panelku_bk.XXXXXX)"
+  chmod 700 "$tmp_dir"
 
   info "Membuat backup ke ${archive}..."
   [ -f "$PANEL_DIR/.env" ] && cp -a "$PANEL_DIR/.env" "$tmp_dir/.env"
@@ -338,6 +351,7 @@ cmd_backup() {
 cmd_restore() {
   local target="${RESTORE_FILE:-}"
   if [ -z "$target" ]; then
+    # shellcheck disable=SC2012
     target="$(ls -1t "${BACKUP_DIR}"/panelku-backup-*.tar.gz 2>/dev/null | head -1 || true)"
   fi
   [ -n "$target" ] && [ -f "$target" ] || error "File backup tidak ditemukan (${BACKUP_DIR})."
@@ -345,8 +359,9 @@ cmd_restore() {
   info "Merestore dari ${target}..."
   systemctl stop "$SERVICE_NAME" 2>/dev/null || true
 
-  local tmp_dir="/tmp/panelku_restore_$(date +%s)"
-  mkdir -p "$tmp_dir"
+  local tmp_dir
+  tmp_dir="$(mktemp -d /tmp/panelku_restore.XXXXXX)"
+  chmod 700 "$tmp_dir"
   tar -xzf "$target" -C "$tmp_dir"
 
   mkdir -p "$PANEL_DIR/storage" "$PANEL_DIR/bin"
@@ -366,6 +381,7 @@ cmd_update() {
   fi
   cmd_backup
   local latest_bk
+  # shellcheck disable=SC2012
   latest_bk="$(ls -1t "${BACKUP_DIR}"/panelku-backup-*.tar.gz 2>/dev/null | head -1 || true)"
 
   ensure_rust
@@ -420,6 +436,10 @@ cmd_install() {
 
   if command -v ufw >/dev/null 2>&1; then
     ufw allow "${PANEL_PORT}/tcp" comment 'PanelKu Rust' >/dev/null 2>&1 || true
+  fi
+  if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd --permanent --add-port="${PANEL_PORT}/tcp" >/dev/null 2>&1 || true
+    firewall-cmd --reload >/dev/null 2>&1 || true
   fi
 
   echo ""

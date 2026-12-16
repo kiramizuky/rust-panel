@@ -9,7 +9,7 @@
     </div>
   </div>
   <div style="display:flex;gap:10px">
-    <button class="btn-lp btn-lp-primary" onclick="WhatsappPage.showCreateModal()"><i class="bi bi-plus-lg"></i> Add Account</button>
+    <button class="btn-lp btn-lp-primary" data-lp-click="WhatsappPage.showCreateModal"><i class="bi bi-plus-lg"></i> Add Account</button>
   </div>
 </div>
 
@@ -107,7 +107,7 @@
         <h5 class="modal-title font-mono" style="font-size:14px">Add WhatsApp Session</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
-      <form id="createAccountForm" onsubmit="WhatsappPage.createAccount(event)">
+      <form id="createAccountForm" data-lp-submit="WhatsappPage.createAccount">
         <div class="modal-body">
           <div class="lp-form-group">
             <label class="lp-label">Session Name (Unique)</label>
@@ -131,7 +131,7 @@
         <h5 class="modal-title font-mono" style="font-size:14px" id="webhookModalTitle">Configure Webhook</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
-      <form id="webhookForm" onsubmit="WhatsappPage.submitWebhook(event)">
+      <form id="webhookForm" data-lp-submit="WhatsappPage.submitWebhook">
         <input type="hidden" id="webhookSessionName">
         <div class="modal-body">
           <div class="lp-form-group">
@@ -156,7 +156,7 @@
         <h5 class="modal-title font-mono" style="font-size:14px">Test Send Message</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
-      <form id="testMsgForm" onsubmit="WhatsappPage.submitTestMessage(event)">
+      <form id="testMsgForm" data-lp-submit="WhatsappPage.submitTestMessage">
         <input type="hidden" id="testSessionName">
         <div class="modal-body">
           <div class="lp-form-group">

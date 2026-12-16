@@ -17,12 +17,12 @@
       </div>
     </div>
     <div class="d-flex gap-2">
-      <button class="btn-lp btn-lp-ghost" onclick="document.querySelector('iframe').contentDocument.querySelector('.swagger-ui .btn.authorize')?.click()" style="font-size:12px;">
+      <button type="button" id="btnSwaggerAuthorize" class="btn-lp btn-lp-ghost" style="font-size:12px;">
         <i class="bi bi-shield-lock me-1"></i> Authorize
       </button>
-      <button class="btn-lp btn-lp-ghost" onclick="window.open('/api/api-docs/spec.json', '_blank')" style="font-size:12px;">
+      <a href="/api/api-docs/spec.json" target="_blank" class="btn-lp btn-lp-ghost" style="font-size:12px; text-decoration:none;">
         <i class="bi bi-filetype-json me-1"></i> Raw Spec
-      </button>
+      </a>
     </div>
   </div>
 
@@ -77,6 +77,9 @@
     
     // Append iframe to container (after loading spinner)
     container.appendChild(iframe);
+    document.getElementById('btnSwaggerAuthorize')?.addEventListener('click', () => {
+      iframe.contentDocument?.querySelector('.swagger-ui .btn.authorize')?.click();
+    });
   })();
 </script>
 

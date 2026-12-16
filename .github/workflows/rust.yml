@@ -7,6 +7,13 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -37,6 +44,77 @@ jobs:
 
       - name: Run workspace tests
         run: cargo test --workspace --verbose
+
+  security-and-lint:
+    name: Security, ShellCheck & Integrity Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run ShellCheck on install.sh
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          fi
+          shellcheck -S warning install.sh
+
+      - name: Scan for leaked secrets & sensitive files
+        run: |
+          LEAKED_FILES="$(find . -path './.git' -prune -o -path './target' -prune -o -type f \( -name '.env' -o -name '*.db' -o -name '*.sqlite' -o -name '*.key' -o -name '*.pem' -o -name '*.p12' -o -name '*.pfx' \) -print)"
+          if [ -n "$LEAKED_FILES" ]; then
+            echo "ERROR: Sensitive files detected in repository:"
+            echo "$LEAKED_FILES"
+            exit 1
+          fi
+          if grep -rnE "BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|AKIA[0-9A-Z]{16}" crates/ templates/ public/ install.sh 2>/dev/null; then
+            echo "ERROR: Hardcoded credential or private key pattern detected!"
+            exit 1
+          fi
+
+      - name: Verify Rust safety, unique routes, distro abstraction & CSP
+        run: |
+          if grep -rnE "\bunsafe\s*\{" crates/; then
+            echo "ERROR: unsafe block found in crates/"
+            exit 1
+          fi
+          if grep -rnE "apt-get|DEBIAN_FRONTEND" crates/ | grep -v "crates/panelku-core/src/distro.rs"; then
+            echo "ERROR: Debian/APT hardcoding leaked outside distro.rs!"
+            exit 1
+          fi
+          if grep -rnE "on(click|change|input|submit|keyup|keydown|keypress|mouse[a-z]*)=" templates/; then
+            echo "ERROR: CSP-violating inline event handler detected in templates/"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import pathlib, re, sys
+          from collections import defaultdict
+          seen = defaultdict(list)
+          pat = re.compile(r'\.route\(\s*"([^"]+)"')
+          for p in pathlib.Path("crates").rglob("*.rs"):
+              txt = p.read_text(encoding="utf-8", errors="ignore")
+              for m in pat.finditer(txt):
+                  seen[m.group(1)].append(str(p))
+          dups = {k: v for k, v in seen.items() if len(v) > 1}
+          if dups:
+              print("ERROR: Duplicate Axum routes detected:", dups)
+              sys.exit(1)
+          print(f"Verified {sum(len(v) for v in seen.values())} unique Axum routes.")
+          PY
+
+      - name: Cargo dependency security audit
+        run: |
+          if [ -f Cargo.lock ]; then
+            cargo install --locked cargo-audit || true
+            if command -v cargo-audit >/dev/null 2>&1; then
+              cargo audit
+            fi
+          else
+            echo "Cargo.lock not tracked; generating temporary lockfile for advisory audit..."
+            cargo generate-lockfile
+            cargo install --locked cargo-audit
+            cargo audit
+          fi
 
   multi-distro-smoke:
     name: Multi-Distro Smoke (${{ matrix.distro.name }})
@@ -80,15 +158,5 @@ jobs:
                 bash -n install.sh
               fi
               ! (grep -rnE "apt-get|DEBIAN_FRONTEND" crates/ | grep -v "crates/panelku-core/src/distro.rs")
-              ! grep -rnE "on(click|change|input|submit|keyup|keydown|keypress|mouse[a-z]*)=" \
-                templates/layout.html \
-                templates/login/index.html \
-                templates/filemanager/index.html \
-                templates/apache/index.html \
-                templates/python/index.html \
-                templates/redis/index.html \
-                templates/nodejs/index.html \
-                templates/mongodb/index.html \
-                templates/plugins/index.html \
-                templates/monitor/index.html
+              ! grep -rnE "on(click|change|input|submit|keyup|keydown|keypress|mouse[a-z]*)=" templates/
             '

@@ -11,13 +11,25 @@ use crate::router::SecurityCtx;
 const MONITORED_SERVICES: &[&str] = &[
     "nginx",
     "caddy",
+    "apache",
     "apache2",
     "httpd",
     "mariadb",
     "mysql",
     "mysqld",
     "postgresql",
+    "redis",
     "redis-server",
+    "docker",
+    "fail2ban",
+];
+
+const DEFAULT_LOGICAL_SERVICES: &[&str] = &[
+    "nginx",
+    "caddy",
+    "apache",
+    "mariadb",
+    "postgresql",
     "redis",
     "docker",
     "fail2ban",
@@ -110,7 +122,7 @@ pub async fn get_config(
                 "cpuThreshold": 90,
                 "ramThreshold": 90,
                 "diskThreshold": 90,
-                "services": ["nginx", "mariadb", "redis-server", "docker"],
+                "services": ["nginx", "mariadb", "redis", "docker"],
             })
         });
     Ok(ok(json!({ "config": cfg }), "Auto-heal config retrieved"))
@@ -144,18 +156,19 @@ pub async fn run_health_check(
     user.require_permission("autoheal", "read")?;
 
     let mut statuses = Vec::new();
-    for svc in MONITORED_SERVICES {
-        let installed = run_safe_command("systemctl", &["cat", svc], 2000).await.ok;
+    for svc in DEFAULT_LOGICAL_SERVICES {
+        let unit = panelku_core::distro::resolve_service_name(svc).await;
+        let installed = run_safe_command("systemctl", &["cat", &unit], 2000).await.ok
+            || std::path::Path::new(&format!("/etc/init.d/{unit}")).exists();
         if !installed {
             continue;
         }
-        let out = run_safe_command("systemctl", &["is-active", svc], 2500).await;
-        let active = out.ok && out.stdout.trim() == "active";
+        let (_, active, state) = panelku_core::distro::service_is_active(svc).await;
         statuses.push(json!({
-            "name": svc,
-            "service": svc,
+            "name": unit,
+            "service": unit,
             "active": active,
-            "state": out.stdout.trim(),
+            "state": state,
         }));
     }
 
@@ -207,7 +220,7 @@ pub async fn heal_service(
     if !MONITORED_SERVICES.contains(&svc) {
         return Err(AppError::BadRequest("Service is not in monitored allowlist".into()));
     }
-    let out = run_safe_command("systemctl", &["restart", svc], 15_000).await;
+    let out = panelku_core::distro::service_control(svc, "restart").await;
     let status = if out.ok { "resolved" } else { "failed" };
     record_incident(
         &ctx.db,
@@ -232,23 +245,25 @@ pub async fn heal_all(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("autoheal", "manage")?;
     let mut healed = Vec::new();
-    for svc in MONITORED_SERVICES {
-        let installed = run_safe_command("systemctl", &["cat", svc], 2000).await.ok;
+    for svc in DEFAULT_LOGICAL_SERVICES {
+        let unit = panelku_core::distro::resolve_service_name(svc).await;
+        let installed = run_safe_command("systemctl", &["cat", &unit], 2000).await.ok
+            || std::path::Path::new(&format!("/etc/init.d/{unit}")).exists();
         if !installed {
             continue;
         }
-        let check = run_safe_command("systemctl", &["is-active", svc], 2000).await;
-        if !(check.ok && check.stdout.trim() == "active") {
-            let restart = run_safe_command("systemctl", &["restart", svc], 15_000).await;
-            healed.push(json!({ "service": svc, "ok": restart.ok }));
+        let (_, active, _) = panelku_core::distro::service_is_active(svc).await;
+        if !active {
+            let restart = panelku_core::distro::service_control(svc, "restart").await;
+            healed.push(json!({ "service": unit, "ok": restart.ok }));
             record_incident(
                 &ctx.db,
-                &format!("Auto-Heal All: {svc}"),
+                &format!("Auto-Heal All: {unit}"),
                 "service_recovery",
                 "high",
-                &format!("Service {svc} was inactive; attempted restart"),
-                "Inactive systemd unit",
-                &format!("systemctl restart {svc}"),
+                &format!("Service {unit} was inactive; attempted restart"),
+                "Inactive service unit",
+                &format!("service_control restart {unit}"),
                 if restart.ok { "resolved" } else { "failed" },
             )
             .await;

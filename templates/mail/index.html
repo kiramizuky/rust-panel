@@ -9,7 +9,7 @@
     </div>
   </div>
   <div style="display:flex;gap:10px;align-items:center;">
-    <button class="btn-lp btn-lp-ghost" id="mailRefreshBtn" onclick="MAIL.loadData()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+    <button class="btn-lp btn-lp-ghost" id="mailRefreshBtn" data-lp-click="MAIL.loadData"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
   </div>
 </div>
 
@@ -63,10 +63,10 @@
           You can deploy a native mail server in 1-click or use containerized mail services.
         </p>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <button class="btn-lp btn-lp-primary" id="mailInstallBtn" onclick="MAIL.install()">
+          <button class="btn-lp btn-lp-primary" id="mailInstallBtn" data-lp-click="MAIL.install">
             <i class="bi bi-download"></i> Install Mail Server (Postfix + Dovecot)
           </button>
-          <button class="btn-lp btn-lp-ghost" onclick="MAIL.openDnsHelperPreview()">
+          <button class="btn-lp btn-lp-ghost" data-lp-click="MAIL.openDnsHelperPreview">
             <i class="bi bi-shield-check"></i> DNS & Deliverability Guide (SPF/DKIM/rDNS)
           </button>
         </div>
@@ -111,7 +111,7 @@
         </p>
         <div style="position:relative;">
           <pre style="background:rgba(0,0,0,0.3);padding:10px 14px;border-radius:8px;font-size:11px;overflow:auto;margin:0;color:#94a3b8;border:1px solid var(--glass-border);">docker run -d --name mailserver \<br>  -p 25:25 -p 587:587 -p 993:993 \<br>  -v /data/mail:/var/mail \<br>  mailserver/docker-mailserver:latest</pre>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" style="position:absolute;top:6px;right:6px;padding:2px 8px;font-size:11px;" onclick="MAIL.copySnippet('docker run -d --name mailserver -p 25:25 -p 587:587 -p 993:993 -v /data/mail:/var/mail mailserver/docker-mailserver:latest')">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" style="position:absolute;top:6px;right:6px;padding:2px 8px;font-size:11px;" data-lp-click="MAIL.copySnippet" data-lp-arg="docker run -d --name mailserver -p 25:25 -p 587:587 -p 993:993 -v /data/mail:/var/mail mailserver/docker-mailserver:latest">
             <i class="bi bi-clipboard"></i> Copy
           </button>
         </div>
@@ -139,7 +139,7 @@
     <div class="tab-pane fade show active" id="mail-domains">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <span style="font-size:13px;color:var(--text-muted);">Virtual mail domains served by Postfix</span>
-        <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="MAIL.showAddDomainModal()"><i class="bi bi-plus-lg"></i> Add Domain</button>
+        <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="MAIL.showAddDomainModal"><i class="bi bi-plus-lg"></i> Add Domain</button>
       </div>
       <div class="lp-glass-card" style="padding:0;overflow:hidden;">
         <table class="lp-table">
@@ -161,7 +161,7 @@
     <div class="tab-pane fade" id="mail-accounts">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <span style="font-size:13px;color:var(--text-muted);">User mailboxes configured in Dovecot</span>
-        <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="MAIL.showAddAccountModal()"><i class="bi bi-plus-lg"></i> Add Account</button>
+        <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="MAIL.showAddAccountModal"><i class="bi bi-plus-lg"></i> Add Account</button>
       </div>
       <div class="lp-glass-card" style="padding:0;overflow:hidden;">
         <table class="lp-table">
@@ -188,13 +188,13 @@
             <p style="color:var(--text-muted);font-size:12px;margin:0;">Essential DNS records required to prevent your emails from going directly to spam or getting rejected by Gmail &amp; Yahoo.</p>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <select id="mailDnsDomainSelect" class="lp-input" style="width:160px;font-size:12px;" onchange="MAIL.onDnsDomainSelect(this.value)">
+            <select id="mailDnsDomainSelect" class="lp-input" style="width:160px;font-size:12px;" data-lp-change="MAIL.onDnsDomainSelect" data-lp-pass-value>
               <option value="">-- Select Domain --</option>
             </select>
             <input type="text" id="mailDnsDomainInput" class="lp-input" placeholder="yourdomain.com" style="width:160px;font-size:12px;">
-            <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="MAIL.loadDnsHelper()"><i class="bi bi-arrow-repeat"></i> Generate</button>
-            <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" onclick="MAIL.copyAllDnsRecords()" title="Copy all records as text for easy setup"><i class="bi bi-clipboard-check"></i> Copy All DNS</button>
-            <button class="btn-lp btn-lp-ghost btn-lp-sm text-warning" onclick="MAIL.copyClientConfig()" title="Copy email client IMAP & SMTP setup"><i class="bi bi-gear"></i> Copy Client Settings</button>
+            <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="MAIL.loadDnsHelper"><i class="bi bi-arrow-repeat"></i> Generate</button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="MAIL.copyAllDnsRecords" title="Copy all records as text for easy setup"><i class="bi bi-clipboard-check"></i> Copy All DNS</button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm text-warning" data-lp-click="MAIL.copyClientConfig" title="Copy email client IMAP & SMTP setup"><i class="bi bi-gear"></i> Copy Client Settings</button>
           </div>
         </div>
 
@@ -244,16 +244,16 @@
           <span style="font-size:13px;color:var(--text-muted);">Mail Queue <span id="mailQueueCount"></span></span>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="MAIL.flushQueue()" title="Attempt delivery of all queued messages immediately">
+          <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="MAIL.flushQueue" title="Attempt delivery of all queued messages immediately">
             <i class="bi bi-send-fill"></i> Flush All
           </button>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="MAIL.requeue('ALL')" title="Requeue all messages for retry">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="MAIL.requeue" data-lp-arg="ALL" title="Requeue all messages for retry">
             <i class="bi bi-arrow-repeat"></i> Requeue All
           </button>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" onclick="MAIL.deleteFromQueue('ALL')" title="Purge all messages from mail queue">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-click="MAIL.deleteFromQueue" data-lp-arg="ALL" title="Purge all messages from mail queue">
             <i class="bi bi-trash"></i> Purge All
           </button>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="MAIL.loadQueue()" title="Refresh queue list">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="MAIL.loadQueue" title="Refresh queue list">
             <i class="bi bi-arrow-clockwise"></i> Refresh
           </button>
         </div>
@@ -309,7 +309,7 @@
           <option value="spamassassin">SpamAssassin</option>
         </select>
         <input type="number" id="mailLogLines" class="lp-input" style="width:80px;font-size:12px;" value="50" min="10" max="500">
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="MAIL.loadLogs()"><i class="bi bi-arrow-clockwise"></i> Load Logs</button>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="MAIL.loadLogs"><i class="bi bi-arrow-clockwise"></i> Load Logs</button>
       </div>
       <div class="lp-glass-card" style="padding:0;">
         <pre id="mailLogContent" style="margin:0;padding:15px;font-size:11px;max-height:500px;overflow:auto;white-space:pre-wrap;font-family:monospace;"></pre>
@@ -322,7 +322,7 @@
 <div class="modal fade" id="addDomainModal" tabindex="-1">
   <div class="modal-dialog"><div class="modal-content">
     <div class="modal-header"><h5 class="modal-title">Add Mail Domain</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
-    <form onsubmit="MAIL.addDomain(event)">
+    <form data-lp-submit="MAIL.addDomain">
       <div class="modal-body">
         <div class="lp-form-group"><label class="lp-label">Domain Name</label><input type="text" id="mailDomainInput" class="lp-input" placeholder="example.com" required></div>
       </div>
@@ -335,7 +335,7 @@
 <div class="modal fade" id="addAccountModal" tabindex="-1">
   <div class="modal-dialog"><div class="modal-content">
     <div class="modal-header"><h5 class="modal-title">Add Email Account</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
-    <form id="addAccountForm" onsubmit="MAIL.addAccount(event)">
+    <form id="addAccountForm" data-lp-submit="MAIL.addAccount">
       <div class="modal-body">
         <div class="lp-form-group"><label class="lp-label">Email Address</label><input type="email" id="accEmailInput" class="lp-input" placeholder="user@example.com" required></div>
         <div class="lp-form-group"><label class="lp-label">Password</label><input type="password" id="accPasswordInput" class="lp-input" placeholder="Min 6 characters" required minlength="6"></div>
@@ -349,7 +349,7 @@
 <div class="modal fade" id="changePasswordModal" tabindex="-1">
   <div class="modal-dialog"><div class="modal-content">
     <div class="modal-header"><h5 class="modal-title">Change Account Password</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
-    <form id="changePasswordForm" onsubmit="MAIL.updatePassword(event)">
+    <form id="changePasswordForm" data-lp-submit="MAIL.updatePassword">
       <div class="modal-body">
         <div class="lp-form-group"><label class="lp-label">Email Address</label><input type="email" id="changePasswordEmail" class="lp-input" readonly></div>
         <div class="lp-form-group"><label class="lp-label">New Password</label><input type="password" id="changePasswordNew" class="lp-input" placeholder="Min 6 characters" required minlength="6"></div>

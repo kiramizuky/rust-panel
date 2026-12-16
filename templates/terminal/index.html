@@ -115,7 +115,7 @@
           <div class="tab-pane fade show active" id="tab-generate" role="tabpanel">
             <div class="lp-form-group mb-3">
               <label class="lp-label" style="font-size:12.5px; font-weight:500; margin-bottom:6px;">Describe what you want to do in plain English:</label>
-              <textarea id="copilotPromptInput" class="lp-input font-mono" rows="3" style="font-size:13px; line-height:1.5; resize:vertical; margin-bottom:8px; border-radius:8px;" placeholder="Example: Find files > 100MB on disk, check listening ports, check RAM usage... (Press Ctrl+Enter to generate)" onkeydown="if(event.ctrlKey && event.key==='Enter') { event.preventDefault(); TerminalPage.generateCopilotCommand(); }"></textarea>
+              <textarea id="copilotPromptInput" class="lp-input font-mono" rows="3" style="font-size:13px; line-height:1.5; resize:vertical; margin-bottom:8px; border-radius:8px;" placeholder="Example: Find files > 100MB on disk, check listening ports, check RAM usage... (Press Ctrl+Enter to generate)" data-lp-ctrl-enter="TerminalPage.generateCopilotCommand"></textarea>
               <div class="d-flex justify-content-between align-items-center">
                 <span class="text-muted" style="font-size:11px;"><kbd style="background:rgba(255,255,255,0.1);color:#ddd;padding:2px 5px;border-radius:4px;">Ctrl</kbd> + <kbd style="background:rgba(255,255,255,0.1);color:#ddd;padding:2px 5px;border-radius:4px;">Enter</kbd> for quick generate</span>
                 <button class="btn-lp btn-lp-primary px-3 py-2" id="copilotGenerateBtn" data-lp-click="TerminalPage.generateCopilotCommand" style="font-size:13px; font-weight:600; box-shadow:0 2px 10px rgba(99,102,241,0.3);">
@@ -194,7 +194,7 @@
               </div>
             </div>
             <div style="display: flex; gap: 8px; align-items: center; width: 100%;">
-              <input type="text" id="modalChatInput" class="lp-input" style="flex: 1 1 auto; margin: 0; font-size: 13.5px; height: 42px;" placeholder="Ask about Linux, bash commands, or server issues..." onkeydown="if(event.key==='Enter') TerminalPage.sendModalChatMessage()">
+              <input type="text" id="modalChatInput" class="lp-input" style="flex: 1 1 auto; margin: 0; font-size: 13.5px; height: 42px;" placeholder="Ask about Linux, bash commands, or server issues..." data-lp-enter="TerminalPage.sendModalChatMessage">
               <button class="btn-lp btn-lp-primary" style="flex-shrink: 0; height: 42px; padding: 0 18px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px;" data-lp-click="TerminalPage.sendModalChatMessage">
                 <i class="bi bi-send-fill"></i> Send
               </button>

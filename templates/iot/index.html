@@ -9,7 +9,7 @@
     </div>
   </div>
   <div style="display:flex;gap:10px">
-    <button class="btn-lp btn-lp-ghost" onclick="IOT.loadData()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+    <button class="btn-lp btn-lp-ghost" data-lp-click="IOT.loadData"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
   </div>
 </div>
 
@@ -38,7 +38,7 @@
       <div style="margin-top:20px;">
         <label class="lp-label">MQTT Config</label>
         <textarea id="mqttConfigInput" class="lp-input" rows="8" style="font-family:monospace;font-size:11px;"></textarea>
-        <button class="btn-lp btn-lp-primary btn-lp-sm mt-2" onclick="IOT.saveMqttConfig()">Save & Restart</button>
+        <button class="btn-lp btn-lp-primary btn-lp-sm mt-2" data-lp-click="IOT.saveMqttConfig">Save & Restart</button>
       </div>
     </div>
 
@@ -47,7 +47,7 @@
       <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
         <input type="text" id="mqttUserInput" class="lp-input" placeholder="Username" style="width:150px;">
         <input type="password" id="mqttPassInput" class="lp-input" placeholder="Password" style="width:150px;">
-        <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="IOT.addMqttUser()"><i class="bi bi-plus"></i> Add</button>
+        <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="IOT.addMqttUser"><i class="bi bi-plus"></i> Add</button>
       </div>
       <div id="mqttUsersList"><p class="text-muted">Loading...</p></div>
     </div>
@@ -62,7 +62,7 @@
           <option value="1">QoS 1</option>
           <option value="2">QoS 2</option>
         </select>
-        <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="IOT.publish()"><i class="bi bi-send"></i> Publish</button>
+        <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="IOT.publish"><i class="bi bi-send"></i> Publish</button>
       </div>
     </div>
   </div>
@@ -89,7 +89,7 @@
       <h5 style="font-size:14px;font-weight:600;margin:0 0 15px;"><i class="bi bi-wifi me-2 text-success"></i>Network Device Discovery</h5>
       <div style="display:flex;gap:8px;margin-bottom:15px;">
         <input type="text" id="discoverSubnet" class="lp-input" value="192.168.1.0/24" placeholder="192.168.1.0/24" style="width:200px;">
-        <button class="btn-lp btn-lp-primary" onclick="IOT.discover()"><i class="bi bi-search"></i> Scan</button>
+        <button class="btn-lp btn-lp-primary" data-lp-click="IOT.discover"><i class="bi bi-search"></i> Scan</button>
       </div>
       <div id="devicesList"><p class="text-muted">Click "Scan" to discover devices on your network.</p></div>
     </div>

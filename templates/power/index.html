@@ -9,7 +9,7 @@
     </div>
   </div>
   <div style="display:flex;gap:10px">
-    <button class="btn-lp btn-lp-ghost" onclick="POWER.loadData()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+    <button class="btn-lp btn-lp-ghost" data-lp-click="POWER.loadData"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
   </div>
 </div>
 
@@ -51,9 +51,9 @@
   <div class="lp-glass-card" style="padding:20px;margin-bottom:20px;">
     <h5 style="font-size:14px;font-weight:600;margin:0 0 15px;"><i class="bi bi-moon-stars me-2 text-warning"></i>System Sleep</h5>
     <div style="display:flex;gap:10px;flex-wrap:wrap;">
-      <button class="btn-lp btn-lp-warning" onclick="POWER.systemAction('suspend')"><i class="bi bi-moon"></i> Suspend</button>
-      <button class="btn-lp btn-lp-danger" onclick="POWER.systemAction('hibernate')"><i class="bi bi-snow"></i> Hibernate</button>
-      <button class="btn-lp btn-lp-info" onclick="POWER.systemAction('hybrid-sleep')"><i class="bi bi-moon-stars"></i> Hybrid Sleep</button>
+      <button class="btn-lp btn-lp-warning" data-lp-click="POWER.systemAction" data-lp-arg="suspend"><i class="bi bi-moon"></i> Suspend</button>
+      <button class="btn-lp btn-lp-danger" data-lp-click="POWER.systemAction" data-lp-arg="hibernate"><i class="bi bi-snow"></i> Hibernate</button>
+      <button class="btn-lp btn-lp-info" data-lp-click="POWER.systemAction" data-lp-arg="hybrid-sleep"><i class="bi bi-moon-stars"></i> Hybrid Sleep</button>
     </div>
   </div>
 </div>

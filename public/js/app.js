@@ -1273,6 +1273,14 @@ window.LP = LP;
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
+    if (e.ctrlKey || e.metaKey) {
+      const ctrlEl = e.target.closest('[data-lp-ctrl-enter]');
+      if (ctrlEl) {
+        e.preventDefault();
+        dispatch(ctrlEl, 'data-lp-ctrl-enter', e);
+        return;
+      }
+    }
     const el = e.target.closest('[data-lp-enter]');
     if (el) dispatch(el, 'data-lp-enter', e);
   });

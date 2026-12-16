@@ -774,18 +774,46 @@ pub async fn import_sql(
     if sql.trim().is_empty() {
         return Err(AppError::BadRequest("SQL content is empty".into()));
     }
-    let tmp = format!("/tmp/panelku_import_{}.sql", uuid::Uuid::new_v4());
-    tokio::fs::write(&tmp, sql.as_bytes())
-        .await
-        .map_err(|e| AppError::Internal(e.to_string()))?;
-    let out = match engine {
-        "mysql" => run_safe_command("bash", &["-c", &format!("mysql \"{db}\" < \"{tmp}\"")], 30_000).await,
-        "postgres" => run_safe_command("psql", &["-U", "postgres", "-d", db, "-f", &tmp], 30_000).await,
+    let (ok_flag, err_msg) = match engine {
+        "mysql" => {
+            use std::process::Stdio;
+            use tokio::io::AsyncWriteExt;
+
+            let mut child = tokio::process::Command::new("mysql")
+                .arg(db)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| AppError::Internal(format!("Failed to spawn mysql: {e}")))?;
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin
+                    .write_all(sql.as_bytes())
+                    .await
+                    .map_err(|e| AppError::Internal(format!("Failed to write SQL to mysql stdin: {e}")))?;
+            }
+            let output = child
+                .wait_with_output()
+                .await
+                .map_err(|e| AppError::Internal(format!("Failed waiting for mysql: {e}")))?;
+            (
+                output.status.success(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            )
+        }
+        "postgres" => {
+            let tmp = format!("/tmp/panelku_import_{}.sql", uuid::Uuid::new_v4());
+            tokio::fs::write(&tmp, sql.as_bytes())
+                .await
+                .map_err(|e| AppError::Internal(e.to_string()))?;
+            let out = run_safe_command("psql", &["-U", "postgres", "-d", db, "-f", &tmp], 30_000).await;
+            let _ = tokio::fs::remove_file(&tmp).await;
+            (out.ok, out.stderr)
+        }
         _ => return Err(AppError::BadRequest("Unsupported engine for SQL import".into())),
     };
-    let _ = tokio::fs::remove_file(&tmp).await;
-    if !out.ok {
-        return Err(AppError::Internal(out.stderr));
+    if !ok_flag {
+        return Err(AppError::Internal(err_msg));
     }
     Ok(ok(json!({ "imported": true }), "SQL imported successfully"))
 }

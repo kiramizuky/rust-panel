@@ -75,10 +75,11 @@ pub async fn get_service_logs(
     axum::extract::Path(service): axum::extract::Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
-    if !["nginx", "caddy", "apache2", "mysql", "mariadb", "postgresql", "redis-server", "docker", "ssh", "sshd", "fail2ban", "panelku-rust"].contains(&service.as_str()) {
+    if !["nginx", "caddy", "apache", "apache2", "httpd", "mysql", "mariadb", "mysqld", "postgresql", "redis", "redis-server", "docker", "ssh", "sshd", "fail2ban", "firewalld", "nftables", "panelku-rust"].contains(&service.as_str()) {
         return Err(AppError::BadRequest("Service not allowed".into()));
     }
-    let out = run_safe_command("journalctl", &["-u", &service, "-n", "100", "--no-pager"], 5000).await;
+    let unit = panelku_core::distro::resolve_service_name(&service).await;
+    let out = run_safe_command("journalctl", &["-u", &unit, "-n", "100", "--no-pager"], 5000).await;
     Ok(ok(json!({ "service": service, "logs": out.stdout }), "Service logs retrieved"))
 }
 

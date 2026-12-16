@@ -9,7 +9,7 @@
     </div>
   </div>
   <div style="display:flex;gap:10px">
-    <button class="btn-lp btn-lp-ghost" onclick="CDN.loadData()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+    <button class="btn-lp btn-lp-ghost" data-lp-click="CDN.loadData"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
   </div>
 </div>
 
@@ -41,14 +41,14 @@
           <label class="lp-label">Account Email</label>
           <input type="email" id="cfEmail" class="lp-input" placeholder="your@email.com">
         </div>
-        <button class="btn-lp btn-lp-primary" onclick="CDN.loadCfZones()"><i class="bi bi-cloud"></i> Load Zones</button>
+        <button class="btn-lp btn-lp-primary" data-lp-click="CDN.loadCfZones"><i class="bi bi-cloud"></i> Load Zones</button>
       </div>
       <div id="cfZoneContent" style="display:none;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
           <span style="font-size:13px;color:var(--text-muted);">Your Cloudflare Zones</span>
           <div style="display:flex;gap:8px;">
-            <button class="btn-lp btn-lp-ghost btn-lp-sm text-warning" onclick="CDN.purgeAll()"><i class="bi bi-trash"></i> Purge All</button>
-            <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="CDN.loadCfAnalytics()"><i class="bi bi-graph-up"></i> Analytics</button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm text-warning" data-lp-click="CDN.purgeAll"><i class="bi bi-trash"></i> Purge All</button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="CDN.loadCfAnalytics"><i class="bi bi-graph-up"></i> Analytics</button>
           </div>
         </div>
         <div id="cfZonesList"></div>
@@ -63,15 +63,15 @@
       <h5 style="font-size:14px;font-weight:600;margin:0 0 15px;"><i class="bi bi-server me-2 text-primary"></i>Varnish Cache</h5>
       <div id="varnishStatus" class="text-muted">Loading...</div>
       <div id="varnishControls" style="display:none;margin:15px 0;gap:8px;">
-        <button class="btn-lp btn-lp-success btn-lp-sm" onclick="CDN.varnishAction('start')"><i class="bi bi-play"></i> Start</button>
-        <button class="btn-lp btn-lp-danger btn-lp-sm" onclick="CDN.varnishAction('stop')"><i class="bi bi-stop"></i> Stop</button>
-        <button class="btn-lp btn-lp-warning btn-lp-sm" onclick="CDN.varnishAction('restart')"><i class="bi bi-arrow-clockwise"></i> Restart</button>
-        <button class="btn-lp btn-lp-info btn-lp-sm" onclick="CDN.varnishPurge()"><i class="bi bi-trash"></i> Purge Cache</button>
+        <button class="btn-lp btn-lp-success btn-lp-sm" data-lp-click="CDN.varnishAction" data-lp-arg="start"><i class="bi bi-play"></i> Start</button>
+        <button class="btn-lp btn-lp-danger btn-lp-sm" data-lp-click="CDN.varnishAction" data-lp-arg="stop"><i class="bi bi-stop"></i> Stop</button>
+        <button class="btn-lp btn-lp-warning btn-lp-sm" data-lp-click="CDN.varnishAction" data-lp-arg="restart"><i class="bi bi-arrow-clockwise"></i> Restart</button>
+        <button class="btn-lp btn-lp-info btn-lp-sm" data-lp-click="CDN.varnishPurge"><i class="bi bi-trash"></i> Purge Cache</button>
       </div>
       <div id="varnishConfig" style="margin-top:15px;">
         <label class="lp-label">VCL Config</label>
         <textarea id="varnishVclInput" class="lp-input" rows="8" style="font-family:monospace;font-size:11px;"></textarea>
-        <button class="btn-lp btn-lp-primary btn-lp-sm mt-2" onclick="CDN.saveVcl()">Save & Reload</button>
+        <button class="btn-lp btn-lp-primary btn-lp-sm mt-2" data-lp-click="CDN.saveVcl">Save & Reload</button>
       </div>
     </div>
   </div>
@@ -81,7 +81,7 @@
     <div class="lp-glass-card" style="padding:20px;">
       <h5 style="font-size:14px;font-weight:600;margin:0 0 15px;"><i class="bi bi-database me-2 text-danger"></i>Redis Cache Stats</h5>
       <div id="redisCacheInfo"><p class="text-muted">Loading...</p></div>
-      <button class="btn-lp btn-lp-danger btn-lp-sm mt-3" onclick="CDN.flushRedis()"><i class="bi bi-trash"></i> Flush Redis Cache</button>
+      <button class="btn-lp btn-lp-danger btn-lp-sm mt-3" data-lp-click="CDN.flushRedis"><i class="bi bi-trash"></i> Flush Redis Cache</button>
     </div>
   </div>
 
@@ -90,7 +90,7 @@
     <div class="lp-glass-card" style="padding:20px;">
       <h5 style="font-size:14px;font-weight:600;margin:0 0 15px;"><i class="bi bi-layers me-2 text-success"></i>Full Page Cache</h5>
       <div id="fpcInfo"><p class="text-muted">Loading...</p></div>
-      <button class="btn-lp btn-lp-danger btn-lp-sm mt-3" onclick="CDN.flushFpc()"><i class="bi bi-trash"></i> Flush Full Page Cache</button>
+      <button class="btn-lp btn-lp-danger btn-lp-sm mt-3" data-lp-click="CDN.flushFpc"><i class="bi bi-trash"></i> Flush Full Page Cache</button>
     </div>
   </div>
 </div>
