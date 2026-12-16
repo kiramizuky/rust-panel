@@ -286,7 +286,10 @@ const DB = (() => {
     try {
       const res = await LP.post('/system/install', { package: pkg });
       if (res?.success) {
-        LP.toast(`${pkg} installed!`, 'success');
+        if (res.data?.processId && LP.ProcessModal) {
+          LP.ProcessModal.open(res.data.processId, { title: `Installing ${pkg}`, onComplete: () => loadData() });
+        }
+        LP.toast(`${pkg} installation started!`, 'success');
         loadData();
       } else {
         const errMsg = res?.message || 'Installation failed';
@@ -1454,5 +1457,21 @@ const DB = (() => {
 })();
 
 window.DB = DB;
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('btnClearQueryInput')?.addEventListener('click', () => {
+    const q = document.getElementById('queryInput');
+    if (q) q.value = 'SELECT * FROM `table_name` LIMIT 50;';
+  });
+  document.getElementById('pgCredForm')?.addEventListener('submit', (e) => DB.saveCredentials(e, 'postgres'));
+  document.getElementById('mysqlCredForm')?.addEventListener('submit', (e) => DB.saveCredentials(e, 'mysql'));
+  document.getElementById('btnOpenPgConfigTab')?.addEventListener('click', () => {
+    document.querySelector("[data-bs-target='#credPgConfigTab']")?.click();
+  });
+  document.getElementById('confirmOverwriteCheck')?.addEventListener('change', (e) => {
+    const btn = document.getElementById('btnExecuteRestore');
+    if (btn) btn.disabled = !e.target.checked;
+  });
+});
 window.DatabasePage = DB;
 window.DBPage = DB;

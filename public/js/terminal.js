@@ -744,9 +744,16 @@ const TerminalPage = (() => {
     }
   }
 
+  function submitLogin(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const osUser = document.getElementById('osUser')?.value || '';
+    return connect(osUser);
+  }
+
   return {
     init,
     connect,
+    submitLogin,
     reconnect,
     askAIFix,
     openCopilotModal,

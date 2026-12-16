@@ -213,7 +213,11 @@ pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLa
                     if sessions.contains_key(sid) {
                         let _ = socket.emit("terminal:attached", &json!({ "sessionId": sid }));
                     } else {
-                        let _ = socket.emit("terminal:error", &json!({ "message": "Session not found" }));
+                        let _ = socket.emit("terminal:error", &json!({
+                            "code": "SESSION_NOT_FOUND",
+                            "sessionId": sid,
+                            "message": "Session not found"
+                        }));
                     }
                 }
             });
@@ -260,6 +264,10 @@ pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLa
                     let sid = payload.get("sessionId").and_then(|v| v.as_str()).unwrap_or("");
                     sessions.remove(sid);
                 }
+            });
+
+            socket.on("terminal:ping", move |socket: SocketRef| async move {
+                let _ = socket.emit("terminal:pong", &json!({}));
             });
         }
     });

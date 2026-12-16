@@ -143,9 +143,33 @@ pub async fn check_install(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
     let pkg = q.package.unwrap_or_default();
-    let installed = if !pkg.is_empty()
-        && pkg.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
+    if pkg.is_empty() {
+        let mysql = run_safe_command("which", &["mysql"], 2000).await.ok
+            || run_safe_command("which", &["mariadb"], 2000).await.ok;
+        let postgres = run_safe_command("which", &["psql"], 2000).await.ok;
+        let sqlite = run_safe_command("which", &["sqlite3"], 2000).await.ok;
+        let docker = run_safe_command("which", &["docker"], 2000).await.ok;
+        let nginx = run_safe_command("which", &["nginx"], 2000).await.ok;
+        let apache2 = run_safe_command("which", &["apache2"], 2000).await.ok;
+        let caddy = run_safe_command("which", &["caddy"], 2000).await.ok;
+        let redis = run_safe_command("which", &["redis-server"], 2000).await.ok;
+        let mongodb = run_safe_command("which", &["mongod"], 2000).await.ok;
+        return Ok(ok(
+            json!({
+                "mysql": mysql,
+                "postgres": postgres,
+                "sqlite": sqlite,
+                "docker": docker,
+                "nginx": nginx,
+                "apache2": apache2,
+                "caddy": caddy,
+                "redis": redis,
+                "mongodb": mongodb,
+            }),
+            "Package statuses checked",
+        ));
+    }
+    let installed = if pkg.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         run_safe_command("which", &[&pkg], 2500).await.ok
     } else {
         false
@@ -168,20 +192,31 @@ pub async fn install_package(
     if pkg.is_empty() || !pkg.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err(AppError::BadRequest("Invalid package name".into()));
     }
+    let apt_pkg = match pkg {
+        "mysql" => "mariadb-server",
+        "postgres" | "postgresql" => "postgresql",
+        "sqlite" => "sqlite3",
+        "docker" => "docker.io",
+        "redis" => "redis-server",
+        other => other,
+    };
     let guard = ctx
         .locks
-        .try_acquire_owned(&format!("apt:install:{pkg}"))
+        .try_acquire_owned(&format!("apt:install:{apt_pkg}"))
         .map_err(AppError::Conflict)?;
+    let cmd = format!(
+        "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y {apt_pkg}"
+    );
     let process_id = ctx
         .processes
         .spawn_command(
-            format!("Install {pkg}"),
-            "apt-get",
-            vec!["install".into(), "-y".into(), pkg.to_string()],
+            format!("Install {apt_pkg}"),
+            "bash",
+            vec!["-c".into(), cmd],
             Some(guard),
         )
         .await;
-    Ok(ok(json!({ "processId": process_id, "package": pkg }), "Package installation started"))
+    Ok(ok(json!({ "processId": process_id, "package": apt_pkg }), "Package installation started"))
 }
 
 pub async fn package_manager_info(user: AuthUser) -> Result<impl IntoResponse, AppError> {

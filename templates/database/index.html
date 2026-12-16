@@ -9,11 +9,11 @@
     </div>
   </div>
   <div style="display:flex;gap:10px;flex-wrap:wrap;">
-    <button class="btn-lp btn-lp-ghost text-warning" onclick="DB.showMigrationsModal()"><i class="bi bi-stack me-1"></i> Schema Migrations</button>
-    <button class="btn-lp btn-lp-ghost text-info" onclick="DB.showVersionModal()"><i class="bi bi-arrow-left-right me-1"></i> Version &amp; Upgrade</button>
-    <button class="btn-lp btn-lp-ghost" onclick="DB.showAutoBackupModal()"><i class="bi bi-clock-history me-1"></i> Auto-Backup</button>
-    <button class="btn-lp btn-lp-ghost" onclick="DB.showCredentialsModal()"><i class="bi bi-gear-fill me-1"></i> DB Credentials</button>
-    <button class="btn-lp btn-lp-primary" onclick="DB.showCreateModal()"><i class="bi bi-plus-lg"></i> Create DB</button>
+    <button class="btn-lp btn-lp-ghost text-warning" data-lp-click="DB.showMigrationsModal"><i class="bi bi-stack me-1"></i> Schema Migrations</button>
+    <button class="btn-lp btn-lp-ghost text-info" data-lp-click="DB.showVersionModal"><i class="bi bi-arrow-left-right me-1"></i> Version &amp; Upgrade</button>
+    <button class="btn-lp btn-lp-ghost" data-lp-click="DB.showAutoBackupModal"><i class="bi bi-clock-history me-1"></i> Auto-Backup</button>
+    <button class="btn-lp btn-lp-ghost" data-lp-click="DB.showCredentialsModal"><i class="bi bi-gear-fill me-1"></i> DB Credentials</button>
+    <button class="btn-lp btn-lp-primary" data-lp-click="DB.showCreateModal"><i class="bi bi-plus-lg"></i> Create DB</button>
   </div>
 </div>
 
@@ -87,7 +87,7 @@
       <div class="modal-header" style="border-bottom:1px solid var(--glass-border);">
         <h5 class="modal-title font-mono" style="font-size:14px" id="exploreDbTitle">Database Explorer</h5>
         <div style="display:flex;gap:8px;">
-          <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" onclick="DB.refreshExplorerTables()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="DB.refreshExplorerTables"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
           <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
         </div>
       </div>
@@ -97,7 +97,7 @@
           <!-- Schema selector (PostgreSQL only) -->
           <div id="explorerSchemaGroup" style="display:none;margin-bottom:12px;">
             <label class="lp-label" style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--text-muted);letter-spacing:0.5px;margin:0 0 4px 0;">Schema</label>
-            <select id="explorerSchemaSelect" class="lp-input" onchange="DB.switchSchema()" style="width:100%;padding:4px 8px;font-size:11px;background:#0b0f19;color:#fff;">
+            <select id="explorerSchemaSelect" class="lp-input" data-lp-change="DB.switchSchema" style="width:100%;padding:4px 8px;font-size:11px;background:#0b0f19;color:#fff;">
               <option value="public">public</option>
             </select>
           </div>
@@ -111,11 +111,11 @@
         <div style="flex:1;display:flex;flex-direction:column;overflow:hidden;">
           <!-- Tabs: Browse / Structure / Query -->
           <div style="display:flex;border-bottom:1px solid rgba(255,255,255,0.05);background:rgba(0,0,0,0.15);padding:0 15px;">
-            <button class="explorer-tab btn-lp btn-lp-ghost btn-lp-sm active" data-tab="browse" onclick="DB.switchExplorerTab('browse')" style="padding:10px 14px;border-radius:0;border-bottom:2px solid var(--accent-primary);color:var(--accent-primary);font-size:12px;">Browse</button>
-            <button class="explorer-tab btn-lp btn-lp-ghost btn-lp-sm" data-tab="structure" onclick="DB.switchExplorerTab('structure')" style="padding:10px 14px;border-radius:0;border-bottom:2px solid transparent;font-size:12px;">Structure</button>
-            <button class="explorer-tab btn-lp btn-lp-ghost btn-lp-sm" data-tab="query" onclick="DB.switchExplorerTab('query')" style="padding:10px 14px;border-radius:0;border-bottom:2px solid transparent;font-size:12px;">Query</button>
-            <button class="explorer-tab btn-lp btn-lp-ghost btn-lp-sm" data-tab="export" onclick="DB.switchExplorerTab('export')" style="padding:10px 14px;border-radius:0;border-bottom:2px solid transparent;font-size:12px;">Export</button>
-            <button class="explorer-tab btn-lp btn-lp-ghost btn-lp-sm" data-tab="history" onclick="DB.switchExplorerTab('history')" style="padding:10px 14px;border-radius:0;border-bottom:2px solid transparent;font-size:12px;">History</button>
+            <button class="explorer-tab btn-lp btn-lp-ghost btn-lp-sm active" data-tab="browse" data-lp-click="DB.switchExplorerTab" data-lp-arg="browse" style="padding:10px 14px;border-radius:0;border-bottom:2px solid var(--accent-primary);color:var(--accent-primary);font-size:12px;">Browse</button>
+            <button class="explorer-tab btn-lp btn-lp-ghost btn-lp-sm" data-tab="structure" data-lp-click="DB.switchExplorerTab" data-lp-arg="structure" style="padding:10px 14px;border-radius:0;border-bottom:2px solid transparent;font-size:12px;">Structure</button>
+            <button class="explorer-tab btn-lp btn-lp-ghost btn-lp-sm" data-tab="query" data-lp-click="DB.switchExplorerTab" data-lp-arg="query" style="padding:10px 14px;border-radius:0;border-bottom:2px solid transparent;font-size:12px;">Query</button>
+            <button class="explorer-tab btn-lp btn-lp-ghost btn-lp-sm" data-tab="export" data-lp-click="DB.switchExplorerTab" data-lp-arg="export" style="padding:10px 14px;border-radius:0;border-bottom:2px solid transparent;font-size:12px;">Export</button>
+            <button class="explorer-tab btn-lp btn-lp-ghost btn-lp-sm" data-tab="history" data-lp-click="DB.switchExplorerTab" data-lp-arg="history" style="padding:10px 14px;border-radius:0;border-bottom:2px solid transparent;font-size:12px;">History</button>
           </div>
 
           <!-- Browse Tab -->
@@ -128,9 +128,9 @@
                 <span id="browseRowInfo">0 rows</span>
               </span>
               <div style="display:flex;gap:8px;align-items:center;">
-                <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="DB.showInsertRowModal()" style="font-size:11px;padding:3px 8px;"><i class="bi bi-plus-lg me-1"></i> Insert Row</button>
+                <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="DB.showInsertRowModal" style="font-size:11px;padding:3px 8px;"><i class="bi bi-plus-lg me-1"></i> Insert Row</button>
                 <span style="font-size:11px;color:var(--text-muted);">Rows/page:</span>
-                <select id="browseLimit" onchange="DB.loadTableData()" class="lp-input" style="width:70px;padding:3px 6px;font-size:11px;margin:0;">
+                <select id="browseLimit" data-lp-change="DB.loadTableData" class="lp-input" style="width:70px;padding:3px 6px;font-size:11px;margin:0;">
                   <option value="25">25</option>
                   <option value="50" selected>50</option>
                   <option value="100">100</option>
@@ -159,9 +159,9 @@
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
                 <label class="lp-label" style="font-size:11px;margin:0;">SQL Query Console <span style="color:var(--text-muted);font-weight:400;font-size:10px;">(Ctrl+Enter to run)</span></label>
                 <div style="display:flex;gap:6px;">
-                  <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="document.getElementById('queryInput').value='SELECT * FROM `table_name` LIMIT 50;'" style="font-size:11px;">Clear</button>
-                  <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" onclick="DB.explainQuery()" style="font-size:11px;"><i class="bi bi-diagram-3 me-1"></i> Explain Plan</button>
-                  <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="DB.runQuery()"><i class="bi bi-play-fill"></i> Run</button>
+                  <button id="btnClearQueryInput" class="btn-lp btn-lp-ghost btn-lp-sm" style="font-size:11px;">Clear</button>
+                  <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="DB.explainQuery" style="font-size:11px;"><i class="bi bi-diagram-3 me-1"></i> Explain Plan</button>
+                  <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="DB.runQuery"><i class="bi bi-play-fill"></i> Run</button>
                 </div>
               </div>
               <textarea id="queryInput" class="lp-input query-textarea" rows="4" style="resize:vertical;width:100%;" placeholder="SELECT * FROM table_name LIMIT 50;" spellcheck="false"></textarea>
@@ -192,12 +192,12 @@
                   <option value="sql">SQL</option>
                 </select>
               </div>
-              <button class="btn-lp btn-lp-primary" onclick="DB.exportTable()"><i class="bi bi-download"></i> Export & Download</button>
+              <button class="btn-lp btn-lp-primary" data-lp-click="DB.exportTable"><i class="bi bi-download"></i> Export & Download</button>
               <hr style="border-color:var(--glass-border);margin:30px 0;">
               <h5 style="margin-bottom:20px;font-size:16px;">Import Data</h5>
               <div class="lp-form-group mb-3">
                 <label class="lp-label">Import Type</label>
-                <select id="importTypeSelect" class="lp-input" onchange="DB.toggleImportFields()">
+                <select id="importTypeSelect" class="lp-input" data-lp-change="DB.toggleImportFields">
                   <option value="sql">SQL Statements</option>
                   <option value="csv">CSV File</option>
                 </select>
@@ -210,7 +210,7 @@
                 <label class="lp-label">Content</label>
                 <textarea id="importContent" class="lp-input query-textarea" rows="6" placeholder="Paste SQL INSERT statements or CSV content here..." spellcheck="false"></textarea>
               </div>
-              <button class="btn-lp btn-lp-primary" onclick="DB.importData()"><i class="bi bi-upload"></i> Import</button>
+              <button class="btn-lp btn-lp-primary" data-lp-click="DB.importData"><i class="bi bi-upload"></i> Import</button>
             </div>
           </div>
 
@@ -218,7 +218,7 @@
           <div class="explorer-panel" id="panel-history" style="flex:1;display:none;overflow:auto;padding:15px;">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px;">
               <h6 style="font-size:12px;margin:0;color:var(--text-muted);">Recent Queries</h6>
-              <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" onclick="DB.clearHistory()"><i class="bi bi-trash"></i> Clear</button>
+              <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-click="DB.clearHistory"><i class="bi bi-trash"></i> Clear</button>
             </div>
             <div id="historyList"><p class="text-muted">No query history yet.</p></div>
           </div>
@@ -236,7 +236,7 @@
         <h5 class="modal-title font-mono" style="font-size:14px">Create Database</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
-      <form id="createDbForm" onsubmit="DB.createDatabase(event)">
+      <form id="createDbForm" data-lp-submit="DB.createDatabase">
         <div class="modal-body">
           <div class="lp-form-group">
             <label class="lp-label">Type</label>
@@ -276,13 +276,13 @@
             <button class="nav-link" data-bs-toggle="pill" data-bs-target="#credMysqlTab" style="font-size:12px;padding:6px 16px;"><i class="bi bi-database text-warning me-1"></i> MySQL</button>
           </li>
           <li class="nav-item">
-            <button class="nav-link" data-bs-toggle="pill" data-bs-target="#credPgConfigTab" onclick="DB.loadPgConfigFiles()" style="font-size:12px;padding:6px 16px;"><i class="bi bi-sliders text-success me-1"></i> PG Server Config</button>
+            <button class="nav-link" data-bs-toggle="pill" data-bs-target="#credPgConfigTab" data-lp-click="DB.loadPgConfigFiles" style="font-size:12px;padding:6px 16px;"><i class="bi bi-sliders text-success me-1"></i> PG Server Config</button>
           </li>
         </ul>
         <div class="tab-content">
           <!-- PostgreSQL Tab -->
           <div class="tab-pane fade show active" id="credPostgresTab">
-            <form onsubmit="DB.saveCredentials(event, 'postgres')">
+            <form id="pgCredForm">
               <div class="row g-3 mb-3">
                 <div class="col-8">
                   <label class="lp-label" style="font-size:12px;">Host</label>
@@ -305,7 +305,7 @@
                 </div>
               </div>
               <div style="display:flex;justify-content:space-between;align-items:center;">
-                <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-info" onclick="document.querySelector('[data-bs-target=\'#credPgConfigTab\']').click()"><i class="bi bi-sliders me-1"></i> Open PG Server Config</button>
+                <button id="btnOpenPgConfigTab" type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-info"><i class="bi bi-sliders me-1"></i> Open PG Server Config</button>
                 <button type="submit" class="btn-lp btn-lp-primary"><i class="bi bi-check-lg me-1"></i> Save & Connect PostgreSQL</button>
               </div>
             </form>
@@ -319,7 +319,7 @@
                   <h6 style="margin:0;font-size:13px;font-weight:600;color:var(--accent-primary);"><i class="bi bi-lightning-charge-fill me-1"></i> 1-Click Auto Configure: Docker & Remote Access</h6>
                   <p style="margin:4px 0 0 0;font-size:11px;color:var(--text-muted);">Automatically configures <code>listen_addresses = '*'</code> and <code>pg_hba.conf</code> rules so Docker apps (Nextcloud, etc.) & LAN IPs can connect.</p>
                 </div>
-                <button id="btnEnablePgRemote" class="btn-lp btn-lp-primary btn-lp-sm" onclick="DB.enablePgRemoteAccess()"><i class="bi bi-lightning-charge-fill me-1"></i> Enable Access</button>
+                <button id="btnEnablePgRemote" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="DB.enablePgRemoteAccess"><i class="bi bi-lightning-charge-fill me-1"></i> Enable Access</button>
               </div>
             </div>
 
@@ -332,7 +332,7 @@
               <div class="tab-pane fade show active" id="pgSubTabConf">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
                   <span style="font-size:11px;color:var(--text-muted);" id="pgConfPathLabel">/etc/postgresql/.../postgresql.conf</span>
-                  <button id="btnSavePgConf" class="btn-lp btn-lp-primary btn-lp-sm" onclick="DB.savePgConfigFile('postgresql.conf')"><i class="bi bi-save me-1"></i> Save & Restart PostgreSQL</button>
+                  <button id="btnSavePgConf" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="DB.savePgConfigFile" data-lp-arg="postgresql.conf"><i class="bi bi-save me-1"></i> Save & Restart PostgreSQL</button>
                 </div>
                 <textarea id="pgConfContent" class="lp-input query-textarea" style="height:220px;width:100%;font-size:11.5px;" placeholder="Loading postgresql.conf..."></textarea>
               </div>
@@ -340,7 +340,7 @@
               <div class="tab-pane fade" id="pgSubTabHba">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
                   <span style="font-size:11px;color:var(--text-muted);" id="pgHbaPathLabel">/etc/postgresql/.../pg_hba.conf</span>
-                  <button id="btnSavePgHba" class="btn-lp btn-lp-primary btn-lp-sm" onclick="DB.savePgConfigFile('pg_hba.conf')"><i class="bi bi-save me-1"></i> Save & Restart PostgreSQL</button>
+                  <button id="btnSavePgHba" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="DB.savePgConfigFile" data-lp-arg="pg_hba.conf"><i class="bi bi-save me-1"></i> Save & Restart PostgreSQL</button>
                 </div>
                 <textarea id="pgHbaContent" class="lp-input query-textarea" style="height:220px;width:100%;font-size:11.5px;" placeholder="Loading pg_hba.conf..."></textarea>
               </div>
@@ -349,7 +349,7 @@
 
           <!-- MySQL Tab -->
           <div class="tab-pane fade" id="credMysqlTab">
-            <form onsubmit="DB.saveCredentials(event, 'mysql')">
+            <form id="mysqlCredForm">
               <div class="row g-3 mb-3">
                 <div class="col-8">
                   <label class="lp-label" style="font-size:12px;">Host</label>
@@ -425,7 +425,7 @@
         </div>
 
         <div class="form-check mt-3">
-          <input class="form-check-input" type="checkbox" id="confirmOverwriteCheck" onchange="document.getElementById('btnExecuteRestore').disabled = !this.checked">
+          <input class="form-check-input" type="checkbox" id="confirmOverwriteCheck">
           <label class="form-check-label text-warning" for="confirmOverwriteCheck" style="font-size:12px;cursor:pointer;">
             Saya mengerti dan menyetujui bahwa seluruh database saat ini akan ditimpa secara penuh.
           </label>
@@ -433,7 +433,7 @@
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn-lp btn-lp-danger" id="btnExecuteRestore" disabled onclick="DB.executeRestore()">
+        <button type="button" class="btn-lp btn-lp-danger" id="btnExecuteRestore" disabled data-lp-click="DB.executeRestore">
           <i class="bi bi-arrow-counterclockwise me-1"></i> Mulai Restore (Timpa Data)
         </button>
       </div>
@@ -499,10 +499,10 @@
         </div>
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);display:flex;justify-content:space-between;">
-        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-info" onclick="DB.runAutoBackupNow()"><i class="bi bi-play-circle me-1"></i> Run Now</button>
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="DB.runAutoBackupNow"><i class="bi bi-play-circle me-1"></i> Run Now</button>
         <div>
           <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Close</button>
-          <button type="button" class="btn-lp btn-lp-primary" onclick="DB.saveAutoBackup()"><i class="bi bi-save me-1"></i> Save Settings</button>
+          <button type="button" class="btn-lp btn-lp-primary" data-lp-click="DB.saveAutoBackup"><i class="bi bi-save me-1"></i> Save Settings</button>
         </div>
       </div>
     </div>
@@ -582,7 +582,7 @@
               <li><strong>MySQL / MariaDB:</strong> Use the official MySQL APT repository (<code class="font-mono text-info">repo.mysql.com</code>) or MariaDB repository tool for major version upgrades.</li>
               <li><strong>PostgreSQL:</strong> Install the target version package (<code class="font-mono text-info">postgresql-16</code>) alongside the old version, then migrate the cluster using <code class="font-mono text-info">pg_upgradecluster</code>.</li>
             </ol>
-            <button class="btn-lp btn-lp-ghost btn-lp-sm text-warning" onclick="DB.showAutoBackupModal()"><i class="bi bi-cloud-arrow-down me-1"></i> Backup Semua Database</button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm text-warning" data-lp-click="DB.showAutoBackupModal"><i class="bi bi-cloud-arrow-down me-1"></i> Backup Semua Database</button>
           </div>
 
           <!-- Tab Downgrade -->
@@ -638,9 +638,9 @@ services:
         <div class="d-flex justify-content-between align-items-center mb-3">
           <p class="mb-0 text-muted" style="font-size:12px;">Track and execute structured database schema migrations with automated versioning and rollback.</p>
           <div class="d-flex gap-2">
-            <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" onclick="DB.loadMigrations()"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
-            <button class="btn-lp btn-lp-danger btn-lp-sm" id="btnRollbackMigration" onclick="DB.rollbackLastMigration()"><i class="bi bi-arrow-counterclockwise me-1"></i> Rollback</button>
-            <button class="btn-lp btn-lp-primary btn-lp-sm" id="btnRunMigrations" onclick="DB.runPendingMigrations()"><i class="bi bi-play-fill me-1"></i> Run Pending</button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="DB.loadMigrations"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
+            <button class="btn-lp btn-lp-danger btn-lp-sm" id="btnRollbackMigration" data-lp-click="DB.rollbackLastMigration"><i class="bi bi-arrow-counterclockwise me-1"></i> Rollback</button>
+            <button class="btn-lp btn-lp-primary btn-lp-sm" id="btnRunMigrations" data-lp-click="DB.runPendingMigrations"><i class="bi bi-play-fill me-1"></i> Run Pending</button>
           </div>
         </div>
 
@@ -681,10 +681,10 @@ services:
           </div>
         </div>
         <div class="d-flex align-items-center gap-2">
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" id="btnCopyJsonModal" onclick="DB.copyJsonFromModal()">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" id="btnCopyJsonModal" data-lp-click="DB.copyJsonFromModal">
             <i class="bi bi-clipboard me-1"></i> Copy JSON
           </button>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" id="btnToggleFormatJsonModal" onclick="DB.toggleJsonModalFormat()">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" id="btnToggleFormatJsonModal" data-lp-click="DB.toggleJsonModalFormat">
             <i class="bi bi-code-slash me-1"></i> Toggle Compact/Pretty
           </button>
           <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
