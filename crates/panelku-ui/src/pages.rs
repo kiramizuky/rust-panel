@@ -37,10 +37,10 @@ fn inject_nonce(html: String, nonce: &str) -> String {
         return html;
     }
     let attr = format!(" nonce=\"{nonce}\"");
-    html.replace("<script>", &format!("<script{attr}>"))
-        .replace("<script ", &format!("<script{attr} "))
-        .replace("<style>", &format!("<style{attr}>"))
+    html.replace("<script ", &format!("<script{attr} "))
+        .replace("<script>", &format!("<script{attr}>"))
         .replace("<style ", &format!("<style{attr} "))
+        .replace("<style>", &format!("<style{attr}>"))
 }
 
 async fn render_page(
