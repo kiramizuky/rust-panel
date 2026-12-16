@@ -355,3 +355,536 @@ pub async fn reset_nginx_config(
     let _ = panelku_core::distro::service_control("nginx", "reload").await;
     Ok(ok(json!({ "reset": true }), "Nginx configuration reset to default"))
 }
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EdgeConfigBody {
+    pub engine: Option<String>,
+    pub site_type: Option<String>,
+    pub root_directory: Option<String>,
+    pub php_version: Option<String>,
+    pub upstreams: Option<Vec<crate::edge_config::UpstreamTarget>>,
+    pub http3: Option<bool>,
+    pub brotli: Option<bool>,
+    pub zstd: Option<bool>,
+    pub ocsp_stapling: Option<bool>,
+    pub hsts_preload: Option<bool>,
+    pub rate_limit_rps: Option<u32>,
+    pub keepalive: Option<u32>,
+    pub waf_enabled: Option<bool>,
+    pub ssl_cert_path: Option<String>,
+    pub ssl_key_path: Option<String>,
+}
+
+async fn resolve_default_ssl_paths(domain: &str) -> (Option<String>, Option<String>) {
+    let le_cert = format!("/etc/letsencrypt/live/{domain}/fullchain.pem");
+    let le_key = format!("/etc/letsencrypt/live/{domain}/privkey.pem");
+    if tokio::fs::try_exists(&le_cert).await.unwrap_or(false)
+        && tokio::fs::try_exists(&le_key).await.unwrap_or(false)
+    {
+        return (Some(le_cert), Some(le_key));
+    }
+    let self_cert = format!("/etc/nginx/ssl/{domain}/fullchain.pem");
+    let self_key = format!("/etc/nginx/ssl/{domain}/privkey.pem");
+    if tokio::fs::try_exists(&self_cert).await.unwrap_or(false)
+        && tokio::fs::try_exists(&self_key).await.unwrap_or(false)
+    {
+        return (Some(self_cert), Some(self_key));
+    }
+    (None, None)
+}
+
+async fn build_edge_spec_for_website(
+    db: &sqlx::SqlitePool,
+    id: &str,
+    body: EdgeConfigBody,
+) -> Result<crate::edge_config::EdgeVhostSpec, AppError> {
+    let row: Option<(String, String, String, String, Option<i64>, String, String)> =
+        sqlx::query_as(
+            "SELECT domain, type, root_directory, target_host, port, php_version, ssl
+             FROM websites WHERE id = ?1",
+        )
+        .bind(id)
+        .fetch_optional(db)
+        .await?;
+
+    let (domain, db_type, db_root, target_host, port, php_ver, ssl_raw) =
+        row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+    let ssl_json: serde_json::Value =
+        serde_json::from_str(&ssl_raw).unwrap_or_else(|_| json!({}));
+    let ssl_enabled = ssl_json
+        .get("enabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let default_upstreams = match port {
+        Some(p) if p > 0 => vec![crate::edge_config::UpstreamTarget {
+            address: format!("{target_host}:{p}"),
+            weight: 100,
+        }],
+        _ => Vec::new(),
+    };
+
+    let (mut cert_path, mut key_path) = if body.ssl_cert_path.is_some() || body.ssl_key_path.is_some()
+    {
+        (body.ssl_cert_path, body.ssl_key_path)
+    } else if ssl_enabled {
+        resolve_default_ssl_paths(&domain).await
+    } else {
+        (None, None)
+    };
+    if cert_path.is_none() || key_path.is_none() {
+        cert_path = None;
+        key_path = None;
+    }
+
+    let spec = crate::edge_config::EdgeVhostSpec {
+        domain,
+        engine: body.engine.unwrap_or_else(|| "nginx".into()),
+        site_type: body.site_type.unwrap_or(db_type),
+        root_directory: body.root_directory.or(Some(db_root)),
+        php_version: body.php_version.or(Some(php_ver)),
+        upstreams: body.upstreams.unwrap_or(default_upstreams),
+        http3: body.http3.unwrap_or(false),
+        brotli: body.brotli.unwrap_or(false),
+        zstd: body.zstd.unwrap_or(false),
+        ocsp_stapling: body.ocsp_stapling.unwrap_or(ssl_enabled),
+        hsts_preload: body.hsts_preload.unwrap_or_else(|| {
+            ssl_json
+                .get("hstsPreload")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+        }),
+        rate_limit_rps: body.rate_limit_rps,
+        keepalive: body.keepalive.or(Some(32)),
+        waf_enabled: body.waf_enabled.unwrap_or(false),
+        ssl_cert_path: cert_path,
+        ssl_key_path: key_path,
+    };
+    crate::edge_config::validate_spec(&spec)
+}
+
+pub async fn preview_edge_config(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    axum::Json(body): axum::Json<EdgeConfigBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "read")?;
+    let spec = build_edge_spec_for_website(&ctx.db, &id, body).await?;
+    let config = crate::edge_config::generate_for_engine(&spec)?;
+    Ok(ok(
+        json!({ "domain": spec.domain, "engine": spec.engine, "config": config, "spec": spec }),
+        "Edge configuration preview generated",
+    ))
+}
+
+pub async fn apply_edge_config(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    axum::Json(body): axum::Json<EdgeConfigBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "manage")?;
+    let spec = build_edge_spec_for_website(&ctx.db, &id, body).await?;
+    let _guard = ctx
+        .locks
+        .try_acquire(&format!("edge_apply:{}", spec.domain))
+        .map_err(AppError::Conflict)?;
+
+    let config = crate::edge_config::generate_for_engine(&spec)?;
+    let conf_path = match spec.engine.as_str() {
+        "caddy" => {
+            let p = format!("/etc/caddy/sites-enabled/{}.caddy", spec.domain);
+            crate::edge_config::atomic_write_and_validate(
+                &p,
+                &config,
+                "caddy",
+                &["validate", "--config", &p, "--adapter", "caddyfile"],
+                "caddy",
+            )
+            .await?;
+            p
+        }
+        "apache" => {
+            let (avail_dir, enabled_opt, _) = panelku_core::distro::apache_vhost_dir();
+            let p = format!("{avail_dir}/{}.conf", spec.domain);
+            if let Some(en_dir) = enabled_opt {
+                let _ = tokio::fs::create_dir_all(en_dir).await;
+                let en_path = format!("{en_dir}/{}.conf", spec.domain);
+                if !tokio::fs::try_exists(&en_path).await.unwrap_or(false) {
+                    #[cfg(unix)]
+                    let _ = tokio::fs::symlink(&p, &en_path).await;
+                }
+            }
+            let bin = if run_safe_command("which", &["apachectl"], 1500).await.ok {
+                "apachectl"
+            } else {
+                "httpd"
+            };
+            crate::edge_config::atomic_write_and_validate(&p, &config, bin, &["-t"], "apache")
+                .await?;
+            p
+        }
+        _ => {
+            let (avail, enabled_opt) = panelku_core::distro::nginx_vhost_paths(&spec.domain);
+            let p = if tokio::fs::try_exists(&avail).await.unwrap_or(false)
+                || std::path::Path::new(&avail)
+                    .parent()
+                    .is_some_and(|parent| parent.exists())
+            {
+                if let Some(en) = enabled_opt {
+                    if !tokio::fs::try_exists(&en).await.unwrap_or(false) {
+                        if let Some(en_parent) = std::path::Path::new(&en).parent() {
+                            let _ = tokio::fs::create_dir_all(en_parent).await;
+                        }
+                        #[cfg(unix)]
+                        let _ = tokio::fs::symlink(&avail, &en).await;
+                    }
+                }
+                avail
+            } else {
+                format!("/etc/nginx/conf.d/{}.conf", spec.domain)
+            };
+            crate::edge_config::atomic_write_and_validate(
+                &p,
+                &config,
+                "nginx",
+                &["-t"],
+                "nginx",
+            )
+            .await?;
+            p
+        }
+    };
+
+    Ok(ok(
+        json!({
+            "applied": true,
+            "domain": spec.domain,
+            "engine": spec.engine,
+            "path": conf_path,
+            "config": config,
+        }),
+        "Edge configuration validated and applied",
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrafficSwitchBody {
+    pub strategy: Option<String>,
+    pub active_slot: Option<String>,
+    pub blue_upstream: String,
+    pub green_upstream: String,
+    pub canary_weight: Option<u32>,
+    pub health_path: Option<String>,
+    pub protocol: Option<String>,
+    pub skip_health_check: Option<bool>,
+}
+
+async fn probe_upstream_slot(upstream: &str, health_path: &str, timeout_secs: u64) -> serde_json::Value {
+    let url = format!("http://{upstream}{health_path}");
+    match panelku_core::http::probe_url("GET", &url, timeout_secs).await {
+        Ok((status, _)) => json!({
+            "upstream": upstream,
+            "url": url,
+            "healthy": (200..400).contains(&status),
+            "status": status,
+        }),
+        Err(err) => json!({
+            "upstream": upstream,
+            "url": url,
+            "healthy": false,
+            "error": err,
+        }),
+    }
+}
+
+pub async fn get_traffic_routing(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "read")?;
+    let exists: Option<(String,)> = sqlx::query_as("SELECT domain FROM websites WHERE id = ?1")
+        .bind(&id)
+        .fetch_optional(&ctx.db)
+        .await?;
+    let (domain,) = exists.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+
+    let key = format!("website_traffic_{id}");
+    let row: Option<(Option<String>,)> = sqlx::query_as("SELECT value FROM settings WHERE key = ?1")
+        .bind(&key)
+        .fetch_optional(&ctx.db)
+        .await?;
+
+    let saved: serde_json::Value = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| {
+            json!({
+                "strategy": "blue_green",
+                "activeSlot": "blue",
+                "canaryWeight": 0,
+                "healthPath": "/health",
+                "protocol": "proxy",
+                "configured": false,
+            })
+        });
+
+    let health_path = saved
+        .get("healthPath")
+        .and_then(|v| v.as_str())
+        .unwrap_or("/health");
+    let blue_health = match saved.get("blueUpstream").and_then(|v| v.as_str()) {
+        Some(u) if !u.is_empty() => Some(probe_upstream_slot(u, health_path, 2).await),
+        _ => None,
+    };
+    let green_health = match saved.get("greenUpstream").and_then(|v| v.as_str()) {
+        Some(u) if !u.is_empty() => Some(probe_upstream_slot(u, health_path, 2).await),
+        _ => None,
+    };
+
+    Ok(ok(
+        json!({
+            "websiteId": id,
+            "domain": domain,
+            "routing": saved,
+            "health": {
+                "blue": blue_health,
+                "green": green_health,
+            }
+        }),
+        "Traffic routing status retrieved",
+    ))
+}
+
+pub async fn switch_traffic_routing(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    axum::Json(body): axum::Json<TrafficSwitchBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "manage")?;
+
+    let row: Option<(String, String, String, String)> = sqlx::query_as(
+        "SELECT domain, root_directory, php_version, ssl FROM websites WHERE id = ?1",
+    )
+    .bind(&id)
+    .fetch_optional(&ctx.db)
+    .await?;
+    let (domain, root_dir, php_ver, ssl_raw) =
+        row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+
+    let strategy = body
+        .strategy
+        .as_deref()
+        .unwrap_or("blue_green")
+        .trim()
+        .to_lowercase();
+    if !matches!(strategy.as_str(), "blue_green" | "canary") {
+        return Err(AppError::BadRequest(
+            "Strategy harus 'blue_green' atau 'canary'".into(),
+        ));
+    }
+
+    let active_slot = body
+        .active_slot
+        .as_deref()
+        .unwrap_or("blue")
+        .trim()
+        .to_lowercase();
+    if !matches!(active_slot.as_str(), "blue" | "green") {
+        return Err(AppError::BadRequest(
+            "activeSlot harus 'blue' atau 'green'".into(),
+        ));
+    }
+
+    let protocol = body
+        .protocol
+        .as_deref()
+        .unwrap_or("proxy")
+        .trim()
+        .to_lowercase();
+    if !matches!(protocol.as_str(), "proxy" | "ws" | "grpc") {
+        return Err(AppError::BadRequest(
+            "protocol harus 'proxy', 'ws', atau 'grpc'".into(),
+        ));
+    }
+
+    let blue_up = crate::edge_config::validate_upstream(&body.blue_upstream)?;
+    let green_up = crate::edge_config::validate_upstream(&body.green_upstream)?;
+
+    let raw_health = body.health_path.as_deref().unwrap_or("/health").trim();
+    if raw_health.chars().any(|c| c.is_whitespace()) {
+        return Err(AppError::BadRequest("healthPath tidak boleh mengandung spasi".into()));
+    }
+    let health_path = if raw_health.starts_with('/') {
+        raw_health.to_string()
+    } else {
+        format!("/{raw_health}")
+    };
+
+    let (upstreams, weights_summary) = if strategy == "blue_green" {
+        let target = if active_slot == "green" {
+            green_up.clone()
+        } else {
+            blue_up.clone()
+        };
+        if !body.skip_health_check.unwrap_or(false) {
+            let probe = probe_upstream_slot(&target, &health_path, 5).await;
+            if !probe.get("healthy").and_then(|v| v.as_bool()).unwrap_or(false) {
+                return Err(AppError::BadRequest(format!(
+                    "Pre-switch health check gagal untuk slot {active_slot} ({target}{health_path}): {}",
+                    probe
+                )));
+            }
+        }
+        let summary = if active_slot == "green" {
+            json!({ "blue": 0, "green": 100 })
+        } else {
+            json!({ "blue": 100, "green": 0 })
+        };
+        (
+            vec![crate::edge_config::UpstreamTarget {
+                address: target,
+                weight: 100,
+            }],
+            summary,
+        )
+    } else {
+        let w = body.canary_weight.unwrap_or(10).clamp(1, 99);
+        let primary_w = 100 - w;
+        let (blue_w, green_w) = if active_slot == "green" {
+            (w, primary_w)
+        } else {
+            (primary_w, w)
+        };
+        if !body.skip_health_check.unwrap_or(false) {
+            for (slot_name, addr) in [("blue", &blue_up), ("green", &green_up)] {
+                let probe = probe_upstream_slot(addr, &health_path, 5).await;
+                if !probe.get("healthy").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    return Err(AppError::BadRequest(format!(
+                        "Pre-switch health check gagal untuk slot {slot_name} ({addr}{health_path}): {}",
+                        probe
+                    )));
+                }
+            }
+        }
+        (
+            vec![
+                crate::edge_config::UpstreamTarget {
+                    address: blue_up.clone(),
+                    weight: blue_w,
+                },
+                crate::edge_config::UpstreamTarget {
+                    address: green_up.clone(),
+                    weight: green_w,
+                },
+            ],
+            json!({ "blue": blue_w, "green": green_w }),
+        )
+    };
+
+    let _guard = ctx
+        .locks
+        .try_acquire(&format!("edge_apply:{domain}"))
+        .map_err(AppError::Conflict)?;
+
+    let ssl_json: serde_json::Value =
+        serde_json::from_str(&ssl_raw).unwrap_or_else(|_| json!({}));
+    let ssl_enabled = ssl_json
+        .get("enabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let (cert_path, key_path) = if ssl_enabled {
+        resolve_default_ssl_paths(&domain).await
+    } else {
+        (None, None)
+    };
+
+    let spec = crate::edge_config::EdgeVhostSpec {
+        domain: domain.clone(),
+        engine: "nginx".into(),
+        site_type: protocol.clone(),
+        root_directory: Some(root_dir),
+        php_version: Some(php_ver),
+        upstreams,
+        http3: false,
+        brotli: true,
+        zstd: false,
+        ocsp_stapling: ssl_enabled,
+        hsts_preload: ssl_json
+            .get("hstsPreload")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        rate_limit_rps: None,
+        keepalive: Some(32),
+        waf_enabled: false,
+        ssl_cert_path: cert_path,
+        ssl_key_path: key_path,
+    };
+
+    let config = crate::edge_config::generate_nginx_config(&spec);
+    let (avail, enabled_opt) = panelku_core::distro::nginx_vhost_paths(&domain);
+    let conf_path = if tokio::fs::try_exists(&avail).await.unwrap_or(false)
+        || std::path::Path::new(&avail)
+            .parent()
+            .is_some_and(|parent| parent.exists())
+    {
+        if let Some(en) = enabled_opt {
+            if !tokio::fs::try_exists(&en).await.unwrap_or(false) {
+                if let Some(en_parent) = std::path::Path::new(&en).parent() {
+                    let _ = tokio::fs::create_dir_all(en_parent).await;
+                }
+                #[cfg(unix)]
+                let _ = tokio::fs::symlink(&avail, &en).await;
+            }
+        }
+        avail
+    } else {
+        format!("/etc/nginx/conf.d/{domain}.conf")
+    };
+
+    crate::edge_config::atomic_write_and_validate(&conf_path, &config, "nginx", &["-t"], "nginx")
+        .await?;
+
+    let setting_key = format!("website_traffic_{id}");
+    let setting_id = uuid::Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    let state_json = json!({
+        "configured": true,
+        "strategy": strategy,
+        "activeSlot": active_slot,
+        "blueUpstream": blue_up,
+        "greenUpstream": green_up,
+        "canaryWeight": body.canary_weight.unwrap_or(0),
+        "weights": weights_summary,
+        "healthPath": health_path,
+        "protocol": protocol,
+        "updatedAt": now,
+    });
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, group_name, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'websites', ?4, ?4)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&setting_id)
+    .bind(&setting_key)
+    .bind(state_json.to_string())
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    Ok(ok(
+        json!({
+            "switched": true,
+            "websiteId": id,
+            "domain": domain,
+            "routing": state_json,
+            "path": conf_path,
+        }),
+        "Traffic routing berhasil diterapkan tanpa downtime",
+    ))
+}

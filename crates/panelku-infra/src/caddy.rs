@@ -89,6 +89,7 @@ pub async fn save_caddyfile(
         "Validating syntax and reloading Caddy",
         vec!["Write Caddyfile".into(), "Validate & reload Caddy".into()],
     );
+    let prev = tokio::fs::read_to_string("/etc/caddy/Caddyfile").await.ok();
     proc.start_step(0, "Writing /etc/caddy/Caddyfile...");
     tokio::fs::write("/etc/caddy/Caddyfile", body.content.as_bytes())
         .await
@@ -97,11 +98,34 @@ pub async fn save_caddyfile(
     proc.start_step(1, "Validating Caddyfile...");
     let val = run_safe_command("caddy", &["validate", "--config", "/etc/caddy/Caddyfile"], 10000).await;
     if val.ok {
-        let _ = run_safe_command("systemctl", &["reload", "caddy"], 10000).await;
-        proc.complete_step(1, "Reloaded");
+        let api_reload = panelku_core::http::post_text(
+            "http://127.0.0.1:2019/load",
+            "text/caddyfile",
+            body.content,
+            5,
+        )
+        .await;
+        let used_api = matches!(api_reload, Ok((status, _)) if (200..300).contains(&status));
+        if !used_api {
+            let _ = panelku_core::distro::service_control("caddy", "reload").await;
+        }
+        proc.complete_step(
+            1,
+            if used_api {
+                "Live-reloaded via Admin API"
+            } else {
+                "Reloaded via service"
+            },
+        );
         proc.finish("Caddyfile applied & reloaded.");
-        Ok(ok(json!({ "processId": proc.id() }), "Caddyfile saved & reloaded"))
+        Ok(ok(
+            json!({ "processId": proc.id(), "liveReloadApi": used_api }),
+            "Caddyfile saved & reloaded",
+        ))
     } else {
+        if let Some(old) = prev {
+            let _ = tokio::fs::write("/etc/caddy/Caddyfile", old.as_bytes()).await;
+        }
         proc.fail(&val.stderr);
         Err(AppError::BadRequest(val.stderr))
     }

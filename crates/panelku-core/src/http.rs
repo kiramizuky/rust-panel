@@ -74,6 +74,52 @@ pub async fn post_json(url: &str, payload: &Value, timeout_secs: u64) -> Result<
     Ok(())
 }
 
+pub async fn post_text(
+    url: &str,
+    content_type: &str,
+    body: String,
+    timeout_secs: u64,
+) -> Result<(u16, String), String> {
+    let client = default_client()?;
+    let resp = client
+        .post(url)
+        .header("Content-Type", content_type)
+        .body(body)
+        .timeout(Duration::from_secs(timeout_secs.max(1)))
+        .send()
+        .await
+        .map_err(|e| format!("HTTP request failed: {e}"))?;
+    let status = resp.status().as_u16();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("Failed reading HTTP response body: {e}"))?;
+    Ok((status, text))
+}
+
+pub async fn probe_url(
+    method: &str,
+    url: &str,
+    timeout_secs: u64,
+) -> Result<(u16, std::collections::HashMap<String, String>), String> {
+    let client = default_client()?;
+    let m = parse_method(method)?;
+    let resp = client
+        .request(m, url)
+        .timeout(Duration::from_secs(timeout_secs.max(1)))
+        .send()
+        .await
+        .map_err(|e| format!("HTTP probe failed: {e}"))?;
+    let status = resp.status().as_u16();
+    let mut headers_map = std::collections::HashMap::new();
+    for (k, v) in resp.headers().iter() {
+        if let Ok(val) = v.to_str() {
+            headers_map.insert(k.as_str().to_ascii_lowercase(), val.to_string());
+        }
+    }
+    Ok((status, headers_map))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn request_json_mtls(
     method: &str,

@@ -85,6 +85,12 @@ where
         .route("/api/waf/harden", post(hardening::apply_profile))
         .route("/api/waf/security/scan", get(vulnerabilities::get_findings).post(vulnerabilities::run_scan))
         .route("/api/waf/security/fix", post(vulnerabilities::remediate))
+        .route("/api/waf/engine/status", get(waf::engine_status))
+        .route("/api/waf/engine/config", post(waf::update_engine_config))
+        .route("/api/waf/crs/rules", get(waf::list_crs_rules))
+        .route("/api/waf/crs/rules/{rule_id}/toggle", post(waf::toggle_crs_rule))
+        .route("/api/waf/blocked", get(waf::list_blocked_requests))
+        .route("/api/waf/sync-firewall", post(waf::sync_to_firewall))
         // Cluster Zero-Trust mTLS
         .route(
             "/api/cluster/nodes",

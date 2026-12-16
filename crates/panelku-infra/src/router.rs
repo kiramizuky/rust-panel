@@ -109,6 +109,22 @@ where
             "/api/websites/{id}/logs/clear",
             post(websites::clear_logs),
         )
+        .route(
+            "/api/websites/{id}/edge-config/preview",
+            post(websites::preview_edge_config),
+        )
+        .route(
+            "/api/websites/{id}/edge-config/apply",
+            post(websites::apply_edge_config),
+        )
+        .route(
+            "/api/websites/{id}/traffic",
+            get(websites::get_traffic_routing),
+        )
+        .route(
+            "/api/websites/{id}/traffic/switch",
+            post(websites::switch_traffic_routing),
+        )
         // Caddy
         .route("/api/caddy/status", get(caddy::get_status))
         .route("/api/caddy/service", post(caddy::service_action))
@@ -192,6 +208,9 @@ where
         .route("/api/ssl/issue", post(ssl::issue_certificate))
         .route("/api/ssl/renew/{website_id}", post(ssl::renew_certificate))
         .route("/api/ssl/disable/{website_id}", post(ssl::disable_ssl))
+        .route("/api/ssl/observatory", get(ssl::observatory))
+        .route("/api/ssl/observatory/{website_id}", get(ssl::observatory_by_website))
+        .route("/api/ssl/auto-renew/check", post(ssl::auto_renew_check))
         // DNS
         .route(
             "/api/dns/providers",

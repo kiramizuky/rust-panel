@@ -522,3 +522,85 @@ pub async fn delete_rule(
     }
     Ok(ok(json!({ "deleted": raw }), "Aturan firewall dihapus"))
 }
+
+pub(crate) async fn block_ip_in_firewall(ip: &str) -> Result<String, String> {
+    let clean = ip.trim();
+    if clean.is_empty() || clean.contains(char::is_whitespace) {
+        return Err("Alamat IP/CIDR tidak valid".into());
+    }
+    let is_ipv6 = if let Some((host, prefix)) = clean.split_once('/') {
+        let addr: std::net::IpAddr = host
+            .parse()
+            .map_err(|_| format!("Alamat IP tidak valid: {clean}"))?;
+        let bits: u8 = prefix
+            .parse()
+            .map_err(|_| format!("Prefix CIDR tidak valid: {clean}"))?;
+        let max_bits = if addr.is_ipv6() { 128 } else { 32 };
+        if bits > max_bits {
+            return Err(format!("Prefix CIDR di luar jangkauan: {clean}"));
+        }
+        addr.is_ipv6()
+    } else {
+        let addr: std::net::IpAddr = clean
+            .parse()
+            .map_err(|_| format!("Alamat IP tidak valid: {clean}"))?;
+        addr.is_ipv6()
+    };
+
+    let backend = detect_backend().await;
+    let out = match backend {
+        "firewalld" => {
+            let family = if is_ipv6 { "ipv6" } else { "ipv4" };
+            let rich = format!("rule family='{family}' source address='{clean}' drop");
+            let res = run_safe_command(
+                "firewall-cmd",
+                &["--permanent", &format!("--add-rich-rule={rich}")],
+                5000,
+            )
+            .await;
+            if res.ok {
+                let _ = run_safe_command("firewall-cmd", &["--reload"], 5000).await;
+            }
+            res
+        }
+        "nftables" => {
+            let proto = if is_ipv6 { "ip6" } else { "ip" };
+            let _ = run_safe_command("nft", &["add", "table", "inet", "filter"], 3000).await;
+            run_safe_command(
+                "nft",
+                &[
+                    "insert",
+                    "rule",
+                    "inet",
+                    "filter",
+                    "input",
+                    proto,
+                    "saddr",
+                    clean,
+                    "drop",
+                ],
+                5000,
+            )
+            .await
+        }
+        _ => {
+            run_safe_command(
+                "ufw",
+                &["insert", "1", "deny", "from", clean, "to", "any"],
+                5000,
+            )
+            .await
+        }
+    };
+
+    if out.ok {
+        Ok(backend.to_string())
+    } else {
+        let msg = if out.stderr.trim().is_empty() {
+            out.stdout.trim().to_string()
+        } else {
+            out.stderr.trim().to_string()
+        };
+        Err(msg)
+    }
+}
