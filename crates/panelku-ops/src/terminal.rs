@@ -104,7 +104,7 @@ pub async fn get_recording(
     ))
 }
 
-pub async fn copilot_stub(
+pub async fn copilot_assist(
     user: AuthUser,
     State(ctx): State<OpsCtx>,
     axum::Json(body): axum::Json<serde_json::Value>,

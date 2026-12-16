@@ -1,6 +1,7 @@
 pub mod advanced;
 pub mod alerts;
 pub mod loader;
+pub mod modules_extra;
 pub mod notifications;
 pub mod plugins;
 pub mod router;

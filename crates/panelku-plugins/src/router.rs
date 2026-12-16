@@ -9,7 +9,7 @@ use sqlx::SqlitePool;
 
 use panelku_core::{ProcessRunner, ResourceLocks, SecretVault};
 
-use crate::{advanced, alerts, loader, notifications, plugins, settings};
+use crate::{advanced, alerts, loader, modules_extra, notifications, plugins, settings};
 
 #[derive(Clone)]
 pub struct PluginsCtx {
@@ -118,56 +118,95 @@ where
         .route("/api/ai-repair/apply-fix", post(advanced::ai_repair_apply_fix))
         .route("/api/api-docs", get(advanced::api_docs_spec))
         // Plugin-moved module endpoints
-        .route("/api/mail/status", get(advanced::mail_status))
-        .route("/api/mail/install", post(advanced::mail_status))
-        .route("/api/mail/control", post(advanced::mail_status))
-        .route("/api/mail/logs", get(advanced::mail_status))
-        .route("/api/mail/dns-helper", get(advanced::mail_status))
-        .route("/api/mail/domains", get(advanced::mail_status).post(advanced::mail_status).delete(advanced::mail_status))
-        .route("/api/mail/accounts", get(advanced::mail_status).post(advanced::mail_status).delete(advanced::mail_status))
-        .route("/api/mail/accounts/password", post(advanced::mail_status))
-        .route("/api/mail/queue", get(advanced::mail_status).delete(advanced::mail_status))
-        .route("/api/mail/queue/flush", post(advanced::mail_status))
-        .route("/api/mail/queue/requeue", post(advanced::mail_status))
-        .route("/api/mail/spam", get(advanced::mail_status).post(advanced::mail_status))
-        .route("/api/cdn/cloudflare/zones", get(advanced::cdn_status).post(advanced::cdn_status))
-        .route("/api/cdn/cloudflare/purge", post(advanced::cdn_status))
-        .route("/api/cdn/cloudflare/analytics", post(advanced::cdn_status))
-        .route("/api/cdn/varnish/status", get(advanced::cdn_status))
-        .route("/api/cdn/varnish/control", post(advanced::cdn_status))
-        .route("/api/cdn/varnish/config", get(advanced::cdn_status).post(advanced::cdn_status))
-        .route("/api/cdn/varnish/purge", post(advanced::cdn_status))
-        .route("/api/cdn/redis", get(advanced::cdn_status))
-        .route("/api/cdn/redis/flush", post(advanced::cdn_status))
-        .route("/api/cdn/fpc", get(advanced::cdn_status))
-        .route("/api/cdn/fpc/flush", post(advanced::cdn_status))
-        .route("/api/gpu/status", get(advanced::gpu_status))
-        .route("/api/gpu/processes", get(advanced::gpu_status))
-        .route("/api/gpu/kill", post(advanced::gpu_status))
-        .route("/api/gpu/power-limit", post(advanced::gpu_status))
-        .route("/api/gpu/reset", post(advanced::gpu_status))
-        .route("/api/power/profiles", get(advanced::power_status).post(advanced::power_status))
-        .route("/api/power/cpu", get(advanced::power_status))
-        .route("/api/power/cpu/governor", post(advanced::power_status))
-        .route("/api/power/cpu/frequency", post(advanced::power_status))
-        .route("/api/power/thermal", get(advanced::power_status))
-        .route("/api/power/fans", get(advanced::power_status))
-        .route("/api/power/{action}", post(advanced::power_status))
-        .route("/api/iot/mqtt/status", get(advanced::iot_status))
-        .route("/api/iot/mqtt/install", post(advanced::iot_status))
-        .route("/api/iot/mqtt/control", post(advanced::iot_status))
-        .route("/api/iot/mqtt/config", get(advanced::iot_status).post(advanced::iot_status))
-        .route("/api/iot/mqtt/users", get(advanced::iot_status).post(advanced::iot_status).delete(advanced::iot_status))
-        .route("/api/iot/mqtt/publish", post(advanced::iot_status))
-        .route("/api/iot/homeassistant", get(advanced::iot_status))
-        .route("/api/iot/homeassistant/install", post(advanced::iot_status))
-        .route("/api/iot/nodered", get(advanced::iot_status))
-        .route("/api/iot/nodered/install", post(advanced::iot_status))
-        .route("/api/iot/discover", post(advanced::iot_status))
-        .route("/api/iot/metrics", get(advanced::iot_status))
+        .route("/api/mail/status", get(modules_extra::mail_status))
+        .route("/api/mail/install", post(modules_extra::mail_install))
+        .route("/api/mail/control", post(modules_extra::mail_control))
+        .route("/api/mail/logs", get(modules_extra::mail_logs))
+        .route("/api/mail/dns-helper", get(modules_extra::mail_dns_helper))
+        .route(
+            "/api/mail/domains",
+            get(modules_extra::mail_list_domains)
+                .post(modules_extra::mail_add_domain)
+                .delete(modules_extra::mail_delete_domain),
+        )
+        .route(
+            "/api/mail/accounts",
+            get(modules_extra::mail_list_accounts)
+                .post(modules_extra::mail_add_account)
+                .delete(modules_extra::mail_delete_account),
+        )
+        .route("/api/mail/accounts/password", post(modules_extra::mail_change_password))
+        .route(
+            "/api/mail/queue",
+            get(modules_extra::mail_get_queue).delete(modules_extra::mail_delete_queue),
+        )
+        .route("/api/mail/queue/flush", post(modules_extra::mail_flush_queue))
+        .route("/api/mail/queue/requeue", post(modules_extra::mail_requeue_queue))
+        .route(
+            "/api/mail/spam",
+            get(modules_extra::mail_get_spam).post(modules_extra::mail_update_spam),
+        )
+        .route(
+            "/api/cdn/cloudflare/zones",
+            get(modules_extra::cdn_cf_zones).post(modules_extra::cdn_cf_create_zone),
+        )
+        .route("/api/cdn/cloudflare/purge", post(modules_extra::cdn_cf_purge))
+        .route("/api/cdn/cloudflare/analytics", post(modules_extra::cdn_cf_analytics))
+        .route("/api/cdn/varnish/status", get(modules_extra::cdn_varnish_status))
+        .route("/api/cdn/varnish/control", post(modules_extra::cdn_varnish_control))
+        .route(
+            "/api/cdn/varnish/config",
+            get(modules_extra::cdn_varnish_get_config).post(modules_extra::cdn_varnish_save_config),
+        )
+        .route("/api/cdn/varnish/purge", post(modules_extra::cdn_varnish_purge))
+        .route("/api/cdn/redis", get(modules_extra::cdn_redis_status))
+        .route("/api/cdn/redis/flush", post(modules_extra::cdn_redis_flush))
+        .route("/api/cdn/fpc", get(modules_extra::cdn_fpc_status))
+        .route("/api/cdn/fpc/flush", post(modules_extra::cdn_fpc_purge))
+        .route("/api/gpu/status", get(modules_extra::gpu_status))
+        .route("/api/gpu/processes", get(modules_extra::gpu_processes))
+        .route("/api/gpu/kill", post(modules_extra::gpu_kill))
+        .route("/api/gpu/power-limit", post(modules_extra::gpu_power_limit))
+        .route("/api/gpu/reset", post(modules_extra::gpu_reset))
+        .route(
+            "/api/power/profiles",
+            get(modules_extra::power_get_profiles).post(modules_extra::power_set_profile),
+        )
+        .route("/api/power/cpu", get(modules_extra::power_cpu_info))
+        .route("/api/power/cpu/governor", post(modules_extra::power_set_governor))
+        .route("/api/power/cpu/frequency", post(modules_extra::power_set_frequency))
+        .route("/api/power/thermal", get(modules_extra::power_thermal))
+        .route("/api/power/fans", get(modules_extra::power_fans))
+        .route("/api/power/{action}", post(modules_extra::power_action))
+        .route("/api/iot/mqtt/status", get(modules_extra::iot_mqtt_status))
+        .route("/api/iot/mqtt/install", post(modules_extra::iot_mqtt_install))
+        .route("/api/iot/mqtt/control", post(modules_extra::iot_mqtt_control))
+        .route(
+            "/api/iot/mqtt/config",
+            get(modules_extra::iot_mqtt_get_config).post(modules_extra::iot_mqtt_save_config),
+        )
+        .route(
+            "/api/iot/mqtt/users",
+            get(modules_extra::iot_mqtt_list_users)
+                .post(modules_extra::iot_mqtt_add_user)
+                .delete(modules_extra::iot_mqtt_delete_user),
+        )
+        .route("/api/iot/mqtt/publish", post(modules_extra::iot_mqtt_publish))
+        .route("/api/iot/homeassistant", get(modules_extra::iot_homeassistant_status))
+        .route("/api/iot/homeassistant/install", post(modules_extra::iot_homeassistant_install))
+        .route("/api/iot/nodered", get(modules_extra::iot_nodered_status))
+        .route("/api/iot/nodered/install", post(modules_extra::iot_nodered_install))
+        .route("/api/iot/discover", post(modules_extra::iot_discover))
+        .route("/api/iot/metrics", get(modules_extra::iot_metrics))
         .route("/api/whatsapp/sessions", get(advanced::whatsapp_sessions))
-        .route("/api/whatsapp/accounts", get(advanced::whatsapp_sessions).post(advanced::whatsapp_sessions))
-        .route("/api/whatsapp/accounts/{id}", get(advanced::whatsapp_sessions).delete(advanced::whatsapp_sessions))
-        .route("/api/whatsapp/accounts/{id}/webhook", post(advanced::whatsapp_sessions))
-        .route("/api/whatsapp/accounts/{id}/send", post(advanced::whatsapp_sessions))
+        .route(
+            "/api/whatsapp/accounts",
+            get(advanced::whatsapp_sessions).post(modules_extra::wa_create_account),
+        )
+        .route(
+            "/api/whatsapp/accounts/{id}",
+            get(modules_extra::wa_get_account).delete(modules_extra::wa_delete_account),
+        )
+        .route("/api/whatsapp/accounts/{id}/webhook", post(modules_extra::wa_update_webhook))
+        .route("/api/whatsapp/accounts/{id}/send", post(modules_extra::wa_send_message))
 }

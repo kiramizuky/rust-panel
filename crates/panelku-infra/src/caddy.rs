@@ -254,7 +254,73 @@ pub async fn delete_site(
 
 pub async fn list_certificates(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("websites", "read")?;
-    Ok(ok(json!({ "certificates": [] }), "Caddy certificates retrieved"))
+    let roots = [
+        "/var/lib/caddy/.local/share/caddy/certificates",
+        "/root/.local/share/caddy/certificates",
+        "/etc/caddy/certificates",
+    ];
+    let mut certs = Vec::new();
+    let mut stack: Vec<std::path::PathBuf> = roots
+        .iter()
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.exists())
+        .collect();
+    while let Some(dir) = stack.pop() {
+        let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
+            continue;
+        };
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let p = entry.path();
+            if p.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if ext != "crt" && ext != "pem" {
+                continue;
+            }
+            let path_str = p.to_string_lossy().to_string();
+            let out = run_safe_command(
+                "openssl",
+                &["x509", "-noout", "-subject", "-issuer", "-dates", "-in", &path_str],
+                2000,
+            )
+            .await;
+            if !out.ok {
+                continue;
+            }
+            let mut subject = String::new();
+            let mut issuer = String::new();
+            let mut not_before = String::new();
+            let mut not_after = String::new();
+            for line in out.stdout.lines() {
+                if let Some(v) = line.strip_prefix("subject=") {
+                    subject = v.trim().to_string();
+                } else if let Some(v) = line.strip_prefix("issuer=") {
+                    issuer = v.trim().to_string();
+                } else if let Some(v) = line.strip_prefix("notBefore=") {
+                    not_before = v.trim().to_string();
+                } else if let Some(v) = line.strip_prefix("notAfter=") {
+                    not_after = v.trim().to_string();
+                }
+            }
+            let domain = p
+                .parent()
+                .and_then(|d| d.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
+            certs.push(json!({
+                "domain": domain,
+                "path": path_str,
+                "subject": subject,
+                "issuer": issuer,
+                "validFrom": not_before,
+                "validTo": not_after,
+            }));
+        }
+    }
+    Ok(ok(json!({ "certificates": certs }), "Caddy certificates retrieved"))
 }
 
 pub async fn get_logs(user: AuthUser) -> Result<impl IntoResponse, AppError> {

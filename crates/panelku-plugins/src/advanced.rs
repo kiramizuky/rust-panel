@@ -493,64 +493,7 @@ pub async fn analytics_metrics_export(
     Ok(ok(json!({ "metrics": items }), "Metrics exported").into_response())
 }
 
-// --- Plugin-moved modules (Mail, CDN, GPU, Power, IoT, WhatsApp) ---
-pub async fn mail_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
-    user.require_permission("plugins", "read")?;
-    let postfix = panelku_core::guard::run_safe_command("systemctl", &["is-active", "postfix"], 2000).await;
-    let dovecot = panelku_core::guard::run_safe_command("systemctl", &["is-active", "dovecot"], 2000).await;
-    Ok(ok(
-        json!({
-            "postfix": postfix.ok && postfix.stdout.trim() == "active",
-            "dovecot": dovecot.ok && dovecot.stdout.trim() == "active",
-            "domains": [], "accounts": [], "queue": []
-        }),
-        "Mail server status retrieved",
-    ))
-}
-
-pub async fn cdn_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
-    user.require_permission("plugins", "read")?;
-    let varnish = panelku_core::guard::run_safe_command("systemctl", &["is-active", "varnish"], 2000).await;
-    Ok(ok(
-        json!({ "varnishActive": varnish.ok && varnish.stdout.trim() == "active", "zones": [] }),
-        "CDN & Cache status retrieved",
-    ))
-}
-
-pub async fn gpu_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
-    user.require_permission("plugins", "read")?;
-    let smi = panelku_core::guard::run_safe_command(
-        "nvidia-smi",
-        &["--query-gpu=name,memory.total,memory.used,utilization.gpu,temperature.gpu", "--format=csv,noheader"],
-        3000,
-    )
-    .await;
-    Ok(ok(
-        json!({ "nvidiaAvailable": smi.ok, "raw": smi.stdout, "gpus": [] }),
-        "GPU status retrieved",
-    ))
-}
-
-pub async fn power_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
-    user.require_permission("plugins", "read")?;
-    let gov = tokio::fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
-        .await
-        .unwrap_or_else(|_| "unknown".into());
-    Ok(ok(
-        json!({ "governor": gov.trim(), "profiles": ["performance", "powersave", "ondemand"] }),
-        "Power manager status retrieved",
-    ))
-}
-
-pub async fn iot_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
-    user.require_permission("plugins", "read")?;
-    let mosq = panelku_core::guard::run_safe_command("systemctl", &["is-active", "mosquitto"], 2000).await;
-    Ok(ok(
-        json!({ "mqttActive": mosq.ok && mosq.stdout.trim() == "active", "devices": [], "users": [] }),
-        "IoT manager status retrieved",
-    ))
-}
-
+// --- Plugin-moved WhatsApp list handler (other Mail/CDN/GPU/Power/IoT/WA endpoints live in modules_extra.rs) ---
 pub async fn whatsapp_sessions(
     user: AuthUser,
     State(ctx): State<PluginsCtx>,

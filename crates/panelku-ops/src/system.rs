@@ -471,13 +471,18 @@ pub async fn panel_restart(user: AuthUser) -> Result<impl IntoResponse, AppError
     Ok(ok(json!({ "restarting": true }), "Panel restart scheduled"))
 }
 
-pub async fn optional_service_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn tailscale_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
     let ts_installed = run_safe_command("which", &["tailscale"], 2000).await.ok;
     let ts_status = if ts_installed {
         run_safe_command("tailscale", &["status", "--json"], 3000).await
     } else {
-        panelku_core::guard::CommandOutput { ok: false, stdout: String::new(), stderr: String::new(), exit_code: 1 }
+        panelku_core::guard::CommandOutput {
+            ok: false,
+            stdout: String::new(),
+            stderr: String::new(),
+            exit_code: 1,
+        }
     };
     let ts_json: serde_json::Value = if ts_status.ok {
         serde_json::from_str(&ts_status.stdout).unwrap_or_else(|_| json!({}))
@@ -489,9 +494,84 @@ pub async fn optional_service_status(user: AuthUser) -> Result<impl IntoResponse
         json!({
             "installed": ts_installed,
             "running": running,
+            "backendState": ts_json["BackendState"].as_str().unwrap_or("Stopped"),
+            "self": ts_json["Self"],
+            "ips": ts_json["TailscaleIPs"],
             "status": ts_json,
         }),
-        "Service status retrieved",
+        "Tailscale status retrieved",
+    ))
+}
+
+pub async fn cloudflare_status(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let installed = run_safe_command("which", &["cloudflared"], 2000).await.ok;
+    let (_unit, running, svc_state) = panelku_core::distro::service_is_active("cloudflared").await;
+    let version = if installed {
+        run_safe_command("cloudflared", &["--version"], 2000)
+            .await
+            .stdout
+            .trim()
+            .to_string()
+    } else {
+        String::new()
+    };
+    let has_token: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM settings WHERE key IN ('cloudflare_api_token','cf_api_token') AND value IS NOT NULL AND value != ''",
+    )
+    .fetch_one(&ctx.db)
+    .await
+    .unwrap_or(0);
+    Ok(ok(
+        json!({
+            "installed": installed,
+            "running": running,
+            "serviceState": svc_state,
+            "version": version,
+            "apiConfigured": has_token > 0,
+        }),
+        "Cloudflare status retrieved",
+    ))
+}
+
+pub async fn n8n_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let bin_installed = run_safe_command("which", &["n8n"], 2000).await.ok;
+    let (_unit, svc_running, svc_state) = panelku_core::distro::service_is_active("n8n").await;
+    let docker_ps = run_safe_command(
+        "docker",
+        &["ps", "--filter", "name=n8n", "--format", "{{.Names}}|{{.Status}}|{{.Ports}}"],
+        3000,
+    )
+    .await;
+    let containers: Vec<serde_json::Value> = docker_ps
+        .stdout
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let parts: Vec<&str> = l.splitn(3, '|').collect();
+            json!({
+                "name": parts.first().copied().unwrap_or(""),
+                "status": parts.get(1).copied().unwrap_or(""),
+                "ports": parts.get(2).copied().unwrap_or(""),
+            })
+        })
+        .collect();
+    let probe = panelku_core::http::probe_url("GET", "http://127.0.0.1:5678/healthz", 2).await;
+    let running = svc_running || !containers.is_empty() || probe.is_ok();
+    Ok(ok(
+        json!({
+            "installed": bin_installed || !containers.is_empty(),
+            "running": running,
+            "serviceState": svc_state,
+            "containers": containers,
+            "port": 5678,
+            "healthy": probe.is_ok(),
+        }),
+        "n8n status retrieved",
     ))
 }
 

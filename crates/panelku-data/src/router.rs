@@ -66,7 +66,7 @@ where
             get(database::get_db_credentials).post(database::save_db_credentials),
         )
         .route("/api/database/query-history", get(database::query_history))
-        .route("/api/database/query-history/clear", post(database::query_history))
+        .route("/api/database/query-history/clear", post(database::clear_query_history))
         .route("/api/database/export", post(database::backup_database_to_file))
         .route("/api/database/import/sql", post(database::import_sql))
         .route("/api/database/import/csv", post(database::import_sql))
@@ -74,18 +74,18 @@ where
         .route("/api/database/row/insert", post(database::mutate_row))
         .route("/api/database/row/update", post(database::mutate_row))
         .route("/api/database/row/delete", post(database::mutate_row))
-        .route("/api/database/restore", post(database::backup_database_to_file))
+        .route("/api/database/restore", post(database::restore_database_file))
         .route(
             "/api/database/autobackup",
             get(database::get_autobackup).post(database::save_autobackup),
         )
-        .route("/api/database/autobackup/run", post(database::backup_database_to_file))
+        .route("/api/database/autobackup/run", post(database::run_autobackup_now))
         .route("/api/database/pg-config", get(database::get_pg_config))
-        .route("/api/database/pg-config/save", post(database::get_pg_config))
-        .route("/api/database/pg-config/enable-remote", post(database::get_pg_config))
+        .route("/api/database/pg-config/save", post(database::save_pg_config))
+        .route("/api/database/pg-config/enable-remote", post(database::enable_pg_remote))
         .route("/api/database/migrations", get(database::list_migrations))
-        .route("/api/database/migrations/run", post(database::list_migrations))
-        .route("/api/database/migrations/rollback", post(database::list_migrations))
+        .route("/api/database/migrations/run", post(database::run_migration))
+        .route("/api/database/migrations/rollback", post(database::rollback_migration))
         // MongoDB
         .route("/api/mongodb/status", get(mongodb::get_status))
         .route("/api/mongodb/server-info", get(mongodb::get_status))

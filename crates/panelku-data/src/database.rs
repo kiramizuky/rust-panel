@@ -334,7 +334,7 @@ pub async fn list_tables(
 
 pub async fn execute_query(
     user: AuthUser,
-    State(_ctx): State<DataCtx>,
+    State(ctx): State<DataCtx>,
     Json(body): Json<QueryBody>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "manage")?;
@@ -362,6 +362,42 @@ pub async fn execute_query(
     if !out.ok {
         return Err(AppError::BadRequest(format!("Query error: {}", out.stderr)));
     }
+
+    // Record query in persistent query history (capped at 100 entries)
+    let mut history: Vec<Value> = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT value FROM settings WHERE key = 'db_query_history'",
+    )
+    .fetch_optional(&ctx.db)
+    .await
+    .ok()
+    .flatten()
+    .flatten()
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or_default();
+    let now = chrono::Utc::now().to_rfc3339();
+    history.insert(
+        0,
+        json!({
+            "id": uuid::Uuid::new_v4().to_string(),
+            "engine": engine,
+            "database": body.database,
+            "sql": sql,
+            "user": user.username,
+            "executedAt": now,
+        }),
+    );
+    history.truncate(100);
+    let sid = uuid::Uuid::new_v4().to_string();
+    let _ = sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'db_query_history', ?2, 'json', 'database', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&sid)
+    .bind(serde_json::to_string(&history).unwrap_or_else(|_| "[]".into()))
+    .bind(&now)
+    .execute(&ctx.db)
+    .await;
 
     Ok(ok(
         json!({
@@ -710,9 +746,185 @@ pub async fn save_db_credentials(
     Ok(ok(json!({ "engine": engine, "saved": true }), "Kredensial database disimpan terenkripsi"))
 }
 
-pub async fn query_history(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn query_history(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "read")?;
-    Ok(ok(json!({ "history": [] }), "Riwayat query diambil"))
+    let history: Vec<Value> = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT value FROM settings WHERE key = 'db_query_history'",
+    )
+    .fetch_optional(&ctx.db)
+    .await?
+    .flatten()
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or_default();
+    Ok(ok(json!({ "history": history }), "Riwayat query diambil"))
+}
+
+pub async fn clear_query_history(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let sid = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'db_query_history', '[]', 'json', 'database', ?2, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = '[]', updated_at = excluded.updated_at",
+    )
+    .bind(&sid)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+    Ok(ok(json!({ "cleared": true, "history": [] }), "Riwayat query dibersihkan"))
+}
+
+#[derive(Deserialize)]
+pub struct RestoreDbBody {
+    pub engine: Option<String>,
+    pub database: String,
+    pub filename: Option<String>,
+    #[serde(rename = "snapshotId")]
+    pub snapshot_id: Option<String>,
+}
+
+pub async fn restore_database_file(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<RestoreDbBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(body.engine.as_deref())?;
+    validate_identifier(&body.database)?;
+    if engine != "mysql" && engine != "postgres" {
+        return Err(AppError::BadRequest(
+            "Restore file hanya mendukung MySQL dan PostgreSQL".into(),
+        ));
+    }
+
+    let backup_dir = ctx.storage_dir.join("backups").join("databases");
+    let source_path = if let Some(sid) = body.snapshot_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        let p: Option<(String,)> = sqlx::query_as(
+            "SELECT snapshot_path FROM backup_snapshots WHERE id = ?1 AND type = 'database'",
+        )
+        .bind(sid.trim())
+        .fetch_optional(&ctx.db)
+        .await?;
+        let raw = p.ok_or_else(|| AppError::NotFound("Snapshot backup tidak ditemukan".into()))?.0;
+        std::path::PathBuf::from(raw)
+    } else if let Some(fname) = body.filename.as_deref().filter(|s| !s.trim().is_empty()) {
+        let fname = fname.trim();
+        if fname.contains('/') || fname.contains('\\') || fname.contains("..") {
+            return Err(AppError::BadRequest("Nama file backup tidak valid".into()));
+        }
+        backup_dir.join(fname)
+    } else {
+        return Err(AppError::BadRequest("filename atau snapshotId wajib diisi".into()));
+    };
+
+    if !source_path.exists() {
+        return Err(AppError::NotFound("File backup database tidak ditemukan".into()));
+    }
+
+    let sql_bytes = if source_path.extension().and_then(|e| e.to_str()) == Some("gz") {
+        let src_str = source_path.to_string_lossy().to_string();
+        let gz = tokio::process::Command::new("gzip")
+            .args(["-dc", &src_str])
+            .output()
+            .await
+            .map_err(|e| AppError::Internal(format!("Gagal dekompresi backup: {e}")))?;
+        if !gz.status.success() {
+            return Err(AppError::Internal(
+                String::from_utf8_lossy(&gz.stderr).into_owned(),
+            ));
+        }
+        gz.stdout
+    } else {
+        tokio::fs::read(&source_path)
+            .await
+            .map_err(|e| AppError::Internal(format!("Gagal membaca file backup: {e}")))?
+    };
+
+    let (ok_flag, err_msg) = match engine {
+        "mysql" => run_sql_stdin("mysql", &[&body.database], &sql_bytes).await?,
+        "postgres" => {
+            run_sql_stdin("psql", &["-U", "postgres", "-d", &body.database], &sql_bytes).await?
+        }
+        _ => unreachable!(),
+    };
+    if !ok_flag {
+        return Err(AppError::Internal(format!("Restore SQL gagal: {err_msg}")));
+    }
+
+    panelku_core::record_audit(
+        &ctx.db,
+        Some(&user.id),
+        Some(&user.username),
+        "database.restore",
+        "database",
+        Some(&body.database),
+        Some(&source_path.to_string_lossy()),
+    )
+    .await;
+
+    Ok(ok(
+        json!({ "restored": true, "engine": engine, "database": body.database }),
+        "Database berhasil direstore",
+    ))
+}
+
+pub async fn run_autobackup_now(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    body: Option<Json<Value>>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let body_val = body.map(|b| b.0).unwrap_or_else(|| json!({}));
+    if let Some(db) = body_val["database"].as_str().filter(|s| !s.is_empty()) {
+        return backup_database_to_file(
+            user,
+            State(ctx),
+            Json(BackupDbBody {
+                engine: body_val["engine"].as_str().map(String::from),
+                database: db.to_string(),
+                description: Some("Manual autobackup trigger".into()),
+            }),
+        )
+        .await
+        .map(|r| r.into_response());
+    }
+
+    let cfg: Value = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT value FROM settings WHERE key = 'db_autobackup'",
+    )
+    .fetch_optional(&ctx.db)
+    .await?
+    .flatten()
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or_else(|| json!({}));
+    let engine = cfg["engine"].as_str().unwrap_or("mysql").to_string();
+    let dbs_cfg: Vec<String> = cfg["databases"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    let target_db = dbs_cfg
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| if engine == "postgres" { "postgres".into() } else { "mysql".into() });
+
+    backup_database_to_file(
+        user,
+        State(ctx),
+        Json(BackupDbBody {
+            engine: Some(engine),
+            database: target_db,
+            description: Some("Scheduled/manual database autobackup".into()),
+        }),
+    )
+    .await
+    .map(|r| r.into_response())
 }
 
 pub async fn get_autobackup(
@@ -752,14 +964,336 @@ pub async fn save_autobackup(
     Ok(ok(json!({ "saved": true }), "Konfigurasi autobackup disimpan"))
 }
 
-pub async fn get_pg_config(user: AuthUser) -> Result<impl IntoResponse, AppError> {
-    user.require_permission("database", "read")?;
-    Ok(ok(json!({ "remoteEnabled": false }), "Konfigurasi PostgreSQL diambil"))
+fn find_pg_config_paths() -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
+    let mut conf = None;
+    let mut hba = None;
+    if let Ok(entries) = std::fs::read_dir("/etc/postgresql") {
+        let mut versions: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+        versions.sort();
+        if let Some(last) = versions.pop() {
+            let c = last.join("main/postgresql.conf");
+            let h = last.join("main/pg_hba.conf");
+            if c.exists() {
+                conf = Some(c);
+            }
+            if h.exists() {
+                hba = Some(h);
+            }
+        }
+    }
+    for (c, h) in [
+        ("/var/lib/pgsql/data/postgresql.conf", "/var/lib/pgsql/data/pg_hba.conf"),
+        ("/var/lib/postgres/data/postgresql.conf", "/var/lib/postgres/data/pg_hba.conf"),
+    ] {
+        if conf.is_none() && std::path::Path::new(c).exists() {
+            conf = Some(c.into());
+        }
+        if hba.is_none() && std::path::Path::new(h).exists() {
+            hba = Some(h.into());
+        }
+    }
+    (conf, hba)
 }
 
-pub async fn list_migrations(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+fn parse_pg_setting(content: &str, key: &str) -> Option<String> {
+    content.lines().find_map(|line| {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            return None;
+        }
+        let (k, rest) = trimmed.split_once('=')?;
+        if k.trim() != key {
+            return None;
+        }
+        let val = rest.split('#').next().unwrap_or("").trim();
+        Some(val.trim_matches('\'').to_string())
+    })
+}
+
+fn upsert_pg_setting(content: &str, key: &str, value: &str) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    let mut replaced = false;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('#') {
+            if let Some((k, _)) = trimmed.split_once('=') {
+                if k.trim() == key {
+                    lines.push(format!("{key} = {value}"));
+                    replaced = true;
+                    continue;
+                }
+            }
+        }
+        lines.push(line.to_string());
+    }
+    if !replaced {
+        lines.push(format!("{key} = {value}"));
+    }
+    lines.join("\n") + "\n"
+}
+
+pub async fn get_pg_config(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "read")?;
-    Ok(ok(json!({ "migrations": [] }), "Daftar migrasi diambil"))
+    let (conf_path, hba_path) = find_pg_config_paths();
+    let content = match &conf_path {
+        Some(p) => tokio::fs::read_to_string(p).await.unwrap_or_default(),
+        None => String::new(),
+    };
+    let hba_content = match &hba_path {
+        Some(p) => tokio::fs::read_to_string(p).await.unwrap_or_default(),
+        None => String::new(),
+    };
+    let listen = parse_pg_setting(&content, "listen_addresses").unwrap_or_else(|| "localhost".into());
+    let port = parse_pg_setting(&content, "port").unwrap_or_else(|| "5432".into());
+    let max_connections = parse_pg_setting(&content, "max_connections").unwrap_or_else(|| "100".into());
+    let shared_buffers = parse_pg_setting(&content, "shared_buffers").unwrap_or_else(|| "128MB".into());
+    let remote_enabled = listen == "*" || listen.contains("0.0.0.0") || hba_content.contains("0.0.0.0/0");
+    Ok(ok(
+        json!({
+            "installed": conf_path.is_some(),
+            "configPath": conf_path.as_ref().map(|p| p.to_string_lossy().to_string()),
+            "hbaPath": hba_path.as_ref().map(|p| p.to_string_lossy().to_string()),
+            "listenAddresses": listen,
+            "port": port,
+            "maxConnections": max_connections,
+            "sharedBuffers": shared_buffers,
+            "remoteEnabled": remote_enabled,
+        }),
+        "Konfigurasi PostgreSQL diambil",
+    ))
+}
+
+pub async fn save_pg_config(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let (conf_path, _) = find_pg_config_paths();
+    let conf_path = conf_path.ok_or_else(|| AppError::NotFound("postgresql.conf tidak ditemukan".into()))?;
+    let mut content = tokio::fs::read_to_string(&conf_path)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+
+    if let Some(v) = body["listenAddresses"].as_str().filter(|s| !s.trim().is_empty()) {
+        if v.contains('\n') || v.contains('\'') {
+            return Err(AppError::BadRequest("listenAddresses tidak valid".into()));
+        }
+        content = upsert_pg_setting(&content, "listen_addresses", &format!("'{}'", v.trim()));
+    }
+    if let Some(p) = body["port"].as_u64().or_else(|| body["port"].as_str().and_then(|s| s.parse().ok())) {
+        content = upsert_pg_setting(&content, "port", &p.clamp(1024, 65535).to_string());
+    }
+    if let Some(mc) = body["maxConnections"].as_u64().or_else(|| body["maxConnections"].as_str().and_then(|s| s.parse().ok())) {
+        content = upsert_pg_setting(&content, "max_connections", &mc.clamp(10, 10000).to_string());
+    }
+    if let Some(sb) = body["sharedBuffers"].as_str().filter(|s| s.chars().all(|c| c.is_ascii_alphanumeric())) {
+        content = upsert_pg_setting(&content, "shared_buffers", sb);
+    }
+
+    tokio::fs::write(&conf_path, content.as_bytes())
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let reload = panelku_core::distro::service_control("postgresql", "reload").await;
+    Ok(ok(
+        json!({ "saved": true, "reloaded": reload.ok, "path": conf_path.to_string_lossy() }),
+        "Konfigurasi PostgreSQL disimpan",
+    ))
+}
+
+pub async fn enable_pg_remote(
+    user: AuthUser,
+    body: Option<Json<Value>>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let enable = body
+        .as_ref()
+        .and_then(|b| b.0["enabled"].as_bool())
+        .unwrap_or(true);
+    let (conf_path, hba_path) = find_pg_config_paths();
+    let conf_path = conf_path.ok_or_else(|| AppError::NotFound("postgresql.conf tidak ditemukan".into()))?;
+    let mut content = tokio::fs::read_to_string(&conf_path)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let target_listen = if enable { "'*'" } else { "'localhost'" };
+    content = upsert_pg_setting(&content, "listen_addresses", target_listen);
+    tokio::fs::write(&conf_path, content.as_bytes())
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+
+    if let Some(hp) = hba_path {
+        let mut hba = tokio::fs::read_to_string(&hp).await.unwrap_or_default();
+        let rule = "host all all 0.0.0.0/0 scram-sha-256";
+        if enable && !hba.lines().any(|l| l.trim().contains("0.0.0.0/0")) {
+            if !hba.ends_with('\n') {
+                hba.push('\n');
+            }
+            hba.push_str(rule);
+            hba.push('\n');
+            let _ = tokio::fs::write(&hp, hba.as_bytes()).await;
+        } else if !enable {
+            let filtered: Vec<&str> = hba.lines().filter(|l| !l.trim().starts_with("host all all 0.0.0.0/0")).collect();
+            let _ = tokio::fs::write(&hp, (filtered.join("\n") + "\n").as_bytes()).await;
+        }
+    }
+
+    let reload = panelku_core::distro::service_control("postgresql", "restart").await;
+    Ok(ok(
+        json!({ "remoteEnabled": enable, "restarted": reload.ok }),
+        if enable { "Akses remote PostgreSQL diaktifkan" } else { "Akses remote PostgreSQL dinonaktifkan" },
+    ))
+}
+
+pub async fn list_migrations(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    let migrations: Vec<Value> = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT value FROM settings WHERE key = 'db_migrations'",
+    )
+    .fetch_optional(&ctx.db)
+    .await?
+    .flatten()
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or_default();
+    Ok(ok(json!({ "migrations": migrations }), "Daftar migrasi diambil"))
+}
+
+pub async fn run_migration(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(body["engine"].as_str())?;
+    let db = body["database"].as_str().unwrap_or("");
+    validate_identifier(db)?;
+    let name = body["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("manual_migration");
+    let sql = body["sql"]
+        .as_str()
+        .or_else(|| body["upSql"].as_str())
+        .unwrap_or("");
+    if sql.trim().is_empty() {
+        return Err(AppError::BadRequest("SQL migrasi tidak boleh kosong".into()));
+    }
+
+    let (ok_flag, err_msg) = match engine {
+        "mysql" => run_sql_stdin("mysql", &[db], sql.as_bytes()).await?,
+        "postgres" => run_sql_stdin("psql", &["-U", "postgres", "-d", db], sql.as_bytes()).await?,
+        _ => return Err(AppError::BadRequest("Migrasi hanya mendukung MySQL dan PostgreSQL".into())),
+    };
+    if !ok_flag {
+        return Err(AppError::BadRequest(format!("Migrasi gagal: {err_msg}")));
+    }
+
+    let mut list: Vec<Value> = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT value FROM settings WHERE key = 'db_migrations'",
+    )
+    .fetch_optional(&ctx.db)
+    .await?
+    .flatten()
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or_default();
+
+    let mig_id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let entry = json!({
+        "id": mig_id,
+        "name": name,
+        "engine": engine,
+        "database": db,
+        "sql": sql,
+        "downSql": body["downSql"].as_str().unwrap_or(""),
+        "status": "applied",
+        "appliedAt": now,
+        "appliedBy": user.username,
+    });
+    list.insert(0, entry.clone());
+    let sid = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'db_migrations', ?2, 'json', 'database', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&sid)
+    .bind(serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()))
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    Ok(ok(json!({ "applied": true, "migration": entry }), "Migrasi berhasil dijalankan"))
+}
+
+pub async fn rollback_migration(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let target_id = body["id"].as_str().or_else(|| body["name"].as_str()).unwrap_or("");
+    let mut list: Vec<Value> = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT value FROM settings WHERE key = 'db_migrations'",
+    )
+    .fetch_optional(&ctx.db)
+    .await?
+    .flatten()
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or_default();
+
+    let idx = if target_id.is_empty() {
+        list.iter().position(|m| m["status"].as_str() == Some("applied"))
+    } else {
+        list.iter()
+            .position(|m| m["id"].as_str() == Some(target_id) || m["name"].as_str() == Some(target_id))
+    }
+    .ok_or_else(|| AppError::NotFound("Migrasi untuk rollback tidak ditemukan".into()))?;
+
+    let engine = normalize_engine(body["engine"].as_str().or_else(|| list[idx]["engine"].as_str()))?;
+    let db = body["database"]
+        .as_str()
+        .or_else(|| list[idx]["database"].as_str())
+        .unwrap_or("");
+    validate_identifier(db)?;
+    let down_sql = body["downSql"]
+        .as_str()
+        .or_else(|| body["sql"].as_str())
+        .or_else(|| list[idx]["downSql"].as_str())
+        .unwrap_or("");
+    if down_sql.trim().is_empty() {
+        return Err(AppError::BadRequest("downSql kosong untuk migrasi ini".into()));
+    }
+
+    let (ok_flag, err_msg) = match engine {
+        "mysql" => run_sql_stdin("mysql", &[db], down_sql.as_bytes()).await?,
+        "postgres" => {
+            run_sql_stdin("psql", &["-U", "postgres", "-d", db], down_sql.as_bytes()).await?
+        }
+        _ => return Err(AppError::BadRequest("Rollback hanya mendukung MySQL dan PostgreSQL".into())),
+    };
+    if !ok_flag {
+        return Err(AppError::BadRequest(format!("Rollback gagal: {err_msg}")));
+    }
+
+    let now = chrono::Utc::now().to_rfc3339();
+    list[idx]["status"] = json!("rolled_back");
+    list[idx]["rolledBackAt"] = json!(now);
+    let sid = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'db_migrations', ?2, 'json', 'database', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&sid)
+    .bind(serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()))
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    Ok(ok(json!({ "rolledBack": true, "migration": list[idx] }), "Rollback migrasi berhasil"))
 }
 
 async fn run_sql_stdin(program: &str, args: &[&str], sql: &[u8]) -> Result<(bool, String), AppError> {

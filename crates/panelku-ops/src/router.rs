@@ -96,9 +96,9 @@ where
             get(system::get_ssh_config).post(system::save_ssh_config),
         )
         .route("/api/system/reboot", post(system::system_reboot))
-        .route("/api/system/cloudflare", get(system::optional_service_status))
-        .route("/api/system/n8n", get(system::optional_service_status))
-        .route("/api/system/tailscale/status", get(system::optional_service_status))
+        .route("/api/system/cloudflare", get(system::cloudflare_status))
+        .route("/api/system/n8n", get(system::n8n_status))
+        .route("/api/system/tailscale/status", get(system::tailscale_status))
         .route(
             "/api/system/vault/secrets",
             get(system::list_vault_secrets).post(system::save_vault_secret),
@@ -117,8 +117,8 @@ where
         .route("/api/terminal/stats", get(terminal::get_stats))
         .route("/api/terminal/recordings", get(terminal::list_recordings))
         .route("/api/terminal/recordings/{id}", get(terminal::get_recording))
-        .route("/api/terminal/copilot/generate", post(terminal::copilot_stub))
-        .route("/api/terminal/copilot/explain", post(terminal::copilot_stub))
+        .route("/api/terminal/copilot/generate", post(terminal::copilot_assist))
+        .route("/api/terminal/copilot/explain", post(terminal::copilot_assist))
         .route("/api/terminal/ws", get(terminal::terminal_ws))
         // Cron
         .route("/api/cron", get(cron::list_crons).post(cron::create_cron))

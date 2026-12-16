@@ -199,11 +199,11 @@ where
         .route("/api/python/packages/install", post(runtimes::python_install_package))
         .route("/api/python/packages/uninstall", post(runtimes::python_uninstall_package))
         .route("/api/python/wsgi", get(runtimes::python_wsgi_status))
-        .route("/api/python/wsgi/start", post(runtimes::python_wsgi_status))
-        .route("/api/python/wsgi/stop", post(runtimes::python_wsgi_status))
+        .route("/api/python/wsgi/start", post(runtimes::python_wsgi_start))
+        .route("/api/python/wsgi/stop", post(runtimes::python_wsgi_stop))
         .route("/api/python/supervisor", get(runtimes::python_supervisor_status))
-        .route("/api/python/supervisor/config", post(runtimes::python_supervisor_status))
-        .route("/api/python/supervisor/action", post(runtimes::python_supervisor_status))
+        .route("/api/python/supervisor/config", post(runtimes::python_supervisor_save_config))
+        .route("/api/python/supervisor/action", post(runtimes::python_supervisor_action))
         .route(
             "/api/python/install",
             post(runtimes::python_install_version),

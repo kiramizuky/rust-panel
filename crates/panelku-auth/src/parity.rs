@@ -959,22 +959,303 @@ pub async fn save_ldap_config(
     Ok(ok(json!({ "saved": true }), "LDAP configuration saved"))
 }
 
-pub async fn test_ldap(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn test_ldap(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
     user.require_permission("settings", "manage")?;
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'auth_ldap_config'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let cfg: Value = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+    let url = cfg["url"].as_str().unwrap_or("").trim().to_string();
+    if url.is_empty() {
+        return Ok(ok(
+            json!({ "reachable": false, "message": "LDAP server URL is not configured" }),
+            "LDAP test completed",
+        ));
+    }
+
+    let bind_dn = cfg["bindDn"].as_str().unwrap_or("").trim().to_string();
+    let bind_pw = cfg["encryptedBindPassword"]
+        .as_str()
+        .and_then(|enc| ctx.vault.decrypt(enc).ok())
+        .unwrap_or_default();
+
+    let has_whoami = panelku_core::guard::run_safe_command("which", &["ldapwhoami"], 2000)
+        .await
+        .ok;
+    if has_whoami && !bind_dn.is_empty() {
+        let out = panelku_core::guard::run_safe_command(
+            "ldapwhoami",
+            &["-H", &url, "-D", &bind_dn, "-w", &bind_pw, "-x"],
+            5000,
+        )
+        .await;
+        return Ok(ok(
+            json!({
+                "reachable": out.ok,
+                "url": url,
+                "message": if out.ok { out.stdout.trim().to_string() } else { out.stderr.trim().to_string() },
+            }),
+            "LDAP test completed",
+        ));
+    }
+
+    // Fallback: TCP reachability probe on parsed host:port
+    let host_port = url
+        .trim_start_matches("ldaps://")
+        .trim_start_matches("ldap://")
+        .split('/')
+        .next()
+        .unwrap_or("");
+    let addr = if host_port.contains(':') {
+        host_port.to_string()
+    } else if url.starts_with("ldaps://") {
+        format!("{host_port}:636")
+    } else {
+        format!("{host_port}:389")
+    };
+    let reachable = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        tokio::net::TcpStream::connect(&addr),
+    )
+    .await
+    .map(|r| r.is_ok())
+    .unwrap_or(false);
+
     Ok(ok(
-        json!({ "reachable": false, "message": "LDAP bind client integration scheduled in R4" }),
+        json!({
+            "reachable": reachable,
+            "url": url,
+            "address": addr,
+            "message": if reachable { "LDAP TCP endpoint reachable (install ldap-utils for full bind test)" } else { "LDAP server unreachable" },
+        }),
         "LDAP test completed",
     ))
 }
 
-pub async fn ldap_login(Json(_body): Json<LdapLoginBody>) -> Result<impl IntoResponse, AppError> {
-    Err::<(), AppError>(AppError::BadRequest("LDAP authentication is not enabled".into()))
+pub async fn ldap_login(
+    State(ctx): State<AuthCtx>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<LdapLoginBody>,
+) -> Result<impl IntoResponse, AppError> {
+    let username = body.username.trim();
+    if username.is_empty()
+        || body.password.is_empty()
+        || !username
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c))
+    {
+        return Err(AppError::BadRequest("Username atau password tidak valid".into()));
+    }
+
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'auth_ldap_config'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let cfg: Value = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+
+    if !cfg["enabled"].as_bool().unwrap_or(false) {
+        return Err(AppError::BadRequest("LDAP authentication is disabled in settings".into()));
+    }
+    let url = cfg["url"].as_str().unwrap_or("").trim();
+    let base_dn = cfg["baseDn"].as_str().unwrap_or("").trim();
+    if url.is_empty() || base_dn.is_empty() {
+        return Err(AppError::BadRequest("LDAP URL atau baseDn belum dikonfigurasi".into()));
+    }
+
+    let svc_dn = cfg["bindDn"].as_str().unwrap_or("").trim();
+    let svc_pw = cfg["encryptedBindPassword"]
+        .as_str()
+        .and_then(|enc| ctx.vault.decrypt(enc).ok())
+        .unwrap_or_default();
+    let filter_tpl = cfg["userFilter"].as_str().unwrap_or("(uid={{username}})");
+    let filter = filter_tpl.replace("{{username}}", username);
+
+    let search = panelku_core::guard::run_safe_command(
+        "ldapsearch",
+        &["-LLL", "-H", url, "-D", svc_dn, "-w", &svc_pw, "-x", "-b", base_dn, &filter, "dn"],
+        5000,
+    )
+    .await;
+    if !search.ok {
+        return Err(AppError::Unauthorized(format!(
+            "LDAP user lookup failed: {}",
+            search.stderr.trim()
+        )));
+    }
+    let user_dn = search
+        .stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("dn:").map(|s| s.trim().to_string()))
+        .ok_or_else(|| AppError::Unauthorized("Invalid LDAP credentials".into()))?;
+
+    let bind = panelku_core::guard::run_safe_command(
+        "ldapwhoami",
+        &["-H", url, "-D", &user_dn, "-w", &body.password, "-x"],
+        5000,
+    )
+    .await;
+    if !bind.ok {
+        return Err(AppError::Unauthorized("Invalid LDAP credentials".into()));
+    }
+
+    let now = Utc::now();
+    let now_iso = now.to_rfc3339();
+    let existing: Option<(String, String, String, i64, i64)> = sqlx::query_as(
+        "SELECT id, username, role_id, is_super_admin, is_active FROM users WHERE username = ?1",
+    )
+    .bind(username)
+    .fetch_optional(&ctx.db)
+    .await?;
+
+    let (uid, uname, role_id, is_super_admin) = match existing {
+        Some((id, uname, rid, isa, active)) => {
+            if active == 0 {
+                return Err(AppError::Forbidden("Account is disabled".into()));
+            }
+            (id, uname, rid, isa != 0)
+        }
+        None => {
+            let role_id: String = sqlx::query_scalar(
+                "SELECT id FROM roles WHERE name IN ('viewer', 'user', 'operator') ORDER BY CASE name WHEN 'viewer' THEN 0 WHEN 'user' THEN 1 ELSE 2 END LIMIT 1",
+            )
+            .fetch_optional(&ctx.db)
+            .await?
+            .unwrap_or_else(|| "viewer".into());
+            let new_id = Uuid::new_v4().to_string();
+            let random_pw = crate::password::hash_password(&Uuid::new_v4().to_string())
+                .map_err(|e| AppError::Internal(e.to_string()))?;
+            sqlx::query(
+                "INSERT INTO users (id, username, email, password, role_id, is_active, is_super_admin, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 1, 0, ?6, ?6)",
+            )
+            .bind(&new_id)
+            .bind(username)
+            .bind(format!("{username}@ldap.local"))
+            .bind(&random_pw)
+            .bind(&role_id)
+            .bind(&now_iso)
+            .execute(&ctx.db)
+            .await?;
+            (new_id, username.to_string(), role_id, false)
+        }
+    };
+
+    let access_token =
+        crate::jwt::sign_access_token(&ctx.app_secret, &uid, &uname, &role_id, is_super_admin)?;
+    let refresh_token = format!("rt_{}", Uuid::new_v4().simple());
+    let expires_at = (now + chrono::Duration::days(7)).to_rfc3339();
+    let ua = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("unknown");
+
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, refresh_token, user_agent, is_active, last_active, expires_at, created_at)
+         VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?5)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&uid)
+    .bind(&refresh_token)
+    .bind(ua)
+    .bind(&now_iso)
+    .bind(&expires_at)
+    .execute(&ctx.db)
+    .await?;
+
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &uid,
+        &uname,
+        "auth.ldap.login",
+        "auth",
+        Some(user_dn),
+        None,
+    );
+
+    Ok(ok(
+        json!({
+            "accessToken": access_token,
+            "refreshToken": refresh_token,
+            "user": { "id": uid, "username": uname, "roleId": role_id, "isSuperAdmin": is_super_admin }
+        }),
+        "LDAP login successful",
+    ))
 }
 
-pub async fn sso_authorize(Path(provider): Path<String>) -> Result<impl IntoResponse, AppError> {
-    Err::<(), AppError>(AppError::BadRequest(format!(
-        "SSO provider '{provider}' is not configured"
-    )))
+pub async fn sso_authorize(
+    State(ctx): State<AuthCtx>,
+    Path(provider): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'auth_sso_config'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let cfg: Value = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+
+    if !cfg["enabled"].as_bool().unwrap_or(false) {
+        return Err(AppError::BadRequest(format!(
+            "SSO provider '{provider}' is not enabled"
+        )));
+    }
+    let issuer = cfg["issuerUrl"].as_str().unwrap_or("").trim().trim_end_matches('/');
+    let client_id = cfg["clientId"].as_str().unwrap_or("").trim();
+    let redirect_uri = cfg["redirectUri"].as_str().unwrap_or("").trim();
+    if issuer.is_empty() || client_id.is_empty() {
+        return Err(AppError::BadRequest(format!(
+            "SSO provider '{provider}' is missing issuerUrl or clientId"
+        )));
+    }
+
+    let discovery_url = format!("{issuer}/.well-known/openid-configuration");
+    let discovered_ep = match panelku_core::http::request_json("GET", &discovery_url, &[], None, 4).await {
+        Ok((200..=299, body)) => serde_json::from_str::<Value>(&body)
+            .ok()
+            .and_then(|v| v["authorization_endpoint"].as_str().map(String::from)),
+        _ => None,
+    };
+    let auth_endpoint = discovered_ep.unwrap_or_else(|| format!("{issuer}/authorize"));
+    let state = Uuid::new_v4().simple().to_string();
+    let authorize_url = format!(
+        "{auth_endpoint}?response_type=code&client_id={}&redirect_uri={}&scope=openid%20profile%20email&state={state}",
+        urlencoding_minimal(client_id),
+        urlencoding_minimal(redirect_uri),
+    );
+
+    Ok(ok(
+        json!({
+            "provider": provider,
+            "configuredProvider": cfg["provider"].as_str().unwrap_or("oidc"),
+            "authorizationEndpoint": auth_endpoint,
+            "authorizeUrl": authorize_url,
+            "state": state,
+        }),
+        "SSO authorization URL generated",
+    ))
+}
+
+fn urlencoding_minimal(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// Seed default super_admin role and admin user on a fresh database (users == 0).

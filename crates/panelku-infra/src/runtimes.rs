@@ -638,17 +638,252 @@ pub async fn python_wsgi_status(user: AuthUser) -> Result<impl IntoResponse, App
     user.require_permission("python", "read")?;
     let gunicorn = run_safe_command("which", &["gunicorn"], 2000).await.ok;
     let uvicorn = run_safe_command("which", &["uvicorn"], 2000).await.ok;
+    let ps = run_safe_command("ps", &["-eo", "pid,args"], 2000).await;
+    let apps: Vec<Value> = ps
+        .stdout
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if !(trimmed.contains("gunicorn") || trimmed.contains("uvicorn")) {
+                return None;
+            }
+            let mut parts = trimmed.splitn(2, char::is_whitespace);
+            let pid = parts.next()?.trim().parse::<u32>().ok()?;
+            let cmd = parts.next().unwrap_or("").trim();
+            let server = if cmd.contains("uvicorn") { "uvicorn" } else { "gunicorn" };
+            Some(json!({ "pid": pid, "server": server, "command": cmd }))
+        })
+        .collect();
     Ok(ok(
-        json!({ "gunicorn": gunicorn, "uvicorn": uvicorn, "apps": [] }),
+        json!({ "gunicorn": gunicorn, "uvicorn": uvicorn, "apps": apps }),
         "Status WSGI/ASGI Python",
     ))
+}
+
+#[derive(Deserialize)]
+pub struct PythonWsgiStartBody {
+    pub name: Option<String>,
+    #[serde(alias = "module")]
+    pub app: String,
+    pub server: Option<String>,
+    pub workers: Option<u8>,
+    pub bind: Option<String>,
+    pub cwd: Option<String>,
+    pub venv: Option<String>,
+}
+
+pub async fn python_wsgi_start(
+    user: AuthUser,
+    Json(body): Json<PythonWsgiStartBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("python", "manage")?;
+    let app = body.app.trim();
+    if app.is_empty()
+        || !app
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ":._-".contains(c))
+    {
+        return Err(AppError::BadRequest("Entrypoint WSGI/ASGI tidak valid".into()));
+    }
+    let server = body.server.as_deref().unwrap_or("gunicorn");
+    if server != "gunicorn" && server != "uvicorn" {
+        return Err(AppError::BadRequest("Server harus gunicorn atau uvicorn".into()));
+    }
+    let bind = body.bind.as_deref().unwrap_or("127.0.0.1:8000");
+    if !bind.chars().all(|c| c.is_ascii_alphanumeric() || ".:[]".contains(c)) {
+        return Err(AppError::BadRequest("Bind address tidak valid".into()));
+    }
+    let workers = body.workers.unwrap_or(2).clamp(1, 32).to_string();
+    let bin = if let Some(v) = body.venv.as_deref().filter(|s| !s.trim().is_empty()) {
+        format!("{}/bin/{server}", v.trim().trim_end_matches('/'))
+    } else {
+        server.to_string()
+    };
+    let mut cmd = tokio::process::Command::new(&bin);
+    if server == "gunicorn" {
+        cmd.args(["-w", &workers, "-b", bind, "-D", app]);
+    } else {
+        let mut hp = bind.rsplitn(2, ':');
+        let port = hp.next().unwrap_or("8000");
+        let host = hp.next().unwrap_or("127.0.0.1");
+        cmd.args([app, "--host", host, "--port", port, "--workers", &workers]);
+    }
+    if let Some(cwd) = body.cwd.as_deref().filter(|s| !s.trim().is_empty()) {
+        cmd.current_dir(cwd.trim());
+    }
+    let safe_name = body
+        .name
+        .as_deref()
+        .unwrap_or("app")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect::<String>();
+    let log_path = format!("/var/log/panelku-python-{}.log", if safe_name.is_empty() { "app" } else { &safe_name });
+    let log_file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .ok();
+    cmd.stdin(std::process::Stdio::null());
+    if let Some(f) = log_file {
+        if let Ok(f2) = f.try_clone() {
+            cmd.stdout(std::process::Stdio::from(f));
+            cmd.stderr(std::process::Stdio::from(f2));
+        }
+    } else {
+        cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    }
+    let child = cmd
+        .spawn()
+        .map_err(|e| AppError::Internal(format!("Gagal menjalankan {bin}: {e}")))?;
+    Ok(ok(
+        json!({ "started": true, "pid": child.id(), "server": server, "app": app, "bind": bind, "log": log_path }),
+        "WSGI/ASGI server dimulai",
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct PythonWsgiStopBody {
+    pub pid: Option<u32>,
+    pub app: Option<String>,
+}
+
+pub async fn python_wsgi_stop(
+    user: AuthUser,
+    Json(body): Json<PythonWsgiStopBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("python", "manage")?;
+    if let Some(pid) = body.pid {
+        if pid <= 1 {
+            return Err(AppError::BadRequest("PID tidak diizinkan".into()));
+        }
+        let pid_str = pid.to_string();
+        let out = run_safe_command("kill", &["-TERM", &pid_str], 3000).await;
+        if !out.ok {
+            return Err(AppError::Internal(out.stderr));
+        }
+        return Ok(ok(json!({ "stopped": true, "pid": pid }), "Proses WSGI/ASGI dihentikan"));
+    }
+    if let Some(app) = body.app.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !app.chars().all(|c| c.is_ascii_alphanumeric() || ":._-".contains(c)) {
+            return Err(AppError::BadRequest("Nama app tidak valid".into()));
+        }
+        let out = run_safe_command("pkill", &["-f", app], 3000).await;
+        if !out.ok {
+            return Err(AppError::Internal(out.stderr));
+        }
+        return Ok(ok(json!({ "stopped": true, "app": app }), "Proses WSGI/ASGI dihentikan"));
+    }
+    Err(AppError::BadRequest("pid atau app wajib diisi".into()))
 }
 
 pub async fn python_supervisor_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("python", "read")?;
     let out = run_safe_command("supervisorctl", &["status"], 3000).await;
+    let programs: Vec<Value> = out
+        .stdout
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let mut cols = l.split_whitespace();
+            let name = cols.next().unwrap_or("");
+            let state = cols.next().unwrap_or("");
+            let detail = cols.collect::<Vec<_>>().join(" ");
+            json!({ "name": name, "state": state, "detail": detail })
+        })
+        .collect();
     Ok(ok(
-        json!({ "installed": out.ok, "status": out.stdout }),
+        json!({ "installed": out.ok, "status": out.stdout, "programs": programs }),
         "Status Supervisor",
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct SupervisorConfigBody {
+    pub name: String,
+    pub command: String,
+    pub directory: Option<String>,
+    pub user: Option<String>,
+    pub autostart: Option<bool>,
+    pub autorestart: Option<bool>,
+    pub numprocs: Option<u8>,
+}
+
+pub async fn python_supervisor_save_config(
+    user: AuthUser,
+    Json(body): Json<SupervisorConfigBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("python", "manage")?;
+    let name = body.name.trim();
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(AppError::BadRequest("Nama program supervisor tidak valid".into()));
+    }
+    if body.command.trim().is_empty() || body.command.contains('\n') || body.command.contains('\r') {
+        return Err(AppError::BadRequest("Command supervisor tidak valid".into()));
+    }
+    let dir = body.directory.as_deref().unwrap_or("/var/www");
+    let run_user = body.user.as_deref().unwrap_or("www-data");
+    let autostart = body.autostart.unwrap_or(true);
+    let autorestart = body.autorestart.unwrap_or(true);
+    let numprocs = body.numprocs.unwrap_or(1).clamp(1, 32);
+    let conf = format!(
+        "[program:{name}]\ncommand={}\ndirectory={dir}\nuser={run_user}\nautostart={autostart}\nautorestart={autorestart}\nnumprocs={numprocs}\nredirect_stderr=true\nstdout_logfile=/var/log/supervisor/{name}.log\n",
+        body.command.trim()
+    );
+    let conf_dir = "/etc/supervisor/conf.d";
+    tokio::fs::create_dir_all(conf_dir)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    tokio::fs::write(format!("{conf_dir}/{name}.conf"), conf.as_bytes())
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let reread = run_safe_command("supervisorctl", &["reread"], 5000).await;
+    let update = run_safe_command("supervisorctl", &["update"], 5000).await;
+    Ok(ok(
+        json!({
+            "saved": true,
+            "name": name,
+            "reread": reread.stdout,
+            "update": update.stdout,
+        }),
+        "Konfigurasi Supervisor disimpan",
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct SupervisorActionBody {
+    pub name: String,
+    pub action: String,
+}
+
+pub async fn python_supervisor_action(
+    user: AuthUser,
+    Json(body): Json<SupervisorActionBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("python", "manage")?;
+    let action = body.action.trim();
+    if !matches!(action, "start" | "stop" | "restart" | "status" | "tail") {
+        return Err(AppError::BadRequest("Aksi supervisor tidak valid".into()));
+    }
+    let name = body.name.trim();
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':')
+    {
+        return Err(AppError::BadRequest("Nama program supervisor tidak valid".into()));
+    }
+    let out = run_safe_command("supervisorctl", &[action, name], 10_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(if out.stderr.is_empty() { out.stdout } else { out.stderr }));
+    }
+    Ok(ok(
+        json!({ "name": name, "action": action, "output": out.stdout }),
+        "Aksi Supervisor dijalankan",
     ))
 }
