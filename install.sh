@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# PanelKu Rust Ã¢â‚¬â€ One-Click Installer & Lifecycle Manager
+# PanelKu Rust - One-Click Installer & Lifecycle Manager
 # Repo: git@github.com:kiramizuky/rust-panel.git (SSH, conflict-free sync)
 # Supports: install | update | backup | restore | reset | status | logs
 # ==============================================================================
@@ -27,10 +27,10 @@ RESTORE_FILE=""
 NEW_ADMIN_PASSWORD=""
 SSH_KEY_PATH=""
 
-log()   { echo -e "${GREEN}[Ã¢Å“â€œ]${NC} $1"; }
+log()   { echo -e "${GREEN}[OK]${NC} $1"; }
 warn()  { echo -e "${YELLOW}[!]${NC} $1"; }
-error() { echo -e "${RED}[Ã¢Å“â€”]${NC} $1"; exit 1; }
-info()  { echo -e "${BLUE}[Ã¢â€ â€™]${NC} $1"; }
+error() { echo -e "${RED}[ERR]${NC} $1"; exit 1; }
+info()  { echo -e "${BLUE}[->]${NC} $1"; }
 
 # Allow SSH first-time host key acceptance without interactive prompt
 export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o StrictHostKeyChecking=accept-new}"
@@ -389,9 +389,9 @@ cmd_install() {
   fi
 
   echo ""
-  echo -e "${GREEN}Ã¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢Â${NC}"
+  echo -e "${GREEN}========================================${NC}"
   echo -e "${GREEN}  PanelKu Rust terinstal & berjalan!    ${NC}"
-  echo -e "${GREEN}Ã¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢Â${NC}"
+  echo -e "${GREEN}========================================${NC}"
   echo -e "  URL:   ${CYAN}http://$(hostname -I | awk '{print $1}'):${PANEL_PORT}${NC}"
   if [ -n "$NEW_ADMIN_PASSWORD" ]; then
     echo -e "  Login: ${YELLOW}admin${NC} / ${YELLOW}${NEW_ADMIN_PASSWORD}${NC}"
