@@ -1,6 +1,6 @@
 use axum::{extract::State, response::IntoResponse, Json};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use panelku_auth::AuthUser;
 use panelku_core::{response::ok, AppError};

@@ -197,9 +197,10 @@ pub async fn login(
     if tfa_enabled != 0 {
         let temp_token = sign_temp_2fa_token(&ctx.app_secret, &id, &username)?;
         return Ok(ok(
-            json!({ "requires2fa": true, "tempToken": temp_token }),
+            json!({ "requiresTwoFactor": true, "tempToken": temp_token }),
             "2FA verification required",
-        ));
+        )
+        .into_response());
     }
 
     let (access_token, refresh_token) =
@@ -207,7 +208,7 @@ pub async fn login(
 
     write_audit(&ctx, Some(&id), Some(&username), "auth.login", "auth", "success", json!({})).await;
 
-    Ok(ok(
+    let mut resp = ok(
         json!({
             "accessToken": access_token,
             "refreshToken": refresh_token,
@@ -224,7 +225,14 @@ pub async fn login(
             }
         }),
         "Login successful",
-    ))
+    )
+    .into_response();
+    if let Ok(cookie) = axum::http::HeaderValue::from_str(&format!(
+        "refreshToken={refresh_token}; HttpOnly; Path=/api/auth; SameSite=Lax; Max-Age=604800"
+    )) {
+        resp.headers_mut().append(axum::http::header::SET_COOKIE, cookie);
+    }
+    Ok(resp)
 }
 
 pub async fn verify_two_factor(
@@ -259,20 +267,47 @@ pub async fn verify_two_factor(
         issue_session_tokens(&ctx, &id, &username, &role_id, is_super_admin != 0, &headers).await?;
     write_audit(&ctx, Some(&id), Some(&username), "auth.2fa_verify", "auth", "success", json!({})).await;
 
-    Ok(ok(
-        json!({ "accessToken": access_token, "refreshToken": refresh_token }),
+    let mut resp = ok(
+        json!({
+            "accessToken": access_token,
+            "refreshToken": refresh_token,
+            "user": { "id": id, "username": username, "roleId": role_id, "isSuperAdmin": is_super_admin != 0 }
+        }),
         "2FA verification successful",
-    ))
+    )
+    .into_response();
+    if let Ok(cookie) = axum::http::HeaderValue::from_str(&format!(
+        "refreshToken={refresh_token}; HttpOnly; Path=/api/auth; SameSite=Lax; Max-Age=604800"
+    )) {
+        resp.headers_mut().append(axum::http::header::SET_COOKIE, cookie);
+    }
+    Ok(resp)
 }
 
 pub async fn refresh(
     State(ctx): State<AuthCtx>,
-    axum::Json(body): axum::Json<RefreshRequest>,
+    headers: HeaderMap,
+    body: Option<axum::Json<RefreshRequest>>,
 ) -> Result<impl IntoResponse, AppError> {
+    let token_from_body = body.map(|b| b.0.refresh_token).filter(|s| !s.is_empty());
+    let token_from_cookie = headers
+        .get(axum::http::header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|cookies| {
+            cookies
+                .split(';')
+                .map(str::trim)
+                .find_map(|kv| kv.strip_prefix("refreshToken="))
+                .map(str::to_string)
+        });
+    let rt = token_from_body
+        .or(token_from_cookie)
+        .ok_or_else(|| AppError::Unauthorized("Refresh token missing".into()))?;
+
     let row: Option<(String, String, i64, String)> = sqlx::query_as(
         "SELECT id, user_id, is_active, expires_at FROM sessions WHERE refresh_token = ?",
     )
-    .bind(&body.refresh_token)
+    .bind(&rt)
     .fetch_optional(&ctx.db)
     .await?;
 
@@ -341,18 +376,39 @@ pub async fn get_profile(State(ctx): State<AuthCtx>, user: AuthUser) -> Result<i
         .fetch_one(&ctx.db)
         .await?;
 
+    let role_row: Option<(String, String, String)> =
+        sqlx::query_as("SELECT name, slug, permissions FROM roles WHERE id = ?")
+            .bind(&row.3)
+            .fetch_optional(&ctx.db)
+            .await
+            .ok()
+            .flatten();
+
+    let role_json = match role_row {
+        Some((name, slug, perms)) => json!({
+            "id": row.3,
+            "name": name,
+            "slug": slug,
+            "permissions": serde_json::from_str::<serde_json::Value>(&perms).unwrap_or_else(|_| json!([])),
+        }),
+        None => json!({ "id": row.3, "name": "User", "slug": "user", "permissions": [] }),
+    };
+
     Ok(ok(
-        SafeUser {
-            id: row.0,
-            username: row.1,
-            email: row.2,
-            role_id: row.3,
-            first_name: row.4,
-            last_name: row.5,
-            two_factor_enabled: row.6 != 0,
-            is_active: row.7 != 0,
-            is_super_admin: row.8 != 0,
-        },
+        json!({
+            "user": {
+                "id": row.0,
+                "username": row.1,
+                "email": row.2,
+                "roleId": row.3,
+                "role": role_json,
+                "firstName": row.4,
+                "lastName": row.5,
+                "twoFactorEnabled": row.6 != 0,
+                "isActive": row.7 != 0,
+                "isSuperAdmin": row.8 != 0,
+            }
+        }),
         "Profile retrieved",
     ))
 }

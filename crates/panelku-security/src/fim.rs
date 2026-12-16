@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use axum::{extract::State, response::IntoResponse, Json};
+use axum::{extract::State, response::IntoResponse};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
