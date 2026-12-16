@@ -60,21 +60,21 @@
       <span id="currentProviderStatus" style="font-size:12px;color:var(--text-muted);"></span>
     </div>
     <div style="display:flex;gap:8px;">
-      <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="DNSPage.testConnection()"><i class="bi bi-plug me-1"></i> Test</button>
-      <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="DNSPage.showConfig()"><i class="bi bi-gear me-1"></i> Config</button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="DNSPage.testConnection"><i class="bi bi-plug me-1"></i> Test</button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="DNSPage.showConfig"><i class="bi bi-gear me-1"></i> Config</button>
     </div>
   </div>
 
   <!-- Tabs -->
   <div class="lp-glass-card" style="padding:0;overflow:hidden;">
     <div style="display:flex;border-bottom:1px solid var(--glass-border);overflow-x:auto;background:rgba(0,0,0,0.1);">
-      <button class="dns-tab active" data-tab="zones" onclick="DNSPage.switchTab('zones')">
+      <button class="dns-tab active" data-tab="zones" data-lp-click="DNSPage.switchTab" data-lp-arg="zones">
         <i class="bi bi-globe me-1"></i> Zones &amp; Records
       </button>
-      <button class="dns-tab" data-tab="dnssec" onclick="DNSPage.switchTab('dnssec')">
+      <button class="dns-tab" data-tab="dnssec" data-lp-click="DNSPage.switchTab" data-lp-arg="dnssec">
         <i class="bi bi-shield-check me-1"></i> DNSSEC
       </button>
-      <button class="dns-tab" data-tab="dynamic" onclick="DNSPage.switchTab('dynamic')">
+      <button class="dns-tab" data-tab="dynamic" data-lp-click="DNSPage.switchTab" data-lp-arg="dynamic">
         <i class="bi bi-arrow-repeat me-1"></i> Dynamic DNS
       </button>
     </div>
@@ -94,8 +94,8 @@
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:6px;">
             <h5 id="currentZoneName" style="font-size:15px;font-weight:600;margin:0;color:var(--text-primary);">No Zone Selected</h5>
             <div style="display:flex;gap:6px;">
-              <input type="text" id="recordFilter" class="lp-input" style="width:150px;display:inline-block;font-size:12px;" placeholder="Filter records..." oninput="DNSPage.filterRecords()">
-              <button class="btn-lp btn-lp-primary btn-sm" onclick="DNSPage.showAddRecordModal()" id="addRecordBtn" style="display:none;">
+              <input type="text" id="recordFilter" class="lp-input" style="width:150px;display:inline-block;font-size:12px;" placeholder="Filter records..." data-lp-input="DNSPage.filterRecords">
+              <button class="btn-lp btn-lp-primary btn-sm" data-lp-click="DNSPage.showAddRecordModal" id="addRecordBtn" style="display:none;">
                 <i class="bi bi-plus-lg me-1"></i> Add Record
               </button>
             </div>
@@ -152,7 +152,7 @@
               <label class="lp-label">IPv6 (optional)</label>
               <input type="text" id="ddIpv6" class="lp-input font-mono" placeholder="" style="font-size:13px;">
             </div>
-            <button class="btn-lp btn-lp-primary w-100" onclick="DNSPage.updateDuckDNS()">
+            <button class="btn-lp btn-lp-primary w-100" data-lp-click="DNSPage.updateDuckDNS">
               <i class="bi bi-arrow-repeat me-1"></i> Update DuckDNS
             </button>
           </div>
@@ -171,7 +171,7 @@
               <label class="lp-label">IP Address (optional)</label>
               <input type="text" id="niIp" class="lp-input font-mono" placeholder="auto-detect" style="font-size:13px;">
             </div>
-            <button class="btn-lp btn-lp-primary w-100" onclick="DNSPage.updateNoIP()">
+            <button class="btn-lp btn-lp-primary w-100" data-lp-click="DNSPage.updateNoIP">
               <i class="bi bi-arrow-repeat me-1"></i> Update No-IP
             </button>
           </div>
@@ -194,7 +194,7 @@
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn-lp btn-lp-primary" onclick="DNSPage.saveProviderConfig()">Save</button>
+        <button type="button" class="btn-lp btn-lp-primary" data-lp-click="DNSPage.saveProviderConfig">Save</button>
       </div>
     </div>
   </div>
@@ -214,7 +214,7 @@
           <div class="col-4">
             <div class="lp-form-group">
               <label class="lp-label">Type</label>
-              <select id="recType" class="lp-input" onchange="DNSPage.toggleRecordFields()">
+              <select id="recType" class="lp-input" data-lp-change="DNSPage.toggleRecordFields">
                 <option value="A">A</option>
                 <option value="AAAA">AAAA</option>
                 <option value="CNAME">CNAME</option>
@@ -272,7 +272,7 @@
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn-lp btn-lp-primary" onclick="DNSPage.saveRecord()">
+        <button type="button" class="btn-lp btn-lp-primary" data-lp-click="DNSPage.saveRecord">
           <i class="bi bi-check-lg me-1"></i> Save Record
         </button>
       </div>

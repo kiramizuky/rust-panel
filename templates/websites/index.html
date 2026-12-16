@@ -8,7 +8,7 @@
       <p class="lp-page-subtitle">Manage domains, vhosts, and runtimes</p>
     </div>
   </div>
-  <button class="btn-lp btn-lp-primary" onclick="WebsitesPage.showCreateModal()"><i class="bi bi-plus-lg"></i> Add Website</button>
+  <button class="btn-lp btn-lp-primary" data-lp-click="WebsitesPage.showCreateModal"><i class="bi bi-plus-lg"></i> Add Website</button>
 </div>
 
 <div class="lp-glass-card" style="padding:0;overflow-x:auto;">
@@ -40,7 +40,7 @@
         </h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
-      <form id="createWebsiteForm" onsubmit="WebsitesPage.createWebsite(event)">
+      <form id="createWebsiteForm" data-lp-submit="WebsitesPage.createWebsite">
         <div class="modal-body" style="padding:22px;">
           <div class="lp-form-group">
             <label class="lp-label">Domain Name</label>
@@ -48,7 +48,7 @@
           </div>
           <div class="lp-form-group">
             <label class="lp-label">Website Type</label>
-            <select id="cwType" class="lp-input" required onchange="WebsitesPage.toggleTypeFields()">
+            <select id="cwType" class="lp-input" required data-lp-change="WebsitesPage.toggleTypeFields">
               <option value="static">Static HTML</option>
               <option value="proxy">Reverse Proxy / Node.js</option>
               <option value="php">PHP</option>
@@ -56,7 +56,7 @@
           </div>
           <div class="lp-form-group" id="cwDockerGroup" style="display:none">
             <label class="lp-label">Map to Docker Container (Optional)</label>
-            <select id="cwDockerContainer" class="lp-input" onchange="WebsitesPage.onDockerSelected()">
+            <select id="cwDockerContainer" class="lp-input" data-lp-change="WebsitesPage.onDockerSelected">
               <option value="">-- Don't map (Manual port config) --</option>
             </select>
           </div>
@@ -131,27 +131,27 @@
       <div style="padding:0 24px;border-bottom:1px solid rgba(255,255,255,0.08);background:#131620;">
         <ul class="nav" id="editDrawerTabs" style="gap:4px;flex-wrap:nowrap;overflow-x:auto;">
           <li class="nav-item">
-            <button class="ew-tab-btn active" data-target="etab-general" onclick="WebsitesPage.switchEditTab(this)" style="font-size:13px;padding:12px 18px;border:none;background:none;color:var(--text-muted);border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap;transition:all .2s;">
+            <button class="ew-tab-btn active" data-target="etab-general" data-lp-click="WebsitesPage.switchEditTab" data-lp-pass-self="true" style="font-size:13px;padding:12px 18px;border:none;background:none;color:var(--text-muted);border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap;transition:all .2s;">
               <i class="bi bi-gear me-1"></i> General
             </button>
           </li>
           <li class="nav-item">
-            <button class="ew-tab-btn" data-target="etab-nginx" onclick="WebsitesPage.switchEditTab(this)" style="font-size:13px;padding:12px 18px;border:none;background:none;color:var(--text-muted);border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap;transition:all .2s;">
+            <button class="ew-tab-btn" data-target="etab-nginx" data-lp-click="WebsitesPage.switchEditTab" data-lp-pass-self="true" style="font-size:13px;padding:12px 18px;border:none;background:none;color:var(--text-muted);border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap;transition:all .2s;">
               <i class="bi bi-file-earmark-code me-1"></i> Nginx Config
             </button>
           </li>
           <li class="nav-item">
-            <button class="ew-tab-btn" data-target="etab-ssl" onclick="WebsitesPage.switchEditTab(this)" style="font-size:13px;padding:12px 18px;border:none;background:none;color:var(--text-muted);border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap;transition:all .2s;">
+            <button class="ew-tab-btn" data-target="etab-ssl" data-lp-click="WebsitesPage.switchEditTab" data-lp-pass-self="true" style="font-size:13px;padding:12px 18px;border:none;background:none;color:var(--text-muted);border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap;transition:all .2s;">
               <i class="bi bi-shield-lock me-1"></i> SSL / HTTPS
             </button>
           </li>
           <li class="nav-item">
-            <button class="ew-tab-btn" data-target="etab-git" onclick="WebsitesPage.switchEditTab(this)" style="font-size:13px;padding:12px 18px;border:none;background:none;color:var(--text-muted);border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap;transition:all .2s;">
+            <button class="ew-tab-btn" data-target="etab-git" data-lp-click="WebsitesPage.switchEditTab" data-lp-pass-self="true" style="font-size:13px;padding:12px 18px;border:none;background:none;color:var(--text-muted);border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap;transition:all .2s;">
               <i class="bi bi-git me-1"></i> Git / Deploy
             </button>
           </li>
           <li class="nav-item">
-            <button class="ew-tab-btn" data-target="etab-logs" onclick="WebsitesPage.switchEditTab(this)" style="font-size:13px;padding:12px 18px;border:none;background:none;color:var(--text-muted);border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap;transition:all .2s;">
+            <button class="ew-tab-btn" data-target="etab-logs" data-lp-click="WebsitesPage.switchEditTab" data-lp-pass-self="true" style="font-size:13px;padding:12px 18px;border:none;background:none;color:var(--text-muted);border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap;transition:all .2s;">
               <i class="bi bi-journal-text me-1"></i> Logs
             </button>
           </li>
@@ -173,7 +173,7 @@
       </div>
       <div class="lp-form-group">
         <label class="lp-label">Website Type</label>
-        <select id="editType" class="lp-input" onchange="WebsitesPage.toggleEditTypeFields()">
+        <select id="editType" class="lp-input" data-lp-change="WebsitesPage.toggleEditTypeFields">
           <option value="static">Static HTML</option>
           <option value="proxy">Reverse Proxy / Node.js</option>
           <option value="php">PHP</option>
@@ -183,7 +183,7 @@
         <label class="lp-label">Document Root</label>
         <div style="display:flex;gap:8px;">
           <input type="text" id="editRoot" class="lp-input" placeholder="/var/www/example.com" style="flex:1;">
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="WebsitesPage.editOpenFolder()" title="Open in File Manager" style="padding:0 12px;"><i class="bi bi-folder2-open"></i></button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="WebsitesPage.editOpenFolder" title="Open in File Manager" style="padding:0 12px;"><i class="bi bi-folder2-open"></i></button>
         </div>
       </div>
       <div class="lp-form-group" id="editPortGroup" style="display:none;">
@@ -210,14 +210,14 @@
 
       <div style="padding:14px 16px;background:rgba(0,0,0,0.2);border-radius:8px;border:1px solid var(--border-color);margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;">
         <div id="editStatusBadge"></div>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" id="editToggleStatusBtn" onclick="WebsitesPage.toggleWebsiteStatus()" style="font-size:12px;"></button>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" id="editToggleStatusBtn" data-lp-click="WebsitesPage.toggleWebsiteStatus" style="font-size:12px;"></button>
       </div>
 
       <div style="display:flex;gap:10px;">
-        <button class="btn-lp btn-lp-primary" style="flex:1;" onclick="WebsitesPage.saveGeneralSettings()">
+        <button class="btn-lp btn-lp-primary" style="flex:1;" data-lp-click="WebsitesPage.saveGeneralSettings">
           <i class="bi bi-check2-circle me-1"></i> Save Changes
         </button>
-        <button class="btn-lp btn-lp-ghost text-danger btn-lp-sm" onclick="WebsitesPage.deleteCurrentWebsite()" title="Delete Website">
+        <button class="btn-lp btn-lp-ghost text-danger btn-lp-sm" data-lp-click="WebsitesPage.deleteCurrentWebsite" title="Delete Website">
           <i class="bi bi-trash"></i>
         </button>
       </div>
@@ -240,10 +240,10 @@
         <i class="bi bi-info-circle text-info"></i> Changes are syntax-checked with <code>nginx -t</code> before reloading. Custom configs are protected from auto-overwrite.
       </div>
       <div style="margin-top:14px;display:flex;gap:10px;">
-        <button class="btn-lp btn-lp-primary" style="flex:1;" id="editSaveNginxBtn" onclick="WebsitesPage.saveDrawerNginxConfig()">
+        <button class="btn-lp btn-lp-primary" style="flex:1;" id="editSaveNginxBtn" data-lp-click="WebsitesPage.saveDrawerNginxConfig">
           <i class="bi bi-check2-circle me-1"></i> Save &amp; Reload Nginx
         </button>
-        <button class="btn-lp btn-lp-ghost text-warning btn-lp-sm" id="editResetNginxBtn" onclick="WebsitesPage.resetDrawerNginxConfig()" title="Reset to default generated template">
+        <button class="btn-lp btn-lp-ghost text-warning btn-lp-sm" id="editResetNginxBtn" data-lp-click="WebsitesPage.resetDrawerNginxConfig" title="Reset to default generated template">
           <i class="bi bi-arrow-counterclockwise me-1"></i> Reset Default
         </button>
       </div>
@@ -263,16 +263,16 @@
       </div>
 
       <div style="display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap;">
-        <button class="btn-lp btn-lp-primary btn-lp-sm ssl-sub-btn" id="editSslTabLe" onclick="WebsitesPage.switchSslSubTab('letsencrypt')" style="font-size:12px;"><i class="bi bi-lock me-1"></i>Let's Encrypt</button>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm ssl-sub-btn" id="editSslTabSelf" onclick="WebsitesPage.switchSslSubTab('selfsigned')" style="font-size:12px;"><i class="bi bi-file-earmark-lock me-1"></i>Self-Signed</button>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm ssl-sub-btn" id="editSslTabCustom" onclick="WebsitesPage.switchSslSubTab('custom')" style="font-size:12px;"><i class="bi bi-upload me-1"></i>Custom PEM</button>
+        <button class="btn-lp btn-lp-primary btn-lp-sm ssl-sub-btn" id="editSslTabLe" data-lp-click="WebsitesPage.switchSslSubTab" data-lp-arg="letsencrypt" style="font-size:12px;"><i class="bi bi-lock me-1"></i>Let's Encrypt</button>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm ssl-sub-btn" id="editSslTabSelf" data-lp-click="WebsitesPage.switchSslSubTab" data-lp-arg="selfsigned" style="font-size:12px;"><i class="bi bi-file-earmark-lock me-1"></i>Self-Signed</button>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm ssl-sub-btn" id="editSslTabCustom" data-lp-click="WebsitesPage.switchSslSubTab" data-lp-arg="custom" style="font-size:12px;"><i class="bi bi-upload me-1"></i>Custom PEM</button>
       </div>
 
       <div id="editSslPaneLe">
         <div style="font-size:12px;color:var(--text-muted);line-height:1.6;margin-bottom:12px;padding:10px 14px;background:rgba(13,110,253,0.07);border-radius:6px;border:1px solid rgba(13,110,253,0.2);">
           <i class="bi bi-info-circle text-info"></i> <strong>Requirement:</strong> Domain must resolve to this server's public IP and port 80 must be publicly reachable.
         </div>
-        <button class="btn-lp btn-lp-primary w-100" id="editBtnLe" onclick="WebsitesPage.issueEditSSL('letsencrypt')">
+        <button class="btn-lp btn-lp-primary w-100" id="editBtnLe" data-lp-click="WebsitesPage.issueEditSSL" data-lp-arg="letsencrypt">
           <i class="bi bi-shield-check me-1"></i> Issue Let's Encrypt SSL
         </button>
       </div>
@@ -281,7 +281,7 @@
         <div style="font-size:12px;color:var(--text-muted);line-height:1.6;margin-bottom:12px;padding:10px 14px;background:rgba(255,193,7,0.07);border-radius:6px;border:1px solid rgba(255,193,7,0.2);">
           <i class="bi bi-lightning-charge text-warning"></i> <strong>Best for:</strong> Local IP, intranet, staging, or domains without public DNS. Browser will show a security notice.
         </div>
-        <button class="btn-lp btn-lp-primary w-100" id="editBtnSelf" onclick="WebsitesPage.issueEditSSL('selfsigned')">
+        <button class="btn-lp btn-lp-primary w-100" id="editBtnSelf" data-lp-click="WebsitesPage.issueEditSSL" data-lp-arg="selfsigned">
           <i class="bi bi-file-earmark-lock me-1"></i> Generate Self-Signed SSL
         </button>
       </div>
@@ -295,13 +295,13 @@
           <label class="lp-label" style="font-size:11px;">Private Key (privkey.pem / key)</label>
           <textarea id="editSslKey" class="lp-input font-mono" rows="4" style="font-size:11px;" placeholder="-----BEGIN PRIVATE KEY-----..."></textarea>
         </div>
-        <button class="btn-lp btn-lp-primary w-100" id="editBtnCustom" onclick="WebsitesPage.issueEditSSL('custom')">
+        <button class="btn-lp btn-lp-primary w-100" id="editBtnCustom" data-lp-click="WebsitesPage.issueEditSSL" data-lp-arg="custom">
           <i class="bi bi-check2-circle me-1"></i> Save &amp; Enable Custom SSL
         </button>
       </div>
 
       <div id="editSslDisable" style="margin-top:18px;padding-top:15px;border-top:1px solid var(--border-color);display:none;">
-        <button class="btn-lp btn-lp-ghost text-danger w-100 btn-lp-sm" onclick="WebsitesPage.disableEditSSL()">
+        <button class="btn-lp btn-lp-ghost text-danger w-100 btn-lp-sm" data-lp-click="WebsitesPage.disableEditSSL">
           <i class="bi bi-shield-x me-1"></i> Disable SSL (Revert to HTTP only)
         </button>
       </div>
@@ -327,16 +327,16 @@
         <div style="font-size:11px;color:var(--text-muted);margin-bottom:6px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;">Webhook URL</div>
         <div style="display:flex;gap:8px;align-items:center;">
           <input type="text" id="editWebhookUrl" class="lp-input font-mono" style="font-size:11px;flex:1;" readonly>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="WebsitesPage.copyWebhookUrl()" title="Copy"><i class="bi bi-clipboard"></i></button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="WebsitesPage.copyWebhookUrl" title="Copy"><i class="bi bi-clipboard"></i></button>
         </div>
         <div style="font-size:10px;color:var(--text-muted);margin-top:6px;">Set content type to <code>application/json</code> in your Git provider webhook settings.</div>
       </div>
 
       <div style="margin-top:16px;display:flex;gap:8px;">
-        <button class="btn-lp btn-lp-primary" style="flex:1;" onclick="WebsitesPage.saveGeneralSettings()">
+        <button class="btn-lp btn-lp-primary" style="flex:1;" data-lp-click="WebsitesPage.saveGeneralSettings">
           <i class="bi bi-check2-circle me-1"></i> Save Git Settings
         </button>
-        <button class="btn-lp btn-lp-ghost text-info btn-lp-sm" id="editDeployNowBtn" onclick="WebsitesPage.deployFromDrawer()" title="Deploy Now" style="display:none;">
+        <button class="btn-lp btn-lp-ghost text-info btn-lp-sm" id="editDeployNowBtn" data-lp-click="WebsitesPage.deployFromDrawer" title="Deploy Now" style="display:none;">
           <i class="bi bi-cloud-arrow-down me-1"></i> Deploy Now
         </button>
       </div>
@@ -347,34 +347,34 @@
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:10px;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <div style="min-width:160px;">
-            <select id="wlLogType" class="lp-input" style="font-size:12px;padding:5px 10px;height:34px;" onchange="WebsitesPage.loadLogsForDrawer()">
+            <select id="wlLogType" class="lp-input" style="font-size:12px;padding:5px 10px;height:34px;" data-lp-change="WebsitesPage.loadLogsForDrawer">
               <option value="access">Nginx Access Log</option>
               <option value="error">Nginx Error Log</option>
               <option value="deploy">Git Deploy History</option>
             </select>
           </div>
           <div style="width:110px;">
-            <select id="wlLogLines" class="lp-input" style="font-size:12px;padding:5px 10px;height:34px;" onchange="WebsitesPage.loadLogsForDrawer()">
+            <select id="wlLogLines" class="lp-input" style="font-size:12px;padding:5px 10px;height:34px;" data-lp-change="WebsitesPage.loadLogsForDrawer">
               <option value="50">50 lines</option>
               <option value="100" selected>100 lines</option>
               <option value="200">200 lines</option>
               <option value="500">500 lines</option>
             </select>
           </div>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="WebsitesPage.loadLogsForDrawer()" title="Refresh Logs" style="height:34px;">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="WebsitesPage.loadLogsForDrawer" title="Refresh Logs" style="height:34px;">
             <i class="bi bi-arrow-clockwise"></i> Refresh
           </button>
           <div style="display:flex;align-items:center;gap:6px;background:rgba(255,255,255,0.03);padding:0 10px;height:34px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);">
-            <input type="checkbox" id="wlAutoRefresh" style="accent-color:var(--primary-color);width:14px;height:14px;cursor:pointer;" onchange="WebsitesPage.toggleAutoRefreshLogs(this)">
+            <input type="checkbox" id="wlAutoRefresh" style="accent-color:var(--primary-color);width:14px;height:14px;cursor:pointer;" data-lp-change="WebsitesPage.toggleAutoRefreshLogs" data-lp-pass-self="true">
             <label for="wlAutoRefresh" style="font-size:11px;color:var(--text-muted);cursor:pointer;margin:0;user-select:none;">Auto-refresh (5s)</label>
           </div>
         </div>
 
         <div style="display:flex;align-items:center;gap:8px;">
-          <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" onclick="WebsitesPage.askAILog()" title="Analyze with OpenClaw AI" style="height:34px;">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="WebsitesPage.askAILog" title="Analyze with OpenClaw AI" style="height:34px;">
             <i class="bi bi-stars me-1 text-warning"></i> Tanya AI
           </button>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" onclick="WebsitesPage.clearLogs()" title="Clear this log file" style="height:34px;">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-click="WebsitesPage.clearLogs" title="Clear this log file" style="height:34px;">
             <i class="bi bi-trash me-1"></i> Clear Log
           </button>
         </div>

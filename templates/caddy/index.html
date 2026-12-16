@@ -49,7 +49,7 @@
     </div>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
-    <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="CaddyPage.refresh()" title="Refresh">
+    <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="CaddyPage.refresh" title="Refresh">
       <i class="bi bi-arrow-clockwise me-1"></i> Refresh
     </button>
   </div>
@@ -65,10 +65,10 @@
       open source web server with automatic HTTPS by default.
     </p>
     <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
-      <button class="btn-lp btn-lp-primary" onclick="CaddyPage.installCaddy()">
+      <button class="btn-lp btn-lp-primary" data-lp-click="CaddyPage.installCaddy">
         <i class="bi bi-download me-2"></i> Install Caddy
       </button>
-      <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="CaddyPage.refresh()">
+      <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="CaddyPage.refresh">
         <i class="bi bi-arrow-clockwise me-1"></i> Check Again
       </button>
     </div>
@@ -131,19 +131,19 @@
   <!-- Tabs -->
   <div class="lp-glass-card mb-4" style="padding:0;overflow:hidden;">
     <div style="display:flex;border-bottom:1px solid var(--glass-border);overflow-x:auto;background:rgba(0,0,0,0.1);">
-      <button class="caddy-tab active" data-tab="sites" onclick="CaddyPage.switchTab('sites')">
+      <button class="caddy-tab active" data-tab="sites" data-lp-click="CaddyPage.switchTab" data-lp-arg="sites">
         <i class="bi bi-globe2 me-1"></i> Sites
       </button>
-      <button class="caddy-tab" data-tab="caddyfile" onclick="CaddyPage.switchTab('caddyfile')">
+      <button class="caddy-tab" data-tab="caddyfile" data-lp-click="CaddyPage.switchTab" data-lp-arg="caddyfile">
         <i class="bi bi-file-earmark-text me-1"></i> Caddyfile
       </button>
-      <button class="caddy-tab" data-tab="certs" onclick="CaddyPage.switchTab('certs')">
+      <button class="caddy-tab" data-tab="certs" data-lp-click="CaddyPage.switchTab" data-lp-arg="certs">
         <i class="bi bi-patch-check-fill me-1"></i> Certificates
       </button>
-      <button class="caddy-tab" data-tab="logs" onclick="CaddyPage.switchTab('logs')">
+      <button class="caddy-tab" data-tab="logs" data-lp-click="CaddyPage.switchTab" data-lp-arg="logs">
         <i class="bi bi-journal-text me-1"></i> Logs
       </button>
-      <button class="caddy-tab" data-tab="service" onclick="CaddyPage.switchTab('service')">
+      <button class="caddy-tab" data-tab="service" data-lp-click="CaddyPage.switchTab" data-lp-arg="service">
         <i class="bi bi-gear me-1"></i> Service
       </button>
     </div>
@@ -155,8 +155,8 @@
           <i class="bi bi-globe2 text-primary me-1"></i> Sites (Virtual Hosts)
         </h5>
         <div style="display:flex;gap:6px;">
-          <input type="text" id="siteFilterInput" class="lp-input" style="width:180px;display:inline-block;" placeholder="Filter sites..." oninput="CaddyPage.filterSites()">
-          <button class="btn-lp btn-lp-primary btn-sm" onclick="CaddyPage.showCreateSiteModal()">
+          <input type="text" id="siteFilterInput" class="lp-input" style="width:180px;display:inline-block;" placeholder="Filter sites..." data-lp-input="CaddyPage.filterSites">
+          <button class="btn-lp btn-lp-primary btn-sm" data-lp-click="CaddyPage.showCreateSiteModal">
             <i class="bi bi-plus-lg me-1"></i> Add Site
           </button>
         </div>
@@ -186,16 +186,16 @@
           <i class="bi bi-file-earmark-text text-primary me-1"></i> Caddyfile Editor
         </h5>
         <div style="display:flex;gap:8px;">
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="CaddyPage.loadCaddyfile()">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="CaddyPage.loadCaddyfile">
             <i class="bi bi-arrow-clockwise me-1"></i> Reload
           </button>
-          <button class="btn-lp btn-lp-info btn-lp-sm" onclick="CaddyPage.formatCaddyfile()">
+          <button class="btn-lp btn-lp-info btn-lp-sm" data-lp-click="CaddyPage.formatCaddyfile">
             <i class="bi bi-align-center me-1"></i> Format
           </button>
-          <button class="btn-lp btn-lp-success btn-sm" onclick="CaddyPage.validateConfig()">
+          <button class="btn-lp btn-lp-success btn-sm" data-lp-click="CaddyPage.validateConfig">
             <i class="bi bi-check-circle me-1"></i> Validate
           </button>
-          <button class="btn-lp btn-lp-primary btn-sm" onclick="CaddyPage.saveCaddyfile()">
+          <button class="btn-lp btn-lp-primary btn-sm" data-lp-click="CaddyPage.saveCaddyfile">
             <i class="bi bi-floppy me-1"></i> Save
           </button>
         </div>
@@ -211,7 +211,7 @@
         <h5 style="font-size:15px;font-weight:600;color:var(--text-primary);margin:0;">
           <i class="bi bi-patch-check-fill text-success me-1"></i> Automatic Certificates
         </h5>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="CaddyPage.loadCertificates()">
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="CaddyPage.loadCertificates">
           <i class="bi bi-arrow-clockwise me-1"></i> Refresh
         </button>
       </div>
@@ -242,11 +242,11 @@
           <i class="bi bi-journal-text text-primary me-1"></i> Log Viewer
         </h5>
         <div style="display:flex;gap:8px;align-items:center;">
-          <select id="logTypeSelect" class="lp-input" style="width:130px;display:inline-block;" onchange="CaddyPage.loadLogs()">
+          <select id="logTypeSelect" class="lp-input" style="width:130px;display:inline-block;" data-lp-change="CaddyPage.loadLogs">
             <option value="access">Access</option>
             <option value="error">Error</option>
           </select>
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="CaddyPage.loadLogs()">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="CaddyPage.loadLogs">
             <i class="bi bi-arrow-clockwise"></i>
           </button>
         </div>
@@ -269,21 +269,21 @@
               <i class="bi bi-gear me-1"></i> Service Control
             </h6>
             <div style="display:flex;flex-wrap:wrap;gap:10px;">
-              <button class="btn-lp btn-lp-success" onclick="CaddyPage.serviceAction('start')">
+              <button class="btn-lp btn-lp-success" data-lp-click="CaddyPage.serviceAction" data-lp-arg="start">
                 <i class="bi bi-play-fill me-1"></i> Start
               </button>
-              <button class="btn-lp btn-lp-warning" onclick="CaddyPage.serviceAction('stop')">
+              <button class="btn-lp btn-lp-warning" data-lp-click="CaddyPage.serviceAction" data-lp-arg="stop">
                 <i class="bi bi-stop-fill me-1"></i> Stop
               </button>
-              <button class="btn-lp btn-lp-primary" onclick="CaddyPage.serviceAction('restart')">
+              <button class="btn-lp btn-lp-primary" data-lp-click="CaddyPage.serviceAction" data-lp-arg="restart">
                 <i class="bi bi-arrow-repeat me-1"></i> Restart
               </button>
-              <button class="btn-lp btn-lp-info" onclick="CaddyPage.serviceAction('reload')">
+              <button class="btn-lp btn-lp-info" data-lp-click="CaddyPage.serviceAction" data-lp-arg="reload">
                 <i class="bi bi-arrow-clockwise me-1"></i> Reload
               </button>
             </div>
             <hr style="border-color:var(--glass-border);margin:16px 0;">
-            <button class="btn-lp btn-lp-primary w-100" onclick="CaddyPage.validateConfig()">
+            <button class="btn-lp btn-lp-primary w-100" data-lp-click="CaddyPage.validateConfig">
               <i class="bi bi-check-circle me-1"></i> Validate Configuration
             </button>
           </div>
@@ -304,7 +304,7 @@
             </table>
             <hr style="border-color:var(--glass-border);margin:12px 0;">
             <div style="display:flex;gap:8px;">
-              <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" onclick="CaddyPage.uninstallCaddy()">
+              <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-click="CaddyPage.uninstallCaddy">
                 <i class="bi bi-trash me-1"></i> Uninstall
               </button>
             </div>
@@ -337,7 +337,7 @@
         </div>
         <div class="lp-form-group mb-3">
           <label class="lp-label">Type</label>
-          <select id="csType" class="lp-input" onchange="CaddyPage.toggleCreateSiteFields()">
+          <select id="csType" class="lp-input" data-lp-change="CaddyPage.toggleCreateSiteFields">
             <option value="static">Static File Server</option>
             <option value="proxy">Reverse Proxy</option>
             <option value="php">PHP-FPM</option>
@@ -375,7 +375,7 @@
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn-lp btn-lp-primary" onclick="CaddyPage.createSite()">
+        <button type="button" class="btn-lp btn-lp-primary" data-lp-click="CaddyPage.createSite">
           <i class="bi bi-plus-lg me-1"></i> Create Site
         </button>
       </div>

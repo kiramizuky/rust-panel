@@ -25,8 +25,8 @@ pub struct CreateWebsiteRequest {
 
 pub async fn list_websites(State(ctx): State<InfraCtx>, user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("websites", "read")?;
-    let rows: Vec<(String, String, String, String, Option<i64>, String, String)> = sqlx::query_as(
-        "SELECT id, domain, type, root_directory, port, status, created_at FROM websites ORDER BY created_at DESC",
+    let rows: Vec<(String, String, String, String, Option<i64>, String, String, String)> = sqlx::query_as(
+        "SELECT id, domain, type, root_directory, port, status, ssl, created_at FROM websites ORDER BY created_at DESC",
     )
     .fetch_all(&ctx.db)
     .await?;
@@ -34,9 +34,10 @@ pub async fn list_websites(State(ctx): State<InfraCtx>, user: AuthUser) -> Resul
     let websites: Vec<_> = rows
         .into_iter()
         .map(|r| {
+            let ssl: serde_json::Value = serde_json::from_str(&r.6).unwrap_or_else(|_| json!({}));
             json!({
-                "id": r.0, "domain": r.1, "type": r.2,
-                "rootDirectory": r.3, "port": r.4, "status": r.5, "createdAt": r.6
+                "id": r.0, "_id": r.0, "domain": r.1, "type": r.2,
+                "rootDirectory": r.3, "port": r.4, "status": r.5, "ssl": ssl, "createdAt": r.7
             })
         })
         .collect();

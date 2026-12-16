@@ -338,7 +338,13 @@ pub async fn install_nvm(
 pub async fn nodejs_remote_versions(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("nodejs", "read")?;
     Ok(ok(
-        json!({ "versions": ["v22.12.0", "v20.18.1", "v18.20.5"] }),
+        json!({
+            "versions": [
+                { "version": "18.20.5", "lts": "Hydrogen (LTS)" },
+                { "version": "20.18.1", "lts": "Iron (LTS)" },
+                { "version": "22.12.0", "lts": "Jod (LTS)" },
+            ]
+        }),
         "Daftar versi Node.js LTS",
     ))
 }

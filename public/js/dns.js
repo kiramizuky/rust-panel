@@ -32,7 +32,7 @@ const DNSPage = {
     const providerIcons = {
       cloudflare: 'bi-cloud-lightning',
       digitalocean: 'bi-water',
-      duckdns: 'bi-duck',
+      duckdns: 'bi-globe-americas',
       noip: 'bi-globe',
       generic: 'bi-server',
     };

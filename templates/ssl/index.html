@@ -8,7 +8,7 @@
       <p class="lp-page-subtitle">Manage Let's Encrypt certificates for domains</p>
     </div>
   </div>
-  <button class="btn-lp btn-lp-primary" onclick="SSLPage.showIssueModal()"><i class="bi bi-shield-lock"></i> Issue Certificate</button>
+  <button class="btn-lp btn-lp-primary" data-lp-click="SSLPage.showIssueModal"><i class="bi bi-shield-lock"></i> Issue Certificate</button>
 </div>
 
 <div class="lp-glass-card" style="padding:0;overflow-x:auto;">
@@ -37,7 +37,7 @@
         <h5 class="modal-title font-mono" style="font-size:14px"><i class="bi bi-shield-lock"></i> Issue SSL Certificate</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
-      <form id="issueSslForm" onsubmit="SSLPage.issueCertificate(event)">
+      <form id="issueSslForm" data-lp-submit="SSLPage.issueCertificate">
         <div class="modal-body">
           <div class="lp-form-group">
             <label class="lp-label">Select Website</label>
@@ -47,7 +47,7 @@
           </div>
           <div class="lp-form-group">
             <label class="lp-label">Certificate Provider</label>
-            <select id="sslProvider" class="lp-input" onchange="SSLPage.toggleProviderFields()">
+            <select id="sslProvider" class="lp-input" data-lp-change="SSLPage.toggleProviderFields">
               <option value="letsencrypt" selected>Let's Encrypt (Trusted, requires public domain DNS)</option>
               <option value="selfsigned">Self-Signed (Instant, works on IP / localhost / internal)</option>
               <option value="custom">Custom Certificate (Paste PEM)</option>

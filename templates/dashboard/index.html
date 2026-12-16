@@ -90,9 +90,9 @@
           </div>
         </div>
         <div class="d-flex justify-content-between mt-2">
-          <button class="btn-lp btn-lp-ghost text-success flex-fill me-1" style="font-size: 12px; padding: 6px 0; display:flex; align-items:center; justify-content:center; gap:4px;" onclick="controlWebserver('start')"><i class="bi bi-play-fill"></i> Start</button>
-          <button class="btn-lp btn-lp-ghost text-danger flex-fill mx-1" style="font-size: 12px; padding: 6px 0; display:flex; align-items:center; justify-content:center; gap:4px;" onclick="controlWebserver('stop')"><i class="bi bi-stop-fill"></i> Stop</button>
-          <button class="btn-lp btn-lp-ghost text-warning flex-fill ms-1" style="font-size: 12px; padding: 6px 0; display:flex; align-items:center; justify-content:center; gap:4px;" onclick="controlWebserver('restart')"><i class="bi bi-arrow-clockwise"></i> Restart</button>
+          <button class="btn-lp btn-lp-ghost text-success flex-fill me-1" style="font-size: 12px; padding: 6px 0; display:flex; align-items:center; justify-content:center; gap:4px;" data-lp-click="controlWebserver" data-lp-arg="start"><i class="bi bi-play-fill"></i> Start</button>
+          <button class="btn-lp btn-lp-ghost text-danger flex-fill mx-1" style="font-size: 12px; padding: 6px 0; display:flex; align-items:center; justify-content:center; gap:4px;" data-lp-click="controlWebserver" data-lp-arg="stop"><i class="bi bi-stop-fill"></i> Stop</button>
+          <button class="btn-lp btn-lp-ghost text-warning flex-fill ms-1" style="font-size: 12px; padding: 6px 0; display:flex; align-items:center; justify-content:center; gap:4px;" data-lp-click="controlWebserver" data-lp-arg="restart"><i class="bi bi-arrow-clockwise"></i> Restart</button>
         </div>
       </div>
     </div>
@@ -469,19 +469,20 @@
     try {
       const res = await LP.get('/system/services');
       if (res?.success) {
-        const { nginx, apache2 } = res.data;
+        const { nginx, apache2, caddy } = res.data;
+        const isUp = (v) => typeof v === 'boolean' ? v : !!v?.active;
         let name = 'Not Installed';
         let status = false;
         
-        if (nginx || apache2) {
-          name = nginx ? 'Nginx' : 'Apache2';
+        if (isUp(nginx) || isUp(apache2) || isUp(caddy)) {
+          name = isUp(nginx) ? 'Nginx' : (isUp(apache2) ? 'Apache2' : 'Caddy');
           status = true;
           window.activeWebserver = name.toLowerCase();
         } else {
           window.activeWebserver = 'nginx';
         }
         
-        document.getElementById('wsName').textContent = window.activeWebserver === 'nginx' ? 'Nginx' : (window.activeWebserver === 'apache2' ? 'Apache' : 'Webserver');
+        document.getElementById('wsName').textContent = window.activeWebserver === 'nginx' ? 'Nginx' : (window.activeWebserver === 'apache2' ? 'Apache' : (window.activeWebserver === 'caddy' ? 'Caddy' : 'Webserver'));
         document.getElementById('wsStatusSpan').innerHTML = status 
           ? '<span class="lp-badge lp-badge-success"><span class="lp-badge-dot"></span>Online</span>' 
           : '<span class="lp-badge lp-badge-danger"><span class="lp-badge-dot"></span>Offline</span>';

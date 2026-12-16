@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::router::OpsCtx;
 
-const WATCHED_SERVICES: &[&str] = &["nginx", "apache2", "docker", "mysql", "postgresql", "ssh", "cron"];
+const WATCHED_SERVICES: &[&str] = &["nginx", "apache2", "caddy", "docker", "mysql", "postgresql", "ssh", "cron"];
 
 #[derive(Deserialize)]
 pub struct ServiceActionRequest {

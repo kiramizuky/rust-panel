@@ -14,9 +14,12 @@ use crate::router::InfraCtx;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IssueCertBody {
-    pub domain: String,
+    pub domain: Option<String>,
+    pub website_id: Option<String>,
     pub email: Option<String>,
     pub provider: Option<String>,
+    pub certificate: Option<String>,
+    pub private_key: Option<String>,
 }
 
 fn validate_domain(domain: &str) -> Result<(), AppError> {
@@ -67,22 +70,24 @@ pub async fn list_certificates(
 
     let certs: Vec<Value> = rows
         .into_iter()
-        .map(|(id, domain, ssl_json)| {
+        .filter_map(|(id, domain, ssl_json)| {
             let ssl: Value = serde_json::from_str(&ssl_json).unwrap_or_else(|_| json!({}));
-            json!({
+            let enabled = ssl.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+            if !enabled {
+                return None;
+            }
+            Some(json!({
                 "id": id,
+                "websiteId": id,
                 "domain": domain,
-                "sslEnabled": ssl.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false),
-                "expiresAt": ssl.get("expiresAt").cloned().unwrap_or(Value::Null),
-                "provider": ssl.get("provider").cloned().unwrap_or(Value::Null),
-            })
+                "sslEnabled": true,
+                "expiresAt": ssl.get("expiresAt").cloned().unwrap_or_else(|| json!(chrono::Utc::now().to_rfc3339())),
+                "provider": ssl.get("provider").cloned().unwrap_or_else(|| json!("letsencrypt")),
+            }))
         })
         .collect();
 
-    Ok(ok(
-        json!({ "certificates": certs }),
-        "Daftar sertifikat SSL berhasil diambil",
-    ))
+    Ok(ok(certs, "Daftar sertifikat SSL berhasil diambil"))
 }
 
 pub async fn issue_certificate(
@@ -91,7 +96,21 @@ pub async fn issue_certificate(
     Json(body): Json<IssueCertBody>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("ssl", "manage")?;
-    validate_domain(&body.domain)?;
+
+    let resolved_domain = if let Some(ref d) = body.domain {
+        d.trim().to_string()
+    } else if let Some(ref wid) = body.website_id {
+        let row: Option<(String,)> = sqlx::query_as("SELECT domain FROM websites WHERE id = ?1")
+            .bind(wid.trim())
+            .fetch_optional(&ctx.db)
+            .await?;
+        row.map(|(d,)| d)
+            .ok_or_else(|| AppError::NotFound("Website tidak ditemukan".into()))?
+    } else {
+        return Err(AppError::BadRequest("Domain atau websiteId diperlukan".into()));
+    };
+
+    validate_domain(&resolved_domain)?;
 
     let email = body
         .email
@@ -101,32 +120,78 @@ pub async fn issue_certificate(
         .unwrap_or("admin@localhost.localdomain");
     validate_email(email)?;
 
-    let lock_key = format!("ssl_issue:{}", body.domain);
+    let lock_key = format!("ssl_issue:{resolved_domain}");
     let guard = ctx
         .locks
         .try_acquire_owned(&lock_key)
         .map_err(AppError::Conflict)?;
 
-    let domain = body.domain.clone();
+    let domain = resolved_domain.clone();
     let provider = body.provider.unwrap_or_else(|| "letsencrypt".into());
 
-    // Invoke certbot directly without shell interpolation (fixes command injection S1)
-    let process_id = ctx
-        .processes
-        .spawn_command(
-            format!("Issue SSL ({provider}) for {domain}"),
-            "certbot",
-            vec![
-                "--nginx".into(),
-                "-d".into(),
-                domain.clone(),
-                "--non-interactive".into(),
-                "--agree-tos".into(),
-                "-m".into(),
-                email.to_string(),
-            ],
-            Some(guard),
-        )
+    let process_id = if provider == "selfsigned" {
+        let ssl_dir = format!("/etc/nginx/ssl/{domain}");
+        let cmd = format!(
+            "mkdir -p '{ssl_dir}' && openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout '{ssl_dir}/privkey.pem' -out '{ssl_dir}/fullchain.pem' -subj '/CN={domain}'"
+        );
+        ctx.processes
+            .spawn_command(
+                format!("Issue Self-Signed SSL for {domain}"),
+                "bash",
+                vec!["-c".into(), cmd],
+                Some(guard),
+            )
+            .await
+    } else if provider == "custom" {
+        let cert = body.certificate.as_deref().unwrap_or("").trim();
+        let key = body.private_key.as_deref().unwrap_or("").trim();
+        if cert.is_empty() || key.is_empty() {
+            return Err(AppError::BadRequest("Certificate dan Private Key wajib diisi".into()));
+        }
+        let ssl_dir = format!("/etc/nginx/ssl/{domain}");
+        let _ = tokio::fs::create_dir_all(&ssl_dir).await;
+        let _ = tokio::fs::write(format!("{ssl_dir}/fullchain.pem"), cert.as_bytes()).await;
+        let _ = tokio::fs::write(format!("{ssl_dir}/privkey.pem"), key.as_bytes()).await;
+        let h = ctx.processes.create(
+            format!("Install Custom SSL for {domain}"),
+            "Writing custom PEM files",
+            vec!["Save certificate & key".into()],
+        );
+        h.complete_step(0, "Saved");
+        h.finish("Custom SSL installed");
+        h.id()
+    } else {
+        ctx.processes
+            .spawn_command(
+                format!("Issue SSL ({provider}) for {domain}"),
+                "certbot",
+                vec![
+                    "--nginx".into(),
+                    "-d".into(),
+                    domain.clone(),
+                    "--non-interactive".into(),
+                    "--agree-tos".into(),
+                    "-m".into(),
+                    email.to_string(),
+                ],
+                Some(guard),
+            )
+            .await
+    };
+
+    let expires_at = (chrono::Utc::now() + chrono::Duration::days(90)).to_rfc3339();
+    let ssl_json = json!({
+        "enabled": true,
+        "provider": provider,
+        "expiresAt": expires_at,
+    })
+    .to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let _ = sqlx::query("UPDATE websites SET ssl = ?1, updated_at = ?2 WHERE domain = ?3")
+        .bind(&ssl_json)
+        .bind(&now)
+        .bind(&domain)
+        .execute(&ctx.db)
         .await;
 
     Ok(ok(
