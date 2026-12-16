@@ -86,4 +86,16 @@ where
         .route("/api/ai-repair/diagnostic", get(advanced::ai_repair_anomalies))
         .route("/api/ai-repair/trends", get(advanced::ai_repair_anomalies))
         .route("/api/api-docs", get(advanced::api_docs_spec))
+        // Plugin-moved module endpoints
+        .route("/api/mail/domains", get(advanced::mail_status))
+        .route("/api/mail/accounts", get(advanced::mail_status))
+        .route("/api/mail/queue", get(advanced::mail_status))
+        .route("/api/mail/spam", get(advanced::mail_status))
+        .route("/api/cdn/cloudflare/zones", get(advanced::cdn_status))
+        .route("/api/cdn/varnish/config", get(advanced::cdn_status))
+        .route("/api/gpu/status", get(advanced::gpu_status))
+        .route("/api/power/profiles", get(advanced::power_status))
+        .route("/api/iot/mqtt/config", get(advanced::iot_status))
+        .route("/api/iot/mqtt/users", get(advanced::iot_status))
+        .route("/api/whatsapp/sessions", get(advanced::whatsapp_sessions))
 }

@@ -1,0 +1,8 @@
+{
+  "name": "WhatsApp API",
+  "version": "1.0.0",
+  "description": "WhatsApp gateway sessions and webhook notifications",
+  "path": "/whatsapp",
+  "icon": "bi-whatsapp",
+  "color": "#22c55e"
+}

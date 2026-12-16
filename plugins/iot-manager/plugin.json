@@ -1,0 +1,8 @@
+{
+  "name": "IoT Manager",
+  "version": "1.0.0",
+  "description": "MQTT broker, IoT devices, and Home Assistant telemetry",
+  "path": "/iot",
+  "icon": "bi-wifi",
+  "color": "#06b6d4"
+}

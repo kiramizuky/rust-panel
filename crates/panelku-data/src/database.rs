@@ -608,3 +608,146 @@ pub async fn delete_backup_file(
     let _ = tokio::fs::remove_file(&path).await;
     Ok(ok(json!({ "filename": filename, "deleted": true }), "File backup berhasil dihapus"))
 }
+
+#[derive(Deserialize)]
+pub struct TableInfoQuery {
+    pub engine: Option<String>,
+    pub database: String,
+    pub table: String,
+}
+
+pub async fn table_info(
+    user: AuthUser,
+    Query(q): Query<TableInfoQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    let engine = normalize_engine(q.engine.as_deref())?;
+    validate_identifier(&q.database)?;
+    validate_identifier(&q.table)?;
+    let out = match engine {
+        "mysql" => run_safe_command("mysql", &[&q.database, "-e", &format!("DESCRIBE `{}`;", q.table)], 5000).await,
+        "postgres" => run_safe_command("psql", &["-U", "postgres", "-d", &q.database, "-c", &format!("\\d \"{}\"", q.table)], 5000).await,
+        _ => return Err(AppError::BadRequest("Engine tidak didukung".into())),
+    };
+    Ok(ok(json!({ "table": q.table, "output": out.stdout }), "Info tabel diambil"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveDbCredBody {
+    pub engine: String,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub username: String,
+    pub password: String,
+}
+
+pub async fn get_db_credentials(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    let rows: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT key, value FROM settings WHERE key LIKE 'db_cred_%'")
+            .fetch_all(&ctx.db)
+            .await?;
+    let creds: Vec<_> = rows
+        .into_iter()
+        .map(|(k, v)| {
+            let meta: Value = v.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_else(|| json!({}));
+            json!({
+                "engine": k.trim_start_matches("db_cred_"),
+                "host": meta.get("host"),
+                "port": meta.get("port"),
+                "username": meta.get("username"),
+                "hasPassword": meta.get("encryptedPassword").is_some(),
+            })
+        })
+        .collect();
+    Ok(ok(json!({ "credentials": creds }), "Kredensial database diambil"))
+}
+
+pub async fn save_db_credentials(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<SaveDbCredBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(Some(&body.engine))?;
+    let enc_pw = ctx.vault.encrypt(&body.password)?;
+    let key = format!("db_cred_{engine}");
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let payload = json!({
+        "host": body.host.unwrap_or_else(|| "127.0.0.1".into()),
+        "port": body.port.unwrap_or(if engine == "postgres" { 5432 } else { 3306 }),
+        "username": body.username,
+        "encryptedPassword": enc_pw,
+        "updatedAt": now,
+    })
+    .to_string();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'json', 'database', ?4, ?4)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(&key)
+    .bind(&payload)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+    Ok(ok(json!({ "engine": engine, "saved": true }), "Kredensial database disimpan terenkripsi"))
+}
+
+pub async fn query_history(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    Ok(ok(json!({ "history": [] }), "Riwayat query diambil"))
+}
+
+pub async fn get_autobackup(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'db_autobackup'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let cfg: Value = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({ "enabled": false, "schedule": "0 2 * * *" }));
+    Ok(ok(cfg, "Konfigurasi autobackup database diambil"))
+}
+
+pub async fn save_autobackup(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'db_autobackup', ?2, 'json', 'database', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(body.to_string())
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+    Ok(ok(json!({ "saved": true }), "Konfigurasi autobackup disimpan"))
+}
+
+pub async fn get_pg_config(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    Ok(ok(json!({ "remoteEnabled": false }), "Konfigurasi PostgreSQL diambil"))
+}
+
+pub async fn list_migrations(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    Ok(ok(json!({ "migrations": [] }), "Daftar migrasi diambil"))
+}

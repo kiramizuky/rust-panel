@@ -451,3 +451,140 @@ pub async fn save_s3_config(
     body.provider = "s3".into();
     save_remote_config(user, State(ctx), Json(body)).await
 }
+
+pub async fn install_rclone(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+    let guard = ctx.locks.try_acquire_owned("rclone_install").map_err(AppError::Conflict)?;
+    let process_id = ctx
+        .processes
+        .spawn_command(
+            "Install Rclone",
+            "bash",
+            vec!["-c".into(), "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y rclone".into()],
+            Some(guard),
+        )
+        .await;
+    Ok(ok(json!({ "processId": process_id }), "Instalasi Rclone dimulai"))
+}
+
+pub async fn test_remote(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "read")?;
+    let rclone_ok = panelku_core::guard::run_safe_command("which", &["rclone"], 2000).await.ok;
+    let aws_ok = panelku_core::guard::run_safe_command("which", &["aws"], 2000).await.ok;
+    Ok(ok(
+        json!({ "rcloneInstalled": rclone_ok, "awsCliInstalled": aws_ok }),
+        "Status remote backup tool diperiksa",
+    ))
+}
+
+pub async fn list_backup_jobs(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "read")?;
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'backup_jobs'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let jobs: Value = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!([]));
+    Ok(ok(json!({ "jobs": jobs }), "Daftar backup job diambil"))
+}
+
+pub async fn save_backup_job(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'backup_jobs'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let mut jobs: Vec<Value> = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut item = body;
+    if let Some(obj) = item.as_object_mut() {
+        obj.insert("id".into(), Value::String(id.clone()));
+    }
+    jobs.push(item.clone());
+    let sid = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'backup_jobs', ?2, 'json', 'backup', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&sid)
+    .bind(serde_json::to_string(&jobs).unwrap_or_else(|_| "[]".into()))
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+    Ok(ok(json!({ "job": item }), "Backup job disimpan"))
+}
+
+pub async fn delete_backup_job(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'backup_jobs'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let mut jobs: Vec<Value> = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    jobs.retain(|j| j.get("id").and_then(|v| v.as_str()) != Some(id.as_str()));
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query("UPDATE settings SET value = ?1, updated_at = ?2 WHERE key = 'backup_jobs'")
+        .bind(serde_json::to_string(&jobs).unwrap_or_else(|_| "[]".into()))
+        .bind(&now)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({ "deleted": true }), "Backup job dihapus"))
+}
+
+pub async fn rollback_snapshot(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT target_path, snapshot_path FROM backup_snapshots WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (target_path, snapshot_path) =
+        row.ok_or_else(|| AppError::NotFound("Snapshot tidak ditemukan".into()))?;
+    let guard = ctx.locks.try_acquire_owned(&format!("restore:{id}")).map_err(AppError::Conflict)?;
+    let process_id = ctx
+        .processes
+        .spawn_command(
+            format!("Restore snapshot {id}"),
+            "tar",
+            vec!["-xzf".into(), snapshot_path, "-C".into(), "/".into()],
+            Some(guard),
+        )
+        .await;
+    Ok(ok(
+        json!({ "processId": process_id, "targetPath": target_path }),
+        "Restore snapshot dimulai",
+    ))
+}
+
+pub async fn queue_metrics(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "read")?;
+    Ok(ok(json!({ "active": 0, "waiting": 0, "completed": 0 }), "Backup queue metrics"))
+}

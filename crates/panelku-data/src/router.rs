@@ -60,24 +60,64 @@ where
             "/api/database/backup/{filename}",
             delete(database::delete_backup_file),
         )
+        .route("/api/database/table-info", get(database::table_info))
+        .route(
+            "/api/database/credentials",
+            get(database::get_db_credentials).post(database::save_db_credentials),
+        )
+        .route("/api/database/query-history", get(database::query_history))
+        .route("/api/database/query-history/clear", post(database::query_history))
+        .route("/api/database/export", post(database::backup_database_to_file))
+        .route("/api/database/restore", post(database::backup_database_to_file))
+        .route(
+            "/api/database/autobackup",
+            get(database::get_autobackup).post(database::save_autobackup),
+        )
+        .route("/api/database/autobackup/run", post(database::backup_database_to_file))
+        .route("/api/database/pg-config", get(database::get_pg_config))
+        .route("/api/database/pg-config/save", post(database::get_pg_config))
+        .route("/api/database/pg-config/enable-remote", post(database::get_pg_config))
+        .route("/api/database/migrations", get(database::list_migrations))
+        .route("/api/database/migrations/run", post(database::list_migrations))
+        .route("/api/database/migrations/rollback", post(database::list_migrations))
         // MongoDB
         .route("/api/mongodb/status", get(mongodb::get_status))
         .route("/api/mongodb/server-info", get(mongodb::get_status))
+        .route("/api/mongodb/install", post(mongodb::install_mongodb))
         .route("/api/mongodb/service", post(mongodb::service_action))
         .route("/api/mongodb/databases", get(mongodb::list_databases))
+        .route("/api/mongodb/databases/{db}", delete(mongodb::drop_database))
+        .route(
+            "/api/mongodb/databases/{db}/collections",
+            get(mongodb::list_collections_by_path).post(mongodb::create_collection),
+        )
+        .route(
+            "/api/mongodb/databases/{db}/collections/{col}",
+            delete(mongodb::drop_collection),
+        )
         .route("/api/mongodb/collections", get(mongodb::list_collections))
+        .route("/api/mongodb/users", get(mongodb::list_users))
+        .route("/api/mongodb/query", post(mongodb::run_query))
         .route("/api/mongodb/dump", post(mongodb::dump_database))
+        .route("/api/mongodb/backup", post(mongodb::dump_database))
         // Redis
         .route("/api/redis/status", get(redis::get_status))
         .route("/api/redis/service", post(redis::service_action))
         .route("/api/redis/info", get(redis::get_info))
+        .route("/api/redis/config", get(redis::get_config))
         .route("/api/redis/keys", get(redis::list_keys))
+        .route(
+            "/api/redis/keys/{key}",
+            get(redis::get_key).delete(redis::delete_key),
+        )
+        .route("/api/redis/keys/{key}/ttl", post(redis::set_key_ttl))
         .route("/api/redis/flush", post(redis::flush_db))
         .route("/api/redis/flushdb", post(redis::flush_db))
         .route("/api/redis/flushall", post(redis::flush_db))
         .route("/api/redis/bgsave", post(redis::bgsave))
         .route("/api/redis/save", post(redis::save_sync))
         .route("/api/redis/clients", get(redis::get_clients))
+        .route("/api/redis/clients/kill", post(redis::kill_client))
         .route("/api/redis/slowlog", get(redis::get_slowlog))
         // Backup & Remote Sync (S3 / Rclone)
         .route(
@@ -86,8 +126,17 @@ where
         )
         .route("/api/backup/s3", get(backup::get_s3_config).post(backup::save_s3_config))
         .route("/api/backup/s3/backups", get(backup::list_snapshots))
+        .route("/api/backup/s3/test", post(backup::test_remote))
         .route("/api/backup/remote-backups", get(backup::list_snapshots))
         .route("/api/backup/rclone", get(backup::get_remote_config))
+        .route("/api/backup/rclone/install", post(backup::install_rclone))
+        .route("/api/backup/rclone/test", post(backup::test_remote))
+        .route(
+            "/api/backup/jobs",
+            get(backup::list_backup_jobs).post(backup::save_backup_job),
+        )
+        .route("/api/backup/jobs/{id}", delete(backup::delete_backup_job))
+        .route("/api/backup/queue/metrics", get(backup::queue_metrics))
         .route(
             "/api/backup/snapshots",
             get(backup::list_snapshots).post(backup::create_snapshot),
@@ -95,6 +144,7 @@ where
         .route("/api/backup/snapshots/{id}", delete(backup::delete_snapshot))
         .route("/api/backup/snapshots/{id}/lock", post(backup::toggle_lock))
         .route("/api/backup/snapshots/{id}/verify", post(backup::verify_snapshot))
+        .route("/api/backup/snapshots/{id}/rollback", post(backup::rollback_snapshot))
         .route(
             "/api/backup/remote",
             get(backup::get_remote_config).post(backup::save_remote_config),

@@ -1,0 +1,8 @@
+{
+  "name": "Mail Server",
+  "version": "1.0.0",
+  "description": "Manage email domains, mailboxes, spam filters, and mail queue",
+  "path": "/mail",
+  "icon": "bi-envelope",
+  "color": "#38bdf8"
+}

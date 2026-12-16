@@ -208,3 +208,122 @@ pub async fn dump_database(
         "Proses dump MongoDB dimulai",
     ))
 }
+
+pub async fn install_mongodb(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "manage")?;
+    let guard = ctx.locks.try_acquire_owned("mongodb_install").map_err(AppError::Conflict)?;
+    let process_id = ctx
+        .processes
+        .spawn_command(
+            "Install MongoDB",
+            "bash",
+            vec![
+                "-c".into(),
+                "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y mongodb || apt-get install -y mongodb-org".into(),
+            ],
+            Some(guard),
+        )
+        .await;
+    Ok(ok(json!({ "processId": process_id }), "Instalasi MongoDB dimulai"))
+}
+
+pub async fn drop_database(
+    user: AuthUser,
+    axum::extract::Path(db): axum::extract::Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "manage")?;
+    validate_mongo_name(&db)?;
+    let out = run_safe_command(
+        "mongosh",
+        &[&db, "--quiet", "--eval", "db.dropDatabase()"],
+        10_000,
+    )
+    .await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "database": db, "dropped": true }), "Database MongoDB dihapus"))
+}
+
+pub async fn list_collections_by_path(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    axum::extract::Path(db): axum::extract::Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    list_collections(user, State(ctx), Query(MongoDbQuery { database: db })).await
+}
+
+#[derive(Deserialize)]
+pub struct CreateCollectionBody {
+    pub name: String,
+}
+
+pub async fn create_collection(
+    user: AuthUser,
+    axum::extract::Path(db): axum::extract::Path<String>,
+    Json(body): Json<CreateCollectionBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "manage")?;
+    validate_mongo_name(&db)?;
+    validate_mongo_name(&body.name)?;
+    let eval = format!("db.createCollection('{}')", body.name);
+    let out = run_safe_command("mongosh", &[&db, "--quiet", "--eval", &eval], 10_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "database": db, "collection": body.name }), "Koleksi MongoDB dibuat"))
+}
+
+pub async fn drop_collection(
+    user: AuthUser,
+    axum::extract::Path((db, col)): axum::extract::Path<(String, String)>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "manage")?;
+    validate_mongo_name(&db)?;
+    validate_mongo_name(&col)?;
+    let eval = format!("db.getCollection('{col}').drop()");
+    let out = run_safe_command("mongosh", &[&db, "--quiet", "--eval", &eval], 10_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "database": db, "collection": col, "dropped": true }), "Koleksi MongoDB dihapus"))
+}
+
+pub async fn list_users(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "read")?;
+    let out = run_safe_command(
+        "mongosh",
+        &["admin", "--quiet", "--eval", "JSON.stringify(db.getUsers().users || [])"],
+        10_000,
+    )
+    .await;
+    let users: Value = serde_json::from_str(out.stdout.trim()).unwrap_or_else(|_| json!([]));
+    Ok(ok(json!({ "users": users }), "Daftar user MongoDB"))
+}
+
+#[derive(Deserialize)]
+pub struct MongoQueryBody {
+    pub database: String,
+    pub collection: String,
+    pub filter: Option<Value>,
+}
+
+pub async fn run_query(
+    user: AuthUser,
+    Json(body): Json<MongoQueryBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "read")?;
+    validate_mongo_name(&body.database)?;
+    validate_mongo_name(&body.collection)?;
+    let filter_str = body.filter.unwrap_or_else(|| json!({})).to_string();
+    let eval = format!(
+        "JSON.stringify(db.getCollection('{}').find({}).limit(50).toArray())",
+        body.collection, filter_str
+    );
+    let out = run_safe_command("mongosh", &[&body.database, "--quiet", "--eval", &eval], 10_000).await;
+    let docs: Value = serde_json::from_str(out.stdout.trim()).unwrap_or_else(|_| json!([]));
+    Ok(ok(json!({ "documents": docs }), "Query MongoDB selesai"))
+}

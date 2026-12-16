@@ -210,3 +210,80 @@ pub async fn get_slowlog(user: AuthUser) -> Result<impl IntoResponse, AppError> 
     let out = run_safe_command("redis-cli", &["SLOWLOG", "GET", "20"], 5000).await;
     Ok(ok(json!({ "slowlog": out.stdout }), "Redis slowlog retrieved"))
 }
+
+pub async fn get_key(
+    user: AuthUser,
+    axum::extract::Path(key): axum::extract::Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("redis", "read")?;
+    let key_type = run_safe_command("redis-cli", &["TYPE", &key], 3000).await;
+    let ttl = run_safe_command("redis-cli", &["TTL", &key], 3000).await;
+    let val = run_safe_command("redis-cli", &["GET", &key], 3000).await;
+    Ok(ok(
+        json!({
+            "key": key,
+            "type": key_type.stdout.trim(),
+            "ttl": ttl.stdout.trim().parse::<i64>().unwrap_or(-1),
+            "value": val.stdout.trim(),
+        }),
+        "Redis key retrieved",
+    ))
+}
+
+pub async fn delete_key(
+    user: AuthUser,
+    axum::extract::Path(key): axum::extract::Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("redis", "manage")?;
+    let out = run_safe_command("redis-cli", &["DEL", &key], 3000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "key": key, "deleted": true }), "Redis key deleted"))
+}
+
+#[derive(Deserialize)]
+pub struct SetTtlBody {
+    pub ttl: i64,
+}
+
+pub async fn set_key_ttl(
+    user: AuthUser,
+    axum::extract::Path(key): axum::extract::Path<String>,
+    Json(body): Json<SetTtlBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("redis", "manage")?;
+    let ttl_str = body.ttl.to_string();
+    let out = if body.ttl <= 0 {
+        run_safe_command("redis-cli", &["PERSIST", &key], 3000).await
+    } else {
+        run_safe_command("redis-cli", &["EXPIRE", &key, &ttl_str], 3000).await
+    };
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "key": key, "ttl": body.ttl }), "Redis key TTL updated"))
+}
+
+pub async fn get_config(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("redis", "read")?;
+    let out = run_safe_command("redis-cli", &["CONFIG", "GET", "*"], 5000).await;
+    Ok(ok(json!({ "raw": out.stdout }), "Redis config retrieved"))
+}
+
+#[derive(Deserialize)]
+pub struct KillClientBody {
+    pub addr: String,
+}
+
+pub async fn kill_client(
+    user: AuthUser,
+    Json(body): Json<KillClientBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("redis", "manage")?;
+    let out = run_safe_command("redis-cli", &["CLIENT", "KILL", body.addr.trim()], 3000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "killed": true }), "Redis client disconnected"))
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Power Manager",
+  "version": "1.0.0",
+  "description": "CPU governor, power profiles, and thermal/energy monitoring",
+  "path": "/power",
+  "icon": "bi-sliders2",
+  "color": "#a855f7"
+}

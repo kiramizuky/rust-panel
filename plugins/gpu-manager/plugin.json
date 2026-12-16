@@ -1,0 +1,8 @@
+{
+  "name": "GPU Manager",
+  "version": "1.0.0",
+  "description": "Monitor NVIDIA/AMD GPUs, VRAM usage, temperature, and processes",
+  "path": "/gpu",
+  "icon": "bi-gpu-card",
+  "color": "#10b981"
+}
