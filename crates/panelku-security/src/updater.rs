@@ -42,7 +42,7 @@ async fn detect_git_ssh_command() -> Option<String> {
     None
 }
 
-async fn run_git_with_ssh(args: &[&str], timeout_ms: u64) -> panelku_core::guard::CmdOutput {
+async fn run_git_with_ssh(args: &[&str], timeout_ms: u64) -> panelku_core::guard::CommandOutput {
     if let Some(ssh_cmd) = detect_git_ssh_command().await {
         let joined = args
             .iter()
