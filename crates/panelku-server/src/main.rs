@@ -62,6 +62,7 @@ impl FromRef<AppState> for OpsCtx {
             app_secret: state.config.app_secret.clone(),
             locks: state.locks.clone(),
             processes: state.processes.clone(),
+            vault: state.vault.clone(),
             fs_root,
         }
     }

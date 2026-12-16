@@ -242,3 +242,97 @@ pub async fn optional_service_status(user: AuthUser) -> Result<impl IntoResponse
     user.require_permission("system", "read")?;
     Ok(ok(json!({ "installed": false, "running": false }), "Service status retrieved"))
 }
+
+#[derive(serde::Deserialize)]
+pub struct SaveVaultSecretBody {
+    pub name: String,
+    pub value: String,
+}
+
+pub async fn list_vault_secrets(
+    State(ctx): State<OpsCtx>,
+    user: AuthUser,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT key, updated_at FROM settings WHERE key LIKE 'vault_secret_%' ORDER BY key ASC",
+    )
+    .fetch_all(&ctx.db)
+    .await?;
+
+    let secrets: Vec<_> = rows
+        .into_iter()
+        .map(|(k, updated_at)| {
+            json!({
+                "name": k.trim_start_matches("vault_secret_"),
+                "updatedAt": updated_at,
+                "encrypted": true,
+            })
+        })
+        .collect();
+
+    Ok(ok(json!({ "secrets": secrets }), "Vault secrets retrieved"))
+}
+
+pub async fn save_vault_secret(
+    State(ctx): State<OpsCtx>,
+    user: AuthUser,
+    axum::Json(body): axum::Json<SaveVaultSecretBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let name = body.name.trim();
+    if name.is_empty()
+        || name.len() > 64
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(AppError::BadRequest("Invalid secret name".into()));
+    }
+    if body.value.is_empty() {
+        return Err(AppError::BadRequest("Secret value cannot be empty".into()));
+    }
+
+    let encrypted = ctx.vault.encrypt(&body.value)?;
+    let key = format!("vault_secret_{name}");
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'secret', 'vault', ?4, ?4)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(&key)
+    .bind(&encrypted)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "upsert",
+        "vault",
+        Some(name.to_string()),
+        None,
+    );
+
+    Ok(ok(json!({ "name": name, "saved": true }), "Secret stored in AES-256-GCM vault"))
+}
+
+pub async fn delete_vault_secret(
+    State(ctx): State<OpsCtx>,
+    user: AuthUser,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let key = format!("vault_secret_{}", name.trim());
+    sqlx::query("DELETE FROM settings WHERE key = ?1")
+        .bind(&key)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({ "name": name, "deleted": true }), "Secret deleted from vault"))
+}

@@ -2,7 +2,7 @@ use axum::extract::FromRef;
 use axum::routing::{delete, get, patch, post};
 use axum::Router;
 use panelku_auth::router::AuthCtx;
-use panelku_core::{ProcessRunner, ResourceLocks};
+use panelku_core::{ProcessRunner, ResourceLocks, SecretVault};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -15,6 +15,7 @@ pub struct OpsCtx {
     pub app_secret: String,
     pub locks: Arc<ResourceLocks>,
     pub processes: ProcessRunner,
+    pub vault: Arc<SecretVault>,
     pub fs_root: PathBuf,
 }
 
@@ -81,6 +82,14 @@ where
         .route("/api/system/cloudflare", get(system::optional_service_status))
         .route("/api/system/n8n", get(system::optional_service_status))
         .route("/api/system/tailscale/status", get(system::optional_service_status))
+        .route(
+            "/api/system/vault/secrets",
+            get(system::list_vault_secrets).post(system::save_vault_secret),
+        )
+        .route(
+            "/api/system/vault/secrets/{name}",
+            delete(system::delete_vault_secret),
+        )
         .route("/api/system/locale", get(system::get_locale))
         // Terminal PTY
         .route(
