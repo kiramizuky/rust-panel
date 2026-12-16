@@ -29,6 +29,11 @@ fn detect_nvm_dir() -> Option<String> {
     if let Ok(home) = std::env::var("HOME") {
         candidates.insert(0, format!("{home}/.nvm"));
     }
+    if let Ok(rd) = std::fs::read_dir("/home") {
+        for entry in rd.flatten() {
+            candidates.push(entry.path().join(".nvm").to_string_lossy().into_owned());
+        }
+    }
     candidates
         .into_iter()
         .find(|d| std::path::Path::new(&format!("{d}/nvm.sh")).exists())
@@ -68,6 +73,12 @@ pub async fn nodejs_status(
     } else {
         installed_versions.last().cloned().unwrap_or_default()
     };
+    if installed_versions.is_empty() && !current_ver.is_empty() {
+        installed_versions.push(current_ver.clone());
+    }
+    if default_ver.is_empty() && !current_ver.is_empty() {
+        default_ver = current_ver.clone();
+    }
 
     let pm2_apps: Value = if pm2.ok {
         serde_json::from_str(&pm2.stdout).unwrap_or_else(|_| json!([]))
@@ -337,16 +348,44 @@ pub async fn install_nvm(
 
 pub async fn nodejs_remote_versions(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("nodejs", "read")?;
-    Ok(ok(
-        json!({
-            "versions": [
-                { "version": "18.20.5", "lts": "Hydrogen (LTS)" },
-                { "version": "20.18.1", "lts": "Iron (LTS)" },
-                { "version": "22.12.0", "lts": "Jod (LTS)" },
-            ]
-        }),
-        "Daftar versi Node.js LTS",
-    ))
+    let out = run_safe_command(
+        "curl",
+        &["-fsSL", "--max-time", "8", "https://nodejs.org/dist/index.json"],
+        10_000,
+    )
+    .await;
+
+    let mut versions: Vec<Value> = Vec::new();
+    if out.ok {
+        if let Ok(list) = serde_json::from_str::<Vec<Value>>(&out.stdout) {
+            for item in list.into_iter() {
+                if let Some(lts) = item["lts"].as_str() {
+                    if let Some(ver) = item["version"].as_str() {
+                        versions.push(json!({
+                            "version": ver.trim_start_matches('v'),
+                            "lts": lts,
+                            "date": item["date"].as_str().unwrap_or(""),
+                        }));
+                        if versions.len() >= 20 {
+                            break;
+                        }
+                    }
+                }
+            }
+            // nodejs.js calls versions.slice(-20).reverse(), so reverse so newest ends up first
+            versions.reverse();
+        }
+    }
+
+    if versions.is_empty() {
+        versions = vec![
+            json!({ "version": "18.20.5", "lts": "Hydrogen" }),
+            json!({ "version": "20.18.1", "lts": "Iron" }),
+            json!({ "version": "22.12.0", "lts": "Jod" }),
+        ];
+    }
+
+    Ok(ok(json!({ "versions": versions }), "Daftar versi Node.js LTS"))
 }
 
 pub async fn nodejs_use_version(

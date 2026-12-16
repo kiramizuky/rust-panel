@@ -18,6 +18,43 @@ pub struct RunUpdateBody {
 const REPO_DIR: &str = "/opt/panelku-rust";
 const BACKUP_DIR: &str = "/var/backups/panelku-rust";
 
+async fn detect_git_ssh_command() -> Option<String> {
+    let mut candidates = vec![
+        "/root/.ssh/id_ed25519".to_string(),
+        "/root/.ssh/id_rsa".to_string(),
+        "/root/.ssh/id_ecdsa".to_string(),
+    ];
+    if let Ok(mut rd) = tokio::fs::read_dir("/home").await {
+        while let Ok(Some(entry)) = rd.next_entry().await {
+            let base = entry.path().join(".ssh");
+            for name in ["id_ed25519", "id_rsa", "id_ecdsa"] {
+                candidates.push(base.join(name).to_string_lossy().into_owned());
+            }
+        }
+    }
+    for key in candidates {
+        if tokio::fs::metadata(&key).await.is_ok() {
+            return Some(format!(
+                "ssh -i '{key}' -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+            ));
+        }
+    }
+    None
+}
+
+async fn run_git_with_ssh(args: &[&str], timeout_ms: u64) -> panelku_core::guard::CmdOutput {
+    if let Some(ssh_cmd) = detect_git_ssh_command().await {
+        let joined = args
+            .iter()
+            .map(|a| format!("'{}'", a.replace('\'', "'\\''")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let script = format!("export GIT_SSH_COMMAND=\"{ssh_cmd}\"; git {joined}");
+        return run_safe_command("bash", &["-c", &script], timeout_ms).await;
+    }
+    run_safe_command("git", args, timeout_ms).await
+}
+
 async fn append_updater_history(db: &sqlx::SqlitePool, action: &str, status: &str, detail: &str) {
     let row: Option<(Option<String>,)> =
         sqlx::query_as("SELECT value FROM settings WHERE key = 'updater_history'")
@@ -75,7 +112,7 @@ pub async fn check_updates(
     State(_ctx): State<SecurityCtx>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("updater", "read")?;
-    let _ = run_safe_command("git", &["-C", REPO_DIR, "fetch", "origin", "--quiet"], 10_000).await;
+    let _ = run_git_with_ssh(&["-C", REPO_DIR, "fetch", "origin", "--quiet"], 10_000).await;
     let behind = run_safe_command("git", &["-C", REPO_DIR, "rev-list", "--count", "HEAD..@{u}"], 4000).await;
     let commits_behind: usize = behind.stdout.trim().parse().unwrap_or(0);
     let remote_sha = run_safe_command("git", &["-C", REPO_DIR, "rev-parse", "--short", "@{u}"], 3000).await;
@@ -155,8 +192,12 @@ pub async fn run_update(
         .unwrap_or("main")
         .to_string();
 
+    let ssh_export = detect_git_ssh_command()
+        .await
+        .map(|s| format!("export GIT_SSH_COMMAND=\"{s}\"; "))
+        .unwrap_or_default();
     let cmd = format!(
-        "cd {REPO_DIR} && git fetch origin {branch} && git reset --hard origin/{branch} && cargo build --release && cp target/release/panelku-server /opt/panelku-rust/bin/panelku-server && systemctl restart panelku-rust"
+        "{ssh_export}cd {REPO_DIR} && git fetch origin {branch} && git reset --hard origin/{branch} && cargo build --release && cp target/release/panelku-server /opt/panelku-rust/bin/panelku-server && systemctl restart panelku-rust"
     );
 
     let process_id = ctx
@@ -187,7 +228,7 @@ pub async fn run_update(
 
 pub async fn dry_run_update(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("updater", "read")?;
-    let fetch = run_safe_command("git", &["-C", REPO_DIR, "fetch", "origin"], 10_000).await;
+    let fetch = run_git_with_ssh(&["-C", REPO_DIR, "fetch", "origin"], 10_000).await;
     let log_out = run_safe_command("git", &["-C", REPO_DIR, "log", "HEAD..@{u}", "--oneline"], 5000).await;
     let status = run_safe_command("git", &["-C", REPO_DIR, "status", "-sb"], 5000).await;
     let log = format!(
