@@ -221,10 +221,12 @@ async fn main() -> anyhow::Result<()> {
         .nest_service("/js", ServeDir::new(config.static_dir.join("js")))
         .nest_service("/images", ServeDir::new(config.static_dir.join("images")))
         .nest_service("/img", ServeDir::new(config.static_dir.join("images")))
+        .nest_service("/fonts", ServeDir::new(config.static_dir.join("fonts")))
         .route_service(
-            "/socket.io/socket.io.js",
-            ServeFile::new(config.static_dir.join("socket.io/socket.io.js")),
+            "/favicon.png",
+            ServeFile::new(config.static_dir.join("favicon.png")),
         )
+        .fallback_service(ServeDir::new(&config.static_dir))
         .layer(socketio_layer)
         .layer(middleware::from_fn_with_state(sec_mw_state, waf_and_rate_limit))
         .layer(middleware::from_fn(security_headers))
