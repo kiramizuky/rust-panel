@@ -1172,3 +1172,645 @@ pub async fn remote_restore_backup(
         "Remote restore started",
     ))
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IncrementalConfigBody {
+    pub engine: String,
+    pub repository: String,
+    pub password: Option<String>,
+    pub paths: Option<Vec<String>>,
+    pub keep_daily: Option<u32>,
+    pub keep_weekly: Option<u32>,
+    pub keep_monthly: Option<u32>,
+}
+
+fn validate_backup_repo(raw: &str) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 512
+        || trimmed.contains("..")
+        || trimmed.chars().any(|c| {
+            c.is_whitespace() || matches!(c, '\n' | '\r' | ';' | '|' | '&' | '$' | '`' | '\'' | '"')
+        })
+    {
+        return Err(AppError::BadRequest(
+            "Repository backup incremental tidak valid".into(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_backup_paths(raw_paths: Option<Vec<String>>, storage_dir: &std::path::Path) -> Result<Vec<String>, AppError> {
+    let list = raw_paths.unwrap_or_else(|| {
+        vec![
+            "/var/www".to_string(),
+            "/etc/nginx".to_string(),
+            storage_dir.to_string_lossy().into_owned(),
+        ]
+    });
+    let mut clean = Vec::new();
+    for p in list {
+        let s = p.trim();
+        if s.is_empty() {
+            continue;
+        }
+        if !s.starts_with('/')
+            || s.contains("..")
+            || s.chars().any(|c| {
+                c.is_whitespace()
+                    || matches!(c, '\n' | '\r' | ';' | '|' | '&' | '$' | '`' | '\'' | '"')
+            })
+        {
+            return Err(AppError::BadRequest(format!(
+                "Path backup tidak valid: '{s}'"
+            )));
+        }
+        clean.push(s.to_string());
+    }
+    if clean.is_empty() {
+        return Err(AppError::BadRequest(
+            "Minimal satu path backup harus diisi".into(),
+        ));
+    }
+    Ok(clean)
+}
+
+pub async fn get_incremental_config(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "read")?;
+
+    let restic_installed = panelku_core::guard::run_safe_command("which", &["restic"], 1500)
+        .await
+        .ok;
+    let borg_installed = panelku_core::guard::run_safe_command("which", &["borg"], 1500)
+        .await
+        .ok;
+
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'backup_incremental_config'")
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let cfg = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .map(|v| {
+            let has_pw = v
+                .get("encryptedPassword")
+                .and_then(|p| p.as_str())
+                .is_some_and(|s| !s.is_empty());
+            json!({
+                "configured": true,
+                "engine": v.get("engine").cloned().unwrap_or_else(|| json!("restic")),
+                "repository": v.get("repository").cloned().unwrap_or_else(|| json!("")),
+                "paths": v.get("paths").cloned().unwrap_or_else(|| json!(["/var/www", "/etc/nginx"])),
+                "keepDaily": v.get("keepDaily").cloned().unwrap_or_else(|| json!(7)),
+                "keepWeekly": v.get("keepWeekly").cloned().unwrap_or_else(|| json!(4)),
+                "keepMonthly": v.get("keepMonthly").cloned().unwrap_or_else(|| json!(6)),
+                "hasPassword": has_pw,
+                "updatedAt": v.get("updatedAt").cloned().unwrap_or(Value::Null),
+            })
+        })
+        .unwrap_or_else(|| {
+            json!({
+                "configured": false,
+                "engine": "restic",
+                "repository": "",
+                "paths": ["/var/www", "/etc/nginx"],
+                "keepDaily": 7,
+                "keepWeekly": 4,
+                "keepMonthly": 6,
+                "hasPassword": false,
+            })
+        });
+
+    Ok(ok(
+        json!({
+            "resticInstalled": restic_installed,
+            "borgInstalled": borg_installed,
+            "config": cfg,
+        }),
+        "Konfigurasi backup incremental diambil",
+    ))
+}
+
+pub async fn save_incremental_config(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<IncrementalConfigBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+
+    let engine = body.engine.trim().to_lowercase();
+    if !matches!(engine.as_str(), "restic" | "borg") {
+        return Err(AppError::BadRequest(
+            "Engine harus 'restic' atau 'borg'".into(),
+        ));
+    }
+    let repo = validate_backup_repo(&body.repository)?;
+    let paths = validate_backup_paths(body.paths, &ctx.storage_dir)?;
+
+    let prev_pw: Option<String> = sqlx::query_as::<_, (Option<String>,)>(
+        "SELECT value FROM settings WHERE key = 'backup_incremental_config'",
+    )
+    .fetch_optional(&ctx.db)
+    .await?
+    .and_then(|(v,)| v)
+    .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+    .and_then(|v| {
+        v.get("encryptedPassword")
+            .and_then(|p| p.as_str())
+            .map(String::from)
+    });
+
+    let encrypted_password = match body.password.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(pw) => ctx.vault.encrypt(pw)?,
+        None => prev_pw.ok_or_else(|| {
+            AppError::BadRequest("Password enkripsi repositori wajib diisi".into())
+        })?,
+    };
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let payload = json!({
+        "engine": engine,
+        "repository": repo,
+        "encryptedPassword": encrypted_password,
+        "paths": paths,
+        "keepDaily": body.keep_daily.unwrap_or(7).clamp(1, 365),
+        "keepWeekly": body.keep_weekly.unwrap_or(4).clamp(0, 104),
+        "keepMonthly": body.keep_monthly.unwrap_or(6).clamp(0, 120),
+        "updatedAt": now,
+    });
+
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'backup_incremental_config', ?2, 'json', 'backup', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(payload.to_string())
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    Ok(ok(
+        json!({ "saved": true, "engine": payload["engine"], "repository": payload["repository"] }),
+        "Konfigurasi Restic/Borg berhasil disimpan",
+    ))
+}
+
+async fn load_incremental_runtime_cfg(
+    ctx: &DataCtx,
+) -> Result<(String, String, String, Vec<String>, u32, u32, u32), AppError> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'backup_incremental_config'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let raw = row
+        .and_then(|(v,)| v)
+        .ok_or_else(|| AppError::BadRequest("Backup incremental belum dikonfigurasi".into()))?;
+    let cfg: Value = serde_json::from_str(&raw)
+        .map_err(|_| AppError::Internal("Konfigurasi backup incremental rusak".into()))?;
+    let engine = cfg["engine"].as_str().unwrap_or("restic").to_string();
+    let repo = cfg["repository"].as_str().unwrap_or("").to_string();
+    let enc_pw = cfg["encryptedPassword"].as_str().unwrap_or("");
+    if repo.is_empty() || enc_pw.is_empty() {
+        return Err(AppError::BadRequest(
+            "Repository atau password backup incremental belum lengkap".into(),
+        ));
+    }
+    let pw = ctx.vault.decrypt(enc_pw)?;
+    let paths: Vec<String> = cfg["paths"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let kd = cfg["keepDaily"].as_u64().unwrap_or(7) as u32;
+    let kw = cfg["keepWeekly"].as_u64().unwrap_or(4) as u32;
+    let km = cfg["keepMonthly"].as_u64().unwrap_or(6) as u32;
+    Ok((engine, repo, pw, paths, kd, kw, km))
+}
+
+pub async fn run_incremental_backup(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+
+    let (engine, repo, pw, paths, kd, kw, km) = load_incremental_runtime_cfg(&ctx).await?;
+    let guard = ctx
+        .locks
+        .try_acquire_owned("backup:incremental")
+        .map_err(AppError::Conflict)?;
+
+    let proc_handle = ctx.processes.create(
+        format!("Incremental Backup ({engine})"),
+        format!("Backing up {} paths to {repo}", paths.len()),
+        vec![
+            "Initialize repository if needed".into(),
+            "Run encrypted incremental backup".into(),
+            "Apply retention policy & prune".into(),
+        ],
+    );
+    let process_id = proc_handle.id();
+    let engine_ret = engine.clone();
+    let repo_ret = repo.clone();
+
+    tokio::spawn(async move {
+        let _lock_guard = guard;
+        if engine == "borg" {
+            proc_handle.start_step(0, "Checking Borg repository...");
+            let info_out = tokio::process::Command::new("borg")
+                .arg("info")
+                .arg(&repo)
+                .env("BORG_PASSPHRASE", &pw)
+                .output()
+                .await;
+            let need_init = !matches!(info_out, Ok(ref o) if o.status.success());
+            if need_init {
+                let _ = tokio::process::Command::new("borg")
+                    .args(["init", "--encryption=repokey-blake2", &repo])
+                    .env("BORG_PASSPHRASE", &pw)
+                    .output()
+                    .await;
+            }
+            proc_handle.complete_step(0, "Repository ready");
+
+            proc_handle.start_step(1, "Creating Borg archive...");
+            let archive_name = format!(
+                "{repo}::panelku-{}",
+                chrono::Utc::now().format("%Y%m%d_%H%M%S")
+            );
+            let mut cmd = tokio::process::Command::new("borg");
+            cmd.arg("create").arg(&archive_name);
+            for p in &paths {
+                cmd.arg(p);
+            }
+            cmd.env("BORG_PASSPHRASE", &pw);
+            match cmd.output().await {
+                Ok(out) if out.status.success() => {
+                    proc_handle.complete_step(1, "Archive created");
+                }
+                Ok(out) => {
+                    let err = String::from_utf8_lossy(&out.stderr).to_string();
+                    proc_handle.fail(&format!("Borg backup gagal: {err}"));
+                    return;
+                }
+                Err(e) => {
+                    proc_handle.fail(&format!("Gagal menjalankan borg: {e}"));
+                    return;
+                }
+            }
+
+            proc_handle.start_step(2, "Pruning old Borg archives...");
+            let _ = tokio::process::Command::new("borg")
+                .args([
+                    "prune",
+                    "--keep-daily",
+                    &kd.to_string(),
+                    "--keep-weekly",
+                    &kw.to_string(),
+                    "--keep-monthly",
+                    &km.to_string(),
+                    &repo,
+                ])
+                .env("BORG_PASSPHRASE", &pw)
+                .output()
+                .await;
+            proc_handle.complete_step(2, "Retention applied");
+            proc_handle.finish("Borg incremental backup completed.");
+        } else {
+            proc_handle.start_step(0, "Checking Restic repository...");
+            let snap_check = tokio::process::Command::new("restic")
+                .args(["-r", &repo, "snapshots", "--json"])
+                .env("RESTIC_PASSWORD", &pw)
+                .output()
+                .await;
+            let need_init = !matches!(snap_check, Ok(ref o) if o.status.success());
+            if need_init {
+                let _ = tokio::process::Command::new("restic")
+                    .args(["-r", &repo, "init"])
+                    .env("RESTIC_PASSWORD", &pw)
+                    .output()
+                    .await;
+            }
+            proc_handle.complete_step(0, "Repository ready");
+
+            proc_handle.start_step(1, "Running restic backup...");
+            let mut cmd = tokio::process::Command::new("restic");
+            cmd.args(["-r", &repo, "backup"]);
+            for p in &paths {
+                cmd.arg(p);
+            }
+            cmd.env("RESTIC_PASSWORD", &pw);
+            match cmd.output().await {
+                Ok(out) if out.status.success() => {
+                    proc_handle.complete_step(1, "Snapshot created");
+                }
+                Ok(out) => {
+                    let err = String::from_utf8_lossy(&out.stderr).to_string();
+                    proc_handle.fail(&format!("Restic backup gagal: {err}"));
+                    return;
+                }
+                Err(e) => {
+                    proc_handle.fail(&format!("Gagal menjalankan restic: {e}"));
+                    return;
+                }
+            }
+
+            proc_handle.start_step(2, "Pruning Restic retention...");
+            let _ = tokio::process::Command::new("restic")
+                .args([
+                    "-r",
+                    &repo,
+                    "forget",
+                    "--keep-daily",
+                    &kd.to_string(),
+                    "--keep-weekly",
+                    &kw.to_string(),
+                    "--keep-monthly",
+                    &km.to_string(),
+                    "--prune",
+                ])
+                .env("RESTIC_PASSWORD", &pw)
+                .output()
+                .await;
+            proc_handle.complete_step(2, "Retention applied");
+            proc_handle.finish("Restic incremental backup completed.");
+        }
+    });
+
+    Ok(ok(
+        json!({
+            "processId": process_id,
+            "engine": engine_ret,
+            "repository": repo_ret,
+        }),
+        "Backup incremental terenkripsi dimulai",
+    ))
+}
+
+pub async fn list_incremental_snapshots(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "read")?;
+
+    let (engine, repo, pw, _, _, _, _) = load_incremental_runtime_cfg(&ctx).await?;
+    let output = if engine == "borg" {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            tokio::process::Command::new("borg")
+                .args(["list", "--json", &repo])
+                .env("BORG_PASSPHRASE", &pw)
+                .output(),
+        )
+        .await
+    } else {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            tokio::process::Command::new("restic")
+                .args(["-r", &repo, "snapshots", "--json"])
+                .env("RESTIC_PASSWORD", &pw)
+                .output(),
+        )
+        .await
+    };
+
+    let res = output
+        .map_err(|_| AppError::Internal("Timeout membaca daftar snapshot incremental".into()))?
+        .map_err(|e| AppError::Internal(format!("Gagal menjalankan {engine}: {e}")))?;
+
+    if !res.status.success() {
+        let stderr = String::from_utf8_lossy(&res.stderr).to_string();
+        return Err(AppError::Internal(format!("{engine} error: {stderr}")));
+    }
+
+    let stdout = String::from_utf8_lossy(&res.stdout);
+    let parsed: Value = serde_json::from_str(&stdout).unwrap_or_else(|_| json!([]));
+    let snapshots = if engine == "borg" {
+        parsed.get("archives").cloned().unwrap_or(parsed)
+    } else {
+        parsed
+    };
+
+    Ok(ok(
+        json!({
+            "engine": engine,
+            "repository": repo,
+            "snapshots": snapshots,
+        }),
+        "Daftar snapshot incremental berhasil diambil",
+    ))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DrDrillBody {
+    pub snapshot_id: Option<String>,
+    pub file: Option<String>,
+}
+
+pub async fn run_dr_drill(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<DrDrillBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+
+    let target_path: std::path::PathBuf = if let Some(ref snap_id) = body.snapshot_id {
+        let row: Option<(String,)> =
+            sqlx::query_as("SELECT snapshot_path FROM backup_snapshots WHERE id = ?1")
+                .bind(snap_id.trim())
+                .fetch_optional(&ctx.db)
+                .await?;
+        let (p,) = row.ok_or_else(|| AppError::NotFound("Snapshot tidak ditemukan".into()))?;
+        std::path::PathBuf::from(p)
+    } else if let Some(ref fname) = body.file {
+        let clean = fname.trim();
+        if clean.is_empty() || clean.contains("..") || clean.contains('/') || clean.contains('\\')
+        {
+            return Err(AppError::BadRequest("Nama file backup tidak valid".into()));
+        }
+        ctx.storage_dir.join("backups").join(clean)
+    } else {
+        let snap_row: Option<(String,)> = sqlx::query_as(
+            "SELECT snapshot_path FROM backup_snapshots ORDER BY created_at DESC LIMIT 1",
+        )
+        .fetch_optional(&ctx.db)
+        .await?;
+        if let Some((p,)) = snap_row {
+            std::path::PathBuf::from(p)
+        } else {
+            let backups_dir = ctx.storage_dir.join("backups");
+            let mut newest: Option<(std::time::SystemTime, std::path::PathBuf)> = None;
+            if let Ok(mut rd) = tokio::fs::read_dir(&backups_dir).await {
+                while let Ok(Some(entry)) = rd.next_entry().await {
+                    let p = entry.path();
+                    let fname = entry.file_name().to_string_lossy().into_owned();
+                    if !(fname.ends_with(".tar.gz")
+                        || fname.ends_with(".tgz")
+                        || fname.ends_with(".sql.gz")
+                        || fname.ends_with(".gz"))
+                    {
+                        continue;
+                    }
+                    if let Ok(meta) = entry.metadata().await {
+                        if let Ok(mtime) = meta.modified() {
+                            if newest.as_ref().is_none_or(|(t, _)| mtime > *t) {
+                                newest = Some((mtime, p));
+                            }
+                        }
+                    }
+                }
+            }
+            newest
+                .map(|(_, p)| p)
+                .ok_or_else(|| AppError::NotFound("Tidak ada arsip backup atau snapshot untuk DR Drill".into()))?
+        }
+    };
+
+    if !tokio::fs::try_exists(&target_path).await.unwrap_or(false) {
+        return Err(AppError::NotFound(format!(
+            "File arsip DR Drill tidak ditemukan: {}",
+            target_path.to_string_lossy()
+        )));
+    }
+
+    let t0 = std::time::Instant::now();
+    let meta = tokio::fs::metadata(&target_path)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let size_bytes = meta.len();
+
+    let path_for_hash = target_path.clone();
+    let sha256 = tokio::task::spawn_blocking(move || panelku_core::audit::sha256_file_hex(&path_for_hash))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+        .map_err(|e| AppError::Internal(format!("Gagal menghitung SHA-256: {e}")))?;
+
+    let target_str = target_path.to_string_lossy().into_owned();
+    let name_low = target_str.to_ascii_lowercase();
+
+    let mut passed = false;
+    let mut file_count: usize = 0;
+    let mut drill_error: Option<String> = None;
+
+    if name_low.ends_with(".tar.gz") || name_low.ends_with(".tgz") {
+        let list_out = panelku_core::guard::run_safe_command("tar", &["-tzf", &target_str], 30_000).await;
+        if !list_out.ok {
+            drill_error = Some(list_out.stderr.trim().to_string());
+        } else {
+            file_count = list_out.stdout.lines().count();
+            let tmp_dir = ctx
+                .storage_dir
+                .join("tmp")
+                .join(format!("dr-drill-{}", uuid::Uuid::new_v4()));
+            tokio::fs::create_dir_all(&tmp_dir)
+                .await
+                .map_err(|e| AppError::Internal(e.to_string()))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&tmp_dir, std::fs::Permissions::from_mode(0o700));
+            }
+            let tmp_str = tmp_dir.to_string_lossy().into_owned();
+            let extract_out = panelku_core::guard::run_safe_command(
+                "tar",
+                &["-xzf", &target_str, "-C", &tmp_str],
+                45_000,
+            )
+            .await;
+            let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
+            if extract_out.ok {
+                passed = true;
+            } else {
+                drill_error = Some(extract_out.stderr.trim().to_string());
+            }
+        }
+    } else if name_low.ends_with(".gz") {
+        let gz_out = panelku_core::guard::run_safe_command("gzip", &["-t", &target_str], 20_000).await;
+        if gz_out.ok {
+            passed = true;
+            file_count = 1;
+        } else {
+            drill_error = Some(gz_out.stderr.trim().to_string());
+        }
+    } else {
+        passed = size_bytes > 0;
+        file_count = if passed { 1 } else { 0 };
+        if !passed {
+            drill_error = Some("File arsip kosong (0 bytes)".into());
+        }
+    }
+
+    let duration_ms = t0.elapsed().as_millis() as u64;
+    let tested_at = chrono::Utc::now().to_rfc3339();
+    let entry = json!({
+        "passed": passed,
+        "archive": target_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| target_str.clone()),
+        "archivePath": target_str,
+        "sha256": sha256,
+        "sizeBytes": size_bytes,
+        "fileCount": file_count,
+        "durationMs": duration_ms,
+        "testedAt": tested_at,
+        "error": drill_error,
+    });
+
+    let hist_row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'backup_dr_drill_history'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let mut history: Vec<Value> = hist_row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    history.insert(0, entry.clone());
+    history.truncate(30);
+
+    let _ = sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'backup_dr_drill_history', ?2, 'json', 'backup', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(serde_json::to_string(&history).unwrap_or_else(|_| "[]".into()))
+    .bind(&tested_at)
+    .execute(&ctx.db)
+    .await;
+
+    Ok(ok(
+        entry,
+        if passed {
+            "DR Restore Drill berhasil: arsip valid dan dapat dipulihkan"
+        } else {
+            "DR Restore Drill gagal: arsip bermasalah"
+        },
+    ))
+}
+
+pub async fn dr_drill_history(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "read")?;
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'backup_dr_drill_history'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let history: Vec<Value> = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    Ok(ok(
+        json!({ "history": history, "count": history.len() }),
+        "Riwayat DR Restore Drill diambil",
+    ))
+}

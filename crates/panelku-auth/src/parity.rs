@@ -975,3 +975,12 @@ pub async fn password_policy_history(
         .unwrap_or_default();
     Ok(ok(json!({ "history": history }), "Password policy history retrieved"))
 }
+
+pub async fn verify_audit_chain(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let report = panelku_core::audit::verify_audit_chain(&ctx.db).await?;
+    Ok(ok(report, "Verifikasi rantai SHA-256 audit log selesai"))
+}

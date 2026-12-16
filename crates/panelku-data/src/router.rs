@@ -169,4 +169,12 @@ where
             get(backup::get_remote_config).post(backup::save_remote_config),
         )
         .route("/api/backup/sync", post(backup::sync_remote))
+        .route(
+            "/api/backup/incremental/config",
+            get(backup::get_incremental_config).post(backup::save_incremental_config),
+        )
+        .route("/api/backup/incremental/run", post(backup::run_incremental_backup))
+        .route("/api/backup/incremental/snapshots", get(backup::list_incremental_snapshots))
+        .route("/api/backup/dr-drill", post(backup::run_dr_drill))
+        .route("/api/backup/dr-drill/history", get(backup::dr_drill_history))
 }

@@ -165,6 +165,14 @@ async fn security_headers(mut req: Request, next: Next) -> Response {
     req.extensions_mut().insert(CspNonce(nonce.clone()));
 
     let mut res = next.run(req).await;
+    let code = res.status().as_u16();
+    if (200..300).contains(&code) {
+        metrics::HTTP_2XX_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    } else if (400..500).contains(&code) {
+        metrics::HTTP_4XX_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    } else if code >= 500 {
+        metrics::HTTP_5XX_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     let headers = res.headers_mut();
     let csp = format!(
         "default-src 'self'; script-src 'self' 'nonce-{nonce}'; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none';"

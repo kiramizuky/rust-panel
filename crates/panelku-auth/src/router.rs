@@ -81,6 +81,7 @@ where
         .route("/api/system/audit", get(handlers::list_audit_logs))
         .route("/api/system/audit/logs", get(handlers::list_audit_logs))
         .route("/api/system/audit/stats", get(parity::audit_stats))
+        .route("/api/system/audit/verify-chain", get(parity::verify_audit_chain))
         .route(
             "/api/system/password-policy",
             get(parity::get_password_policy).put(parity::update_password_policy),

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::{
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Router,
 };
 use sqlx::SqlitePool;
@@ -79,6 +79,7 @@ where
         .route("/api/secops/contain", post(secops::execute_containment))
         .route("/api/secops/forensics/bundle", post(secops::create_forensic_bundle))
         .route("/api/secops/forensics/bundles", get(secops::list_forensic_bundles))
+        .route("/api/secops/compliance/cis", get(secops::cis_benchmark_report))
         // Firewall (UFW / nftables)
         .route("/api/firewall/status", get(firewall::get_status))
         .route("/api/firewall/toggle", post(firewall::toggle_firewall))
@@ -114,10 +115,14 @@ where
         .route("/api/cluster/k8s/summary", get(cluster::k8s_summary))
         .route("/api/cluster/pairing-token", post(cluster::create_pairing_token))
         .route("/api/cluster/exec", post(cluster::exec_cluster))
+        .route("/api/cluster/rolling-exec", post(cluster::rolling_exec))
         .route("/api/cluster/nodes/{id}", delete(cluster::remove_node))
+        .route("/api/cluster/nodes/{id}/tags", put(cluster::update_node_tags))
+        .route("/api/cluster/nodes/{id}/heartbeat", post(cluster::node_heartbeat))
         .route("/api/cluster/nodes/{id}/metrics", get(cluster::get_node_metrics))
         .route("/api/cluster/nodes/{id}/ping", post(cluster::ping_node))
         .route("/api/cluster/nodes/{id}/cert", post(cluster::issue_node_cert))
+        .route("/api/cluster/nodes/{id}/cert/rotate", post(cluster::rotate_node_cert))
         .route("/api/cluster/mtls", get(cluster::get_mtls_status))
         .route("/api/cluster/mtls/init", post(cluster::init_mtls_ca))
         // Cluster Agent API (X-API-Key / JWT)

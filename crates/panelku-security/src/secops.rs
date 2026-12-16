@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 use axum::{
     extract::{Query, State},
-    response::IntoResponse,
+    http::{header, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
     Json,
 };
 use chrono::Utc;
@@ -1271,4 +1272,328 @@ pub async fn list_forensic_bundles(
         json!({ "bundles": bundles, "count": bundles.len() }),
         "Daftar bundle forensik berhasil diambil",
     ))
+}
+
+#[derive(Deserialize)]
+pub struct CisQuery {
+    pub format: Option<String>,
+}
+
+fn cis_check_entry(
+    id: &str,
+    title: &str,
+    section: &str,
+    passed: bool,
+    detail: impl Into<String>,
+    remediation: &str,
+) -> Value {
+    json!({
+        "id": id,
+        "title": title,
+        "section": section,
+        "status": if passed { "PASS" } else { "FAIL" },
+        "passed": passed,
+        "detail": detail.into(),
+        "remediation": remediation,
+    })
+}
+
+pub async fn cis_benchmark_report(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    Query(q): Query<CisQuery>,
+) -> Result<Response, AppError> {
+    user.require_permission("vulnerabilities", "read")?;
+
+    let mut checks = Vec::new();
+
+    // CIS-1.1 /etc/passwd permissions <= 0644
+    #[cfg(unix)]
+    let (passwd_ok, passwd_detail) = {
+        use std::os::unix::fs::PermissionsExt;
+        match tokio::fs::metadata("/etc/passwd").await {
+            Ok(m) => {
+                let mode = m.permissions().mode() & 0o777;
+                ((mode & 0o133) == 0, format!("mode={mode:04o}"))
+            }
+            Err(_) => (false, "/etc/passwd not readable".into()),
+        }
+    };
+    #[cfg(not(unix))]
+    let (passwd_ok, passwd_detail) = (false, "Non-Unix host".to_string());
+    checks.push(cis_check_entry(
+        "CIS-1.1",
+        "Ensure permissions on /etc/passwd are configured",
+        "Initial Setup / File Permissions",
+        passwd_ok,
+        passwd_detail,
+        "chmod 0644 /etc/passwd",
+    ));
+
+    // CIS-1.2 /etc/shadow permissions <= 0640
+    #[cfg(unix)]
+    let (shadow_ok, shadow_detail) = {
+        use std::os::unix::fs::PermissionsExt;
+        match tokio::fs::metadata("/etc/shadow").await {
+            Ok(m) => {
+                let mode = m.permissions().mode() & 0o777;
+                ((mode & 0o137) == 0, format!("mode={mode:04o}"))
+            }
+            Err(_) => (false, "/etc/shadow not readable".into()),
+        }
+    };
+    #[cfg(not(unix))]
+    let (shadow_ok, shadow_detail) = (false, "Non-Unix host".to_string());
+    checks.push(cis_check_entry(
+        "CIS-1.2",
+        "Ensure permissions on /etc/shadow are configured",
+        "Initial Setup / File Permissions",
+        shadow_ok,
+        shadow_detail,
+        "chmod 0640 /etc/shadow",
+    ));
+
+    let sshd_cfg = tokio::fs::read_to_string("/etc/ssh/sshd_config")
+        .await
+        .unwrap_or_default();
+    let ssh_active_lines: Vec<String> = sshd_cfg
+        .lines()
+        .map(|l| l.trim().to_ascii_lowercase())
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+
+    // CIS-2.1 SSH PermitRootLogin disabled
+    let permit_root_disabled = ssh_active_lines
+        .iter()
+        .any(|l| l.starts_with("permitrootlogin") && (l.contains("no") || l.contains("prohibit-password")));
+    checks.push(cis_check_entry(
+        "CIS-2.1",
+        "Ensure SSH root login is restricted",
+        "Services / SSH Server",
+        permit_root_disabled,
+        if permit_root_disabled { "PermitRootLogin restricted" } else { "PermitRootLogin not restricted in sshd_config" },
+        "Set PermitRootLogin no in /etc/ssh/sshd_config",
+    ));
+
+    // CIS-2.2 SSH PasswordAuthentication no
+    let ssh_pass_no = ssh_active_lines
+        .iter()
+        .any(|l| l.starts_with("passwordauthentication") && l.contains("no"));
+    checks.push(cis_check_entry(
+        "CIS-2.2",
+        "Ensure SSH PasswordAuthentication is disabled",
+        "Services / SSH Server",
+        ssh_pass_no,
+        if ssh_pass_no { "PasswordAuthentication no" } else { "PasswordAuthentication still enabled or default" },
+        "Set PasswordAuthentication no in /etc/ssh/sshd_config",
+    ));
+
+    // CIS-3.1 Host firewall active
+    let fw_ufw = run_safe_command("ufw", &["status"], 2000).await;
+    let fw_fwd = run_safe_command("firewall-cmd", &["--state"], 2000).await;
+    let (_u, nft_up, _) = distro::service_is_active("nftables").await;
+    let fw_active = (fw_ufw.ok && fw_ufw.stdout.contains("Status: active")) || fw_fwd.ok || nft_up;
+    checks.push(cis_check_entry(
+        "CIS-3.1",
+        "Ensure a host-based firewall is active",
+        "Network Configuration",
+        fw_active,
+        if fw_active { "Host firewall active" } else { "No active firewall (ufw/firewalld/nftables)" },
+        "Aktifkan UFW, firewalld, atau nftables melalui modul Firewall",
+    ));
+
+    // CIS-3.2 Kernel ICMP accept_redirects = 0
+    let redir_val = tokio::fs::read_to_string("/proc/sys/net/ipv4/conf/all/accept_redirects")
+        .await
+        .unwrap_or_default();
+    let redir_ok = redir_val.trim() == "0";
+    checks.push(cis_check_entry(
+        "CIS-3.2",
+        "Ensure ICMP redirects are not accepted",
+        "Network Parameters",
+        redir_ok,
+        format!("net.ipv4.conf.all.accept_redirects={}", redir_val.trim()),
+        "sysctl -w net.ipv4.conf.all.accept_redirects=0",
+    ));
+
+    // CIS-4.1 auditd service active
+    let (_au, auditd_active, _) = distro::service_is_active("auditd").await;
+    checks.push(cis_check_entry(
+        "CIS-4.1",
+        "Ensure auditd service is enabled and running",
+        "Logging and Auditing",
+        auditd_active,
+        if auditd_active { "auditd active" } else { "auditd inactive/not installed" },
+        "Install dan aktifkan auditd",
+    ));
+
+    // CIS-4.2 FIM baseline configured
+    let fim_row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'fim_baseline'")
+            .fetch_optional(&ctx.db)
+            .await
+            .ok()
+            .flatten();
+    let fim_ok = fim_row.and_then(|(v,)| v).is_some_and(|s| s.len() > 2);
+    checks.push(cis_check_entry(
+        "CIS-4.2",
+        "Ensure filesystem integrity baseline (FIM) is configured",
+        "Logging and Auditing",
+        fim_ok,
+        if fim_ok { "SHA-256 FIM baseline active" } else { "FIM baseline not initialized" },
+        "POST /api/fim/baseline",
+    ));
+
+    // CIS-5.1 Unattended security upgrades
+    let auto_upg_ok = tokio::fs::try_exists("/etc/apt/apt.conf.d/20auto-upgrades")
+        .await
+        .unwrap_or(false)
+        || tokio::fs::try_exists("/etc/dnf/automatic.conf")
+            .await
+            .unwrap_or(false);
+    checks.push(cis_check_entry(
+        "CIS-5.1",
+        "Ensure automatic security updates are configured",
+        "System Maintenance",
+        auto_upg_ok,
+        if auto_upg_ok { "Auto-upgrade configuration detected" } else { "No unattended-upgrades / dnf-automatic config" },
+        "Konfigurasikan unattended-upgrades atau dnf-automatic",
+    ));
+
+    // CIS-5.2 Ensure password fields are not empty in /etc/shadow
+    let shadow_content = tokio::fs::read_to_string("/etc/shadow")
+        .await
+        .unwrap_or_default();
+    let empty_pw_accounts: Vec<&str> = shadow_content
+        .lines()
+        .filter_map(|line| {
+            let mut cols = line.split(':');
+            let acct = cols.next()?;
+            let pw = cols.next()?;
+            if pw.is_empty() { Some(acct) } else { None }
+        })
+        .collect();
+    let no_empty_pw = !shadow_content.is_empty() && empty_pw_accounts.is_empty();
+    checks.push(cis_check_entry(
+        "CIS-5.2",
+        "Ensure password fields in /etc/shadow are not empty",
+        "Access Control",
+        no_empty_pw,
+        if shadow_content.is_empty() {
+            "Unable to inspect /etc/shadow".into()
+        } else if empty_pw_accounts.is_empty() {
+            "0 accounts with empty password".into()
+        } else {
+            format!("Empty password accounts: {}", empty_pw_accounts.join(", "))
+        },
+        "passwd -l <username>",
+    ));
+
+    let total = checks.len();
+    let passed = checks
+        .iter()
+        .filter(|c| c.get("passed").and_then(|v| v.as_bool()) == Some(true))
+        .count();
+    let failed = total.saturating_sub(passed);
+    let score = if total > 0 {
+        ((passed as f64 / total as f64) * 100.0).round() as u64
+    } else {
+        0
+    };
+
+    let fmt = q
+        .format
+        .as_deref()
+        .unwrap_or("json")
+        .trim()
+        .to_lowercase();
+
+    if fmt == "markdown" || fmt == "md" {
+        let mut md = format!(
+            "# PanelKu CIS Linux Benchmark Compliance Report\n\n\
+             - **Generated**: {}\n\
+             - **Compliance Score**: **{}%** ({}/{} Passed)\n\n\
+             | Control | Status | Section | Title | Detail | Remediation |\n\
+             | :--- | :---: | :--- | :--- | :--- | :--- |\n",
+            Utc::now().to_rfc3339(),
+            score,
+            passed,
+            total
+        );
+        for c in &checks {
+            md.push_str(&format!(
+                "| {} | {} | {} | {} | {} | `{}` |\n",
+                c["id"].as_str().unwrap_or(""),
+                c["status"].as_str().unwrap_or(""),
+                c["section"].as_str().unwrap_or(""),
+                c["title"].as_str().unwrap_or(""),
+                c["detail"].as_str().unwrap_or(""),
+                c["remediation"].as_str().unwrap_or(""),
+            ));
+        }
+        let mut res = (StatusCode::OK, md).into_response();
+        res.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/markdown; charset=utf-8"),
+        );
+        return Ok(res);
+    }
+
+    if fmt == "sarif" {
+        let rules: Vec<Value> = checks
+            .iter()
+            .map(|c| {
+                json!({
+                    "id": c["id"],
+                    "name": c["title"],
+                    "shortDescription": { "text": c["title"] },
+                    "help": { "text": c["remediation"] },
+                })
+            })
+            .collect();
+        let results: Vec<Value> = checks
+            .iter()
+            .filter(|c| c["passed"].as_bool() == Some(false))
+            .map(|c| {
+                json!({
+                    "ruleId": c["id"],
+                    "level": "warning",
+                    "message": { "text": format!("{}: {}", c["title"].as_str().unwrap_or(""), c["detail"].as_str().unwrap_or("")) },
+                    "locations": [{
+                        "physicalLocation": {
+                            "artifactLocation": { "uri": "/etc/cis-benchmark" }
+                        }
+                    }]
+                })
+            })
+            .collect();
+        let sarif = json!({
+            "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+            "version": "2.1.0",
+            "runs": [{
+                "tool": {
+                    "driver": {
+                        "name": "PanelKu-CIS-Benchmark",
+                        "version": env!("CARGO_PKG_VERSION"),
+                        "rules": rules,
+                    }
+                },
+                "results": results,
+            }]
+        });
+        return Ok((StatusCode::OK, Json(sarif)).into_response());
+    }
+
+    Ok(ok(
+        json!({
+            "generatedAt": Utc::now().to_rfc3339(),
+            "score": score,
+            "passed": passed,
+            "failed": failed,
+            "total": total,
+            "checks": checks,
+        }),
+        "Laporan kepatuhan CIS Linux Benchmark dihasilkan",
+    )
+    .into_response())
 }
