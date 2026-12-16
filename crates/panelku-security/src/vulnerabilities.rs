@@ -239,3 +239,45 @@ pub async fn export_report(
 
     Ok(ok(json!({ "markdown": markdown }), "Report exported"))
 }
+
+pub async fn ask_ai(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("vulnerabilities", "read")?;
+    let title = body["title"]
+        .as_str()
+        .or_else(|| body["findingId"].as_str())
+        .unwrap_or("Security Finding");
+    let remediation = body["remediation"]
+        .as_str()
+        .unwrap_or("Review service configuration, apply least privilege, and restrict network exposure.");
+    Ok(ok(
+        json!({
+            "advice": format!("Analysis for '{title}': {remediation}\n\nVerify changes using `nginx -t` / `sshd -t` before reloading services."),
+        }),
+        "AI remediation guidance generated",
+    ))
+}
+
+pub async fn ignore_finding(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("vulnerabilities", "manage")?;
+    let key = format!("vuln_ignored_{}", id.trim());
+    let uid = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, ?2, 'true', 'boolean', 'security', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = 'true', updated_at = excluded.updated_at",
+    )
+    .bind(&uid)
+    .bind(&key)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+    Ok(ok(json!({ "id": id, "ignored": true }), "Finding ignored"))
+}

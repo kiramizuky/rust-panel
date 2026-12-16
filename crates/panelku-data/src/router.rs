@@ -102,6 +102,7 @@ where
         .route("/api/mongodb/backup", post(mongodb::dump_database))
         // Redis
         .route("/api/redis/status", get(redis::get_status))
+        .route("/api/redis/install", post(redis::install_redis))
         .route("/api/redis/service", post(redis::service_action))
         .route("/api/redis/info", get(redis::get_info))
         .route("/api/redis/config", get(redis::get_config))
@@ -122,8 +123,14 @@ where
         // Backup & Remote Sync (S3 / Rclone)
         .route(
             "/api/backup",
-            get(backup::list_snapshots).post(backup::create_snapshot),
+            get(backup::list_local_backups)
+                .post(backup::create_local_backup)
+                .delete(backup::delete_local_backup),
         )
+        .route("/api/backup/restore", post(backup::restore_local_backup))
+        .route("/api/backup/queue/metrics", get(backup::queue_metrics))
+        .route("/api/backup/queue/{id}", get(backup::get_queue_job))
+        .route("/api/backup/jobs/{id}/run", post(backup::run_backup_job))
         .route("/api/backup/s3", get(backup::get_s3_config).post(backup::save_s3_config))
         .route("/api/backup/s3/backups", get(backup::list_snapshots))
         .route("/api/backup/s3/test", post(backup::test_remote))

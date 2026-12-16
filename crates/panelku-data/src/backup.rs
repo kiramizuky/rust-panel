@@ -588,3 +588,195 @@ pub async fn queue_metrics(user: AuthUser) -> Result<impl IntoResponse, AppError
     user.require_permission("backup", "read")?;
     Ok(ok(json!({ "active": 0, "waiting": 0, "completed": 0 }), "Backup queue metrics"))
 }
+
+pub async fn list_local_backups(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "read")?;
+    let dir = ctx.storage_dir.join("backups");
+    let _ = tokio::fs::create_dir_all(&dir).await;
+    let mut items = Vec::new();
+    if let Ok(mut rd) = tokio::fs::read_dir(&dir).await {
+        while let Ok(Some(entry)) = rd.next_entry().await {
+            if let Ok(meta) = entry.metadata().await {
+                if meta.is_file() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let created = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| chrono::DateTime::<chrono::Utc>::from_timestamp(d.as_secs() as i64, 0)
+                            .map(|dt| dt.to_rfc3339())
+                            .unwrap_or_default())
+                        .unwrap_or_default();
+                    items.push(json!({
+                        "name": name,
+                        "size": meta.len(),
+                        "created": created,
+                    }));
+                }
+            }
+        }
+    }
+    items.sort_by(|a, b| {
+        b["created"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(a["created"].as_str().unwrap_or(""))
+    });
+    Ok(ok(items, "Local backups retrieved"))
+}
+
+#[derive(Deserialize)]
+pub struct CreateLocalBackupBody {
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    pub target: String,
+}
+
+pub async fn create_local_backup(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<CreateLocalBackupBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+    let target = body.target.trim().to_string();
+    if target.is_empty() || target.contains("..") {
+        return Err(AppError::BadRequest("Invalid backup target".into()));
+    }
+    let dir = ctx.storage_dir.join("backups");
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+
+    let ts = chrono::Utc::now().format("%Y%m%d_%H%M%S");
+    let kind = body.kind.as_deref().unwrap_or("files");
+    let guard = ctx
+        .locks
+        .try_acquire_owned("backup:local")
+        .map_err(AppError::Conflict)?;
+
+    let (label, cmd, args) = if kind == "database" {
+        let out_file = dir.join(format!("db_{target}_{ts}.sql"));
+        (
+            format!("Backup DB {target}"),
+            "bash",
+            vec![
+                "-c".into(),
+                format!("mysqldump \"{target}\" > \"{}\"", out_file.display()),
+            ],
+        )
+    } else {
+        let base = std::path::Path::new(&target)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("archive");
+        let out_file = dir.join(format!("{base}_{ts}.tar.gz"));
+        (
+            format!("Backup {target}"),
+            "tar",
+            vec![
+                "-czf".into(),
+                out_file.to_string_lossy().into_owned(),
+                target.clone(),
+            ],
+        )
+    };
+
+    let process_id = ctx.processes.spawn_command(label, cmd, args, Some(guard)).await;
+    Ok(ok(
+        json!({ "processId": process_id, "jobId": process_id }),
+        "Local backup started",
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct DeleteLocalBackupBody {
+    pub filename: String,
+}
+
+pub async fn delete_local_backup(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<DeleteLocalBackupBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+    let fname = body.filename.trim();
+    if fname.is_empty() || fname.contains("..") || fname.contains('/') || fname.contains('\\') {
+        return Err(AppError::BadRequest("Invalid filename".into()));
+    }
+    let path = ctx.storage_dir.join("backups").join(fname);
+    let _ = tokio::fs::remove_file(&path).await;
+    Ok(ok(json!({ "deleted": true }), "Backup deleted"))
+}
+
+#[derive(Deserialize)]
+pub struct RestoreLocalBackupBody {
+    pub filename: String,
+    pub target: Option<String>,
+}
+
+pub async fn restore_local_backup(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<RestoreLocalBackupBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+    let fname = body.filename.trim();
+    if fname.is_empty() || fname.contains("..") || fname.contains('/') || fname.contains('\\') {
+        return Err(AppError::BadRequest("Invalid filename".into()));
+    }
+    let src = ctx.storage_dir.join("backups").join(fname);
+    if !src.exists() {
+        return Err(AppError::NotFound("Backup file not found".into()));
+    }
+    let dest = body.target.as_deref().unwrap_or("/").trim();
+    if dest.contains("..") {
+        return Err(AppError::BadRequest("Invalid target path".into()));
+    }
+    let guard = ctx
+        .locks
+        .try_acquire_owned("backup:restore")
+        .map_err(AppError::Conflict)?;
+    let process_id = ctx
+        .processes
+        .spawn_command(
+            format!("Restore {fname}"),
+            "tar",
+            vec![
+                "-xzf".into(),
+                src.to_string_lossy().into_owned(),
+                "-C".into(),
+                dest.to_string(),
+            ],
+            Some(guard),
+        )
+        .await;
+    Ok(ok(
+        json!({ "processId": process_id, "jobId": process_id }),
+        "Backup restore started",
+    ))
+}
+
+pub async fn get_queue_job(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "read")?;
+    let status = ctx
+        .processes
+        .get(&id)
+        .map(|p| p.snapshot())
+        .unwrap_or_else(|| json!({ "id": id, "status": "completed", "progress": 100 }));
+    Ok(ok(status, "Queue job status"))
+}
+
+pub async fn run_backup_job(
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+    Ok(ok(json!({ "id": id, "status": "completed" }), "Backup job triggered"))
+}

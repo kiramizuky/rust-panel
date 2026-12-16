@@ -9,7 +9,43 @@ const RedisPage = {
   async init() {
     await LP.init();
     if (!LP.state.accessToken) return;
+    document.getElementById('btnInstallRedis')?.addEventListener('click', () => this.installRedis());
+    document.getElementById('btnStartRedis')?.addEventListener('click', () => this.startRedis());
     this.refresh();
+  },
+
+  async installRedis() {
+    const btn = document.getElementById('btnInstallRedis');
+    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Installing...'; }
+    try {
+      const res = await LP.post('/redis/install', {});
+      if (res?.success) {
+        if (res.data?.processId && LP.ProcessModal) {
+          LP.ProcessModal.open(res.data.processId, { title: 'Installing Redis Server', onComplete: () => this.refresh() });
+        }
+        LP.toast('Redis installation started', 'success');
+      } else {
+        LP.toast(res?.message || 'Failed to install Redis', 'error');
+      }
+    } catch {
+      LP.toast('Error installing Redis', 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-download me-1"></i> Install Redis'; }
+    }
+  },
+
+  async startRedis() {
+    try {
+      const res = await LP.post('/redis/service', { action: 'start' });
+      if (res?.success) {
+        LP.toast('Redis started', 'success');
+        this.refresh();
+      } else {
+        LP.toast(res?.message || 'Failed to start Redis', 'error');
+      }
+    } catch {
+      LP.toast('Error starting Redis', 'error');
+    }
   },
 
   async refresh() {
@@ -41,6 +77,10 @@ const RedisPage = {
 
         if (!d.connected) {
           if (banner) banner.style.display = 'block';
+          const btnInstall = document.getElementById('btnInstallRedis');
+          const btnStart = document.getElementById('btnStartRedis');
+          if (btnInstall) btnInstall.style.display = d.installed ? 'none' : 'inline-flex';
+          if (btnStart) btnStart.style.display = d.installed ? 'inline-flex' : 'none';
           return;
         }
         if (banner) banner.style.display = 'none';

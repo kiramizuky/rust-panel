@@ -331,7 +331,7 @@ const AnalyticsPage = {
             backgroundColor: 'rgba(16,185,129,0.1)',
             fill: true,
             tension: 0.3,
-            pointRadius: series.length < 5 ? 3 : 0,
+            pointRadius: rxData.length < 5 ? 3 : 0,
             borderWidth: 2,
           },
           {
@@ -341,7 +341,7 @@ const AnalyticsPage = {
             backgroundColor: 'rgba(59,130,246,0.1)',
             fill: true,
             tension: 0.3,
-            pointRadius: series.length < 5 ? 3 : 0,
+            pointRadius: txData.length < 5 ? 3 : 0,
             borderWidth: 2,
           },
         ],

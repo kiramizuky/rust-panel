@@ -53,6 +53,11 @@ where
             "/api/vulnerabilities/remediate/{id}",
             post(vulnerabilities::remediate_by_path),
         )
+        .route("/api/vulnerabilities/ask-ai", post(vulnerabilities::ask_ai))
+        .route(
+            "/api/vulnerabilities/ignore/{id}",
+            post(vulnerabilities::ignore_finding),
+        )
         // Baseline Hardening Profiles
         .route("/api/hardening/profiles", get(hardening::list_profiles))
         .route("/api/hardening/preview", post(hardening::preview_diff))

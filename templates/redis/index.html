@@ -81,13 +81,23 @@
 <!-- Not Connected Banner -->
 <div id="rdNotConnectedBanner" style="display:none;" class="mb-4">
   <div class="alert" style="background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.2);border-radius:12px;padding:16px 20px;color:#f59e0b;">
-    <div class="d-flex align-items-start gap-3">
-      <i class="bi bi-exclamation-triangle-fill" style="font-size:20px;flex-shrink:0;margin-top:2px;"></i>
-      <div>
-        <strong>Redis is not connected.</strong>
-        <p style="margin:6px 0 0 0;font-size:13px;color:var(--text-muted);">
-          Ensure Redis server is running on <code id="rdConnTarget">localhost:6379</code>.
-        </p>
+    <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
+      <div class="d-flex align-items-start gap-3">
+        <i class="bi bi-exclamation-triangle-fill" style="font-size:20px;flex-shrink:0;margin-top:2px;"></i>
+        <div>
+          <strong>Redis is not connected.</strong>
+          <p style="margin:6px 0 0 0;font-size:13px;color:var(--text-muted);">
+            Ensure Redis server is running on <code id="rdConnTarget">localhost:6379</code> or install Redis Server.
+          </p>
+        </div>
+      </div>
+      <div class="d-flex gap-2">
+        <button id="btnInstallRedis" class="btn-lp btn-lp-primary btn-lp-sm" type="button">
+          <i class="bi bi-download me-1"></i> Install Redis
+        </button>
+        <button id="btnStartRedis" class="btn-lp btn-lp-ghost btn-lp-sm" type="button" style="display:none;">
+          <i class="bi bi-play-fill me-1"></i> Start Redis
+        </button>
       </div>
     </div>
   </div>

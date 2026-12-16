@@ -104,52 +104,62 @@ pub async fn list_databases(
     Query(q): Query<DbEngineQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "read")?;
-    let engine = normalize_engine(q.engine.as_deref())?;
 
-    let dbs: Vec<String> = match engine {
-        "mysql" => {
-            let out = run_safe_command("mysql", &["-N", "-e", "SHOW DATABASES;"], 10_000).await;
-            if !out.ok {
-                return Err(AppError::Internal(format!(
-                    "Gagal mengambil daftar database MySQL: {}",
-                    out.stderr
-                )));
-            }
-            out.stdout
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect()
+    let fetch_mysql = async || -> Vec<String> {
+        let out = run_safe_command("mysql", &["-N", "-e", "SHOW DATABASES;"], 8_000).await;
+        if !out.ok {
+            return Vec::new();
         }
-        "postgres" => {
-            let out = run_safe_command(
-                "psql",
-                &[
-                    "-U",
-                    "postgres",
-                    "-Atc",
-                    "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname;",
-                ],
-                10_000,
-            )
-            .await;
-            if !out.ok {
-                return Err(AppError::Internal(format!(
-                    "Gagal mengambil daftar database PostgreSQL: {}",
-                    out.stderr
-                )));
-            }
-            out.stdout
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect()
-        }
-        _ => Vec::new(),
+        out.stdout
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect()
     };
 
+    let fetch_pg = async || -> Vec<String> {
+        let out = run_safe_command(
+            "psql",
+            &[
+                "-U",
+                "postgres",
+                "-Atc",
+                "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname;",
+            ],
+            8_000,
+        )
+        .await;
+        if !out.ok {
+            return Vec::new();
+        }
+        out.stdout
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect()
+    };
+
+    if let Some(ref eng) = q.engine {
+        let engine = normalize_engine(Some(eng))?;
+        let dbs = match engine {
+            "mysql" => fetch_mysql().await,
+            "postgres" => fetch_pg().await,
+            _ => Vec::new(),
+        };
+        return Ok(ok(
+            json!({ "engine": engine, "databases": dbs }),
+            "Daftar database berhasil diambil",
+        ));
+    }
+
+    let (mysql_dbs, pg_dbs) = tokio::join!(fetch_mysql(), fetch_pg());
     Ok(ok(
-        json!({ "engine": engine, "databases": dbs }),
+        json!({
+            "mysql": mysql_dbs,
+            "postgres": pg_dbs,
+            "sqlite": Vec::<String>::new(),
+            "databases": mysql_dbs,
+        }),
         "Daftar database berhasil diambil",
     ))
 }

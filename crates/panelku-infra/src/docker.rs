@@ -425,7 +425,8 @@ pub struct ContainerResourcesBody {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppStoreInstallBody {
-    pub id: String,
+    pub id: Option<String>,
+    pub template_id: Option<String>,
     pub project_name: Option<String>,
 }
 
@@ -487,16 +488,60 @@ pub async fn update_container_resources(
 
 pub async fn list_appstore(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("docker", "read")?;
-    Ok(ok(
+    let catalog = vec![
         json!({
-            "apps": [
-                { "id": "portainer", "name": "Portainer CE", "image": "portainer/portainer-ce:latest", "port": 9443, "category": "management" },
-                { "id": "uptime-kuma", "name": "Uptime Kuma", "image": "louislam/uptime-kuma:1", "port": 3001, "category": "monitoring" },
-                { "id": "gitea", "name": "Gitea", "image": "gitea/gitea:latest", "port": 3000, "category": "devtools" },
-                { "id": "minio", "name": "MinIO S3", "image": "minio/minio:latest", "port": 9001, "category": "storage" },
-                { "id": "vaultwarden", "name": "Vaultwarden", "image": "vaultwarden/server:latest", "port": 8080, "category": "security" }
-            ]
+            "id": "portainer",
+            "name": "Portainer CE",
+            "category": "management",
+            "description": "Lightweight Docker management UI for containers, images, networks, and volumes.",
+            "icon": "bi-box-seam",
+            "color": "#13bef9",
+            "defaultPort": 9443,
+            "fields": [{ "name": "port", "label": "Web Port", "default": "9443" }]
         }),
+        json!({
+            "id": "uptime-kuma",
+            "name": "Uptime Kuma",
+            "category": "monitoring",
+            "description": "Self-hosted monitoring tool with notifications for HTTP(s), TCP, DNS, and Docker.",
+            "icon": "bi-activity",
+            "color": "#5cdd8b",
+            "defaultPort": 3001,
+            "fields": [{ "name": "port", "label": "Web Port", "default": "3001" }]
+        }),
+        json!({
+            "id": "gitea",
+            "name": "Gitea",
+            "category": "devtools",
+            "description": "Painless self-hosted Git service with issues, pull requests, and CI/CD.",
+            "icon": "bi-git",
+            "color": "#609926",
+            "defaultPort": 3000,
+            "fields": [{ "name": "port", "label": "HTTP Port", "default": "3000" }]
+        }),
+        json!({
+            "id": "minio",
+            "name": "MinIO S3",
+            "category": "storage",
+            "description": "High-performance S3-compatible object storage for backups and media.",
+            "icon": "bi-hdd-network",
+            "color": "#c72c48",
+            "defaultPort": 9001,
+            "fields": [{ "name": "port", "label": "Console Port", "default": "9001" }]
+        }),
+        json!({
+            "id": "vaultwarden",
+            "name": "Vaultwarden",
+            "category": "security",
+            "description": "Unofficial Bitwarden-compatible password manager server written in Rust.",
+            "icon": "bi-shield-lock",
+            "color": "#175ddc",
+            "defaultPort": 8080,
+            "fields": [{ "name": "port", "label": "Web Port", "default": "8080" }]
+        }),
+    ];
+    Ok(ok(
+        json!({ "catalog": catalog, "apps": catalog }),
         "Docker App Store catalog retrieved",
     ))
 }
@@ -507,7 +552,12 @@ pub async fn install_appstore(
     axum::Json(body): axum::Json<AppStoreInstallBody>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("docker", "execute")?;
-    let (image, port) = match body.id.as_str() {
+    let tpl_id = body
+        .template_id
+        .as_deref()
+        .or(body.id.as_deref())
+        .unwrap_or("");
+    let (image, port) = match tpl_id {
         "portainer" => ("portainer/portainer-ce:latest", 9443),
         "uptime-kuma" => ("louislam/uptime-kuma:1", 3001),
         "gitea" => ("gitea/gitea:latest", 3000),
@@ -515,7 +565,7 @@ pub async fn install_appstore(
         "vaultwarden" => ("vaultwarden/server:latest", 8080),
         _ => return Err(AppError::NotFound("App not found in store".into())),
     };
-    let project = body.project_name.unwrap_or_else(|| body.id.clone());
+    let project = body.project_name.unwrap_or_else(|| tpl_id.to_string());
     let yaml = format!(
         "services:\n  {project}:\n    image: {image}\n    restart: unless-stopped\n    ports:\n      - \"{port}:{port}\"\n"
     );

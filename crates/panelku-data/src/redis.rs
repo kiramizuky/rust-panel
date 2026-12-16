@@ -90,18 +90,46 @@ pub async fn service_action(
     ))
 }
 
+pub async fn install_redis(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("redis", "manage")?;
+    let guard = ctx
+        .locks
+        .try_acquire_owned("redis:install")
+        .map_err(AppError::Conflict)?;
+    let process_id = ctx
+        .processes
+        .spawn_command(
+            "Install Redis Server",
+            "bash",
+            vec![
+                "-c".into(),
+                "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y redis-server && systemctl enable --now redis-server".into(),
+            ],
+            Some(guard),
+        )
+        .await;
+    Ok(ok(json!({ "processId": process_id }), "Redis installation started"))
+}
+
 pub async fn get_info(
     user: AuthUser,
     State(_ctx): State<DataCtx>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("redis", "read")?;
 
+    let installed = run_safe_command("which", &["redis-server"], 3000).await.ok;
     let out = run_safe_command("redis-cli", &["INFO"], 5000).await;
     if !out.ok {
-        return Err(AppError::Internal(format!(
-            "Gagal mengambil info Redis: {}",
-            out.stderr
-        )));
+        return Ok(ok(
+            json!({
+                "connected": false,
+                "installed": installed,
+            }),
+            "Redis tidak terhubung",
+        ));
     }
 
     let mut parsed = serde_json::Map::new();
@@ -115,8 +143,34 @@ pub async fn get_info(
         }
     }
 
+    let get_s = |k: &str| parsed.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let hits: f64 = get_s("keyspace_hits").parse().unwrap_or(0.0);
+    let misses: f64 = get_s("keyspace_misses").parse().unwrap_or(0.0);
+    let hit_ratio = if hits + misses > 0.0 {
+        format!("{:.1}", (hits / (hits + misses)) * 100.0)
+    } else {
+        "0".to_string()
+    };
+
     Ok(ok(
-        json!({ "info": parsed }),
+        json!({
+            "connected": true,
+            "installed": installed,
+            "version": get_s("redis_version"),
+            "usedMemoryHuman": get_s("used_memory_human"),
+            "connectedClients": get_s("connected_clients"),
+            "instantaneousOpsPerSec": get_s("instantaneous_ops_per_sec"),
+            "hitRatio": hit_ratio,
+            "uptimeInSeconds": get_s("uptime_in_seconds").parse::<u64>().unwrap_or(0),
+            "role": get_s("role"),
+            "connectedSlaves": get_s("connected_slaves"),
+            "serverInfo": {
+                "mode": get_s("redis_mode"),
+                "tcpPort": get_s("tcp_port"),
+                "os": get_s("os"),
+            },
+            "info": parsed,
+        }),
         "Informasi Redis berhasil diambil",
     ))
 }
