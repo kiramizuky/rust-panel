@@ -67,6 +67,7 @@ where
         .route("/api/analytics/metrics/history", get(advanced::analytics_overview))
         .route("/api/analytics/metrics/realtime", get(advanced::analytics_overview))
         .route("/api/tasks", get(advanced::list_tasks))
+        .route("/api/tasks/metrics", get(advanced::list_tasks))
         .route("/api/tasks/{id}", get(advanced::get_task))
         .route("/api/ai/status", get(advanced::ai_status))
         .route("/api/ai/chat", post(advanced::ai_chat))

@@ -44,6 +44,8 @@ where
         .route("/api/filemanager/upload", post(filemanager::upload))
         // Dashboard & Monitor
         .route("/api/dashboard", get(monitor::get_dashboard))
+        .route("/api/dashboard/info", get(monitor::get_dashboard))
+        .route("/api/dashboard/metrics", get(monitor::get_stats))
         .route("/api/monitor", get(monitor::get_stats))
         .route("/api/monitor/stats", get(monitor::get_stats))
         .route("/api/monitor/system", get(monitor::get_stats))
