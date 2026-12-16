@@ -71,7 +71,12 @@ where
         {
             let token = auth_header
                 .strip_prefix("Bearer ")
-                .ok_or_else(|| AppError::Unauthorized("Invalid Bearer token".into()))?;
+                .ok_or_else(|| AppError::Unauthorized("Invalid Bearer token".into()))?
+                .trim();
+
+            if token.starts_with("pk_tok_") {
+                return authenticate_scoped_token(&ctx.db, token).await;
+            }
 
             let claims = verify_token(&ctx.app_secret, token)
                 .map_err(|_| AppError::Unauthorized("Invalid or expired token".into()))?;
@@ -152,4 +157,123 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+fn expand_scope_permissions(scope: &str, out: &mut HashSet<String>) {
+    let s = scope.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "read:monitor" => {
+            out.insert("monitor:read".into());
+            out.insert("analytics:read".into());
+            out.insert("dashboard:read".into());
+        }
+        "deploy:websites" => {
+            out.insert("websites:read".into());
+            out.insert("websites:manage".into());
+            out.insert("websites:execute".into());
+            out.insert("docker:read".into());
+            out.insert("docker:manage".into());
+        }
+        "sec:contain" => {
+            out.insert("vulnerabilities:read".into());
+            out.insert("vulnerabilities:manage".into());
+            out.insert("waf:read".into());
+            out.insert("waf:manage".into());
+            out.insert("firewall:read".into());
+            out.insert("firewall:manage".into());
+        }
+        "backup:run" => {
+            out.insert("backup:read".into());
+            out.insert("backup:manage".into());
+        }
+        "cluster:exec" => {
+            out.insert("cluster:read".into());
+            out.insert("cluster:manage".into());
+        }
+        _ => {
+            if let Some((left, right)) = s.split_once(':') {
+                if left == "read" && !right.is_empty() {
+                    out.insert(format!("{right}:read"));
+                } else if matches!(left, "write" | "manage" | "deploy") && !right.is_empty() {
+                    out.insert(format!("{right}:read"));
+                    out.insert(format!("{right}:manage"));
+                } else if !left.is_empty() && !right.is_empty() {
+                    out.insert(format!("{left}:{right}"));
+                }
+            }
+        }
+    }
+}
+
+async fn authenticate_scoped_token(db: &SqlitePool, token: &str) -> Result<AuthUser, AppError> {
+    let token_hash = panelku_core::audit::sha256_hex(token.as_bytes());
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'api_scoped_tokens'")
+            .fetch_optional(db)
+            .await
+            .map_err(AppError::from)?;
+
+    let entries: Vec<serde_json::Value> = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+
+    let mut matched: Option<serde_json::Value> = None;
+    for entry in entries {
+        if let Some(stored_hash) = entry.get("tokenHash").and_then(|v| v.as_str()) {
+            if constant_time_eq(stored_hash.as_bytes(), token_hash.as_bytes()) {
+                matched = Some(entry);
+                break;
+            }
+        }
+    }
+
+    let tok_entry =
+        matched.ok_or_else(|| AppError::Unauthorized("Invalid scoped API token".into()))?;
+    if tok_entry.get("revoked").and_then(|v| v.as_bool()) == Some(true) {
+        return Err(AppError::Unauthorized("Scoped API token has been revoked".into()));
+    }
+    if let Some(exp_str) = tok_entry.get("expiresAt").and_then(|v| v.as_str()) {
+        if let Ok(exp_dt) = chrono::DateTime::parse_from_rfc3339(exp_str) {
+            if exp_dt.with_timezone(&chrono::Utc) <= chrono::Utc::now() {
+                return Err(AppError::Unauthorized("Scoped API token expired".into()));
+            }
+        }
+    }
+
+    let owner_id = tok_entry
+        .get("userId")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| AppError::Unauthorized("Invalid token owner".into()))?;
+
+    let user_row: Option<(String, String, String, i64)> = sqlx::query_as(
+        "SELECT id, username, role_id, is_active FROM users WHERE id = ?1",
+    )
+    .bind(owner_id)
+    .fetch_optional(db)
+    .await
+    .map_err(AppError::from)?;
+
+    let (id, username, role_id, is_active) =
+        user_row.ok_or_else(|| AppError::Unauthorized("Token owner not found".into()))?;
+    if is_active == 0 {
+        return Err(AppError::Forbidden("Token owner account is disabled".into()));
+    }
+
+    let mut permissions = HashSet::new();
+    if let Some(scopes) = tok_entry.get("scopes").and_then(|v| v.as_array()) {
+        for s in scopes {
+            if let Some(scope_str) = s.as_str() {
+                expand_scope_permissions(scope_str, &mut permissions);
+            }
+        }
+    }
+
+    Ok(AuthUser {
+        id,
+        username,
+        role_id,
+        is_super_admin: false,
+        permissions,
+    })
 }

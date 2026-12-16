@@ -888,3 +888,369 @@ pub async fn switch_traffic_routing(
         "Traffic routing berhasil diterapkan tanpa downtime",
     ))
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveGitopsConfigBody {
+    pub enabled: Option<bool>,
+    pub repo_url: Option<String>,
+    pub branch: Option<String>,
+    pub build_command: Option<String>,
+    pub health_url: Option<String>,
+    pub webhook_secret: Option<String>,
+    pub notify_webhook_url: Option<String>,
+}
+
+fn validate_git_branch(raw: &str) -> Result<String, AppError> {
+    let b = raw.trim();
+    if b.is_empty()
+        || b.len() > 80
+        || b.contains("..")
+        || b.starts_with('-')
+        || !b
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '/'))
+    {
+        return Err(AppError::BadRequest("Nama branch Git tidak valid".into()));
+    }
+    Ok(b.to_string())
+}
+
+fn resolve_allowlisted_build(cmd: &str) -> Result<Option<(&'static str, &'static [&'static str])>, AppError> {
+    let clean = cmd.trim();
+    if clean.is_empty() {
+        return Ok(None);
+    }
+    match clean {
+        "npm run build" => Ok(Some(("npm", &["run", "build"]))),
+        "npm ci" => Ok(Some(("npm", &["ci"]))),
+        "yarn build" => Ok(Some(("yarn", &["build"]))),
+        "pnpm build" => Ok(Some(("pnpm", &["build"]))),
+        "cargo build --release" => Ok(Some(("cargo", &["build", "--release"]))),
+        "composer install" => Ok(Some(("composer", &["install", "--no-dev", "--no-interaction"]))),
+        _ => Err(AppError::BadRequest(
+            "buildCommand harus berasal dari allowlist aman (npm run build, npm ci, yarn build, pnpm build, cargo build --release, composer install)".into(),
+        )),
+    }
+}
+
+fn const_eq_str(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+pub async fn get_gitops_config(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "read")?;
+    let row: Option<(String, String, String)> =
+        sqlx::query_as("SELECT domain, git_repo, git_branch FROM websites WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (domain, git_repo, git_branch) =
+        row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+
+    let key = format!("website_gitops_{id}");
+    let cfg_row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = ?1")
+            .bind(&key)
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let saved = cfg_row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .unwrap_or_else(|| json!({}));
+
+    Ok(ok(
+        json!({
+            "websiteId": id,
+            "domain": domain,
+            "enabled": saved.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false),
+            "repoUrl": saved.get("repoUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or(&git_repo),
+            "branch": saved.get("branch").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or(if git_branch.is_empty() { "main" } else { &git_branch }),
+            "buildCommand": saved.get("buildCommand").and_then(|v| v.as_str()).unwrap_or(""),
+            "healthUrl": saved.get("healthUrl").and_then(|v| v.as_str()).unwrap_or(""),
+            "notifyWebhookUrl": saved.get("notifyWebhookUrl").and_then(|v| v.as_str()).unwrap_or(""),
+            "hasWebhookSecret": saved.get("encryptedSecret").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()),
+            "webhookEndpoint": format!("/api/gitops/webhook/{id}"),
+            "lastDeploy": saved.get("lastDeploy").cloned().unwrap_or(serde_json::Value::Null),
+        }),
+        "Konfigurasi GitOps website diambil",
+    ))
+}
+
+pub async fn save_gitops_config(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    axum::Json(body): axum::Json<SaveGitopsConfigBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "manage")?;
+
+    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM websites WHERE id = ?1")
+        .bind(&id)
+        .fetch_optional(&ctx.db)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("Website not found".into()));
+    }
+
+    let branch = validate_git_branch(body.branch.as_deref().unwrap_or("main"))?;
+    let build_cmd = body.build_command.as_deref().unwrap_or("").trim().to_string();
+    let _ = resolve_allowlisted_build(&build_cmd)?;
+
+    let health_url = body.health_url.as_deref().unwrap_or("").trim().to_string();
+    if !health_url.is_empty()
+        && !health_url.starts_with("http://")
+        && !health_url.starts_with("https://")
+    {
+        return Err(AppError::BadRequest("healthUrl harus diawali http:// atau https://".into()));
+    }
+    let notify_url = body.notify_webhook_url.as_deref().unwrap_or("").trim().to_string();
+    if !notify_url.is_empty()
+        && !notify_url.starts_with("http://")
+        && !notify_url.starts_with("https://")
+    {
+        return Err(AppError::BadRequest("notifyWebhookUrl harus diawali http:// atau https://".into()));
+    }
+
+    let key = format!("website_gitops_{id}");
+    let prev: serde_json::Value = sqlx::query_as::<_, (Option<String>,)>(
+        "SELECT value FROM settings WHERE key = ?1",
+    )
+    .bind(&key)
+    .fetch_optional(&ctx.db)
+    .await?
+    .and_then(|(v,)| v)
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or_else(|| json!({}));
+
+    let encrypted_secret = match body.webhook_secret.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(sec) => ctx.vault.encrypt(sec)?,
+        None => prev
+            .get("encryptedSecret")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .unwrap_or_else(|| {
+                let gen_sec = format!("gk_{}", Uuid::new_v4().simple());
+                ctx.vault.encrypt(&gen_sec).unwrap_or(gen_sec)
+            }),
+    };
+
+    let now = Utc::now().to_rfc3339();
+    let repo_url = body.repo_url.as_deref().unwrap_or("").trim().to_string();
+    let payload = json!({
+        "enabled": body.enabled.unwrap_or(true),
+        "repoUrl": repo_url,
+        "branch": branch,
+        "buildCommand": build_cmd,
+        "healthUrl": health_url,
+        "notifyWebhookUrl": notify_url,
+        "encryptedSecret": encrypted_secret,
+        "lastDeploy": prev.get("lastDeploy").cloned().unwrap_or(serde_json::Value::Null),
+        "updatedAt": now,
+    });
+
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'json', 'gitops', ?4, ?4)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&key)
+    .bind(payload.to_string())
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    if !repo_url.is_empty() {
+        let _ = sqlx::query(
+            "UPDATE websites SET git_repo = ?1, git_branch = ?2, auto_deploy = ?3, updated_at = ?4 WHERE id = ?5",
+        )
+        .bind(&repo_url)
+        .bind(&branch)
+        .bind(if body.enabled.unwrap_or(true) { 1_i64 } else { 0_i64 })
+        .bind(&now)
+        .bind(&id)
+        .execute(&ctx.db)
+        .await;
+    }
+
+    Ok(ok(
+        json!({
+            "saved": true,
+            "websiteId": id,
+            "enabled": payload["enabled"],
+            "branch": branch,
+            "webhookEndpoint": format!("/api/gitops/webhook/{id}"),
+        }),
+        "Konfigurasi GitOps berhasil disimpan",
+    ))
+}
+
+pub async fn trigger_gitops_webhook(
+    State(ctx): State<InfraCtx>,
+    Path(website_id): Path<String>,
+    headers: axum::http::HeaderMap,
+    raw_body: axum::body::Bytes,
+) -> Result<impl IntoResponse, AppError> {
+    let key = format!("website_gitops_{website_id}");
+    let cfg_row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = ?1")
+            .bind(&key)
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let mut cfg: serde_json::Value = cfg_row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .ok_or_else(|| AppError::NotFound("GitOps webhook belum dikonfigurasi".into()))?;
+
+    if cfg.get("enabled").and_then(|v| v.as_bool()) != Some(true) {
+        return Err(AppError::Forbidden("GitOps webhook dinonaktifkan untuk website ini".into()));
+    }
+
+    let enc_sec = cfg["encryptedSecret"]
+        .as_str()
+        .ok_or_else(|| AppError::Unauthorized("Webhook secret tidak tersedia".into()))?;
+    let secret = ctx.vault.decrypt(enc_sec)?;
+
+    let sig_hdr = headers
+        .get("x-hub-signature-256")
+        .and_then(|v| v.to_str().ok());
+    let tok_hdr = headers
+        .get("x-webhook-token")
+        .or_else(|| headers.get("x-gitlab-token"))
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim);
+
+    let sig_valid = sig_hdr
+        .is_some_and(|s| panelku_core::audit::verify_hmac_sha256_hex(&secret, &raw_body, s));
+    let tok_valid = tok_hdr.is_some_and(|t| const_eq_str(t, secret.trim()));
+
+    if !sig_valid && !tok_valid {
+        return Err(AppError::Unauthorized("Signature / token webhook GitOps tidak valid".into()));
+    }
+
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT domain, root_directory FROM websites WHERE id = ?1")
+            .bind(&website_id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (domain, root_dir) =
+        row.ok_or_else(|| AppError::NotFound("Website tidak ditemukan".into()))?;
+
+    let _guard = ctx
+        .locks
+        .try_acquire(&format!("website_deploy:{website_id}"))
+        .map_err(AppError::Conflict)?;
+
+    let branch = validate_git_branch(cfg["branch"].as_str().unwrap_or("main"))?;
+    let pull_out = run_safe_command(
+        "git",
+        &["-C", &root_dir, "pull", "origin", &branch],
+        30_000,
+    )
+    .await;
+    if !pull_out.ok {
+        return Err(AppError::Internal(format!(
+            "git pull gagal untuk {domain}: {}",
+            pull_out.stderr.trim()
+        )));
+    }
+
+    let build_cmd = cfg["buildCommand"].as_str().unwrap_or("").trim();
+    let mut build_output = String::new();
+    if let Some((prog, args)) = resolve_allowlisted_build(build_cmd)? {
+        let out = tokio::process::Command::new(prog)
+            .args(args)
+            .current_dir(&root_dir)
+            .output()
+            .await
+            .map_err(|e| AppError::Internal(format!("Build command gagal: {e}")))?;
+        build_output = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+        .trim()
+        .to_string();
+        if !out.status.success() {
+            return Err(AppError::Internal(format!(
+                "Build '{build_cmd}' gagal: {build_output}"
+            )));
+        }
+    }
+
+    let health_url = cfg["healthUrl"].as_str().unwrap_or("").trim();
+    if !health_url.is_empty() {
+        let (status, _) = panelku_core::http::probe_url("GET", health_url, 5)
+            .await
+            .map_err(|e| AppError::BadRequest(format!("Pre-deploy health check gagal: {e}")))?;
+        if !(200..400).contains(&status) {
+            return Err(AppError::BadRequest(format!(
+                "Pre-deploy health check mengembalikan HTTP {status}"
+            )));
+        }
+    }
+
+    let nginx_test = run_safe_command("nginx", &["-t"], 5000).await;
+    if nginx_test.ok {
+        let _ = panelku_core::distro::service_control("nginx", "reload").await;
+    }
+
+    let now = Utc::now().to_rfc3339();
+    cfg["lastDeploy"] = json!({
+        "at": now,
+        "status": "success",
+        "branch": branch,
+        "gitOutput": pull_out.stdout.trim(),
+        "buildOutput": build_output,
+    });
+    let _ = sqlx::query("UPDATE settings SET value = ?1, updated_at = ?2 WHERE key = ?3")
+        .bind(cfg.to_string())
+        .bind(&now)
+        .bind(&key)
+        .execute(&ctx.db)
+        .await;
+
+    let notify_url = cfg["notifyWebhookUrl"].as_str().unwrap_or("").trim();
+    if !notify_url.is_empty() {
+        let _ = panelku_core::http::post_json(
+            notify_url,
+            &json!({
+                "event": "gitops.deploy.success",
+                "websiteId": website_id,
+                "domain": domain,
+                "branch": branch,
+                "timestamp": now,
+            }),
+            5,
+        )
+        .await;
+    }
+
+    Ok(ok(
+        json!({
+            "deployed": true,
+            "websiteId": website_id,
+            "domain": domain,
+            "branch": branch,
+            "deployedAt": now,
+        }),
+        "GitOps deployment selesai",
+    ))
+}

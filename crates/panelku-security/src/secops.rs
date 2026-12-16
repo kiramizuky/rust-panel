@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use axum::{
-    extract::{Query, State},
+    extract::{Path as AxumPath, Query, State},
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -78,20 +78,16 @@ async fn write_secops_audit(
     status: &str,
     details: Value,
 ) {
-    let now = Utc::now().to_rfc3339();
-    let _ = sqlx::query(
-        "INSERT INTO audit_logs (id, user_id, username, action, resource, details, status, created_at)
-         VALUES (?1, ?2, ?3, ?4, 'secops', ?5, ?6, ?7)",
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(&user.id)
-    .bind(&user.username)
-    .bind(action)
-    .bind(details.to_string())
-    .bind(status)
-    .bind(&now)
-    .execute(&ctx.db)
-    .await;
+    panelku_core::audit::record_audit_with_status(
+        &ctx.db,
+        Some(user.id.clone()),
+        Some(user.username.clone()),
+        action,
+        "secops",
+        None,
+        status,
+        Some(details.to_string()),
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -185,20 +181,39 @@ pub async fn auditd_events(user: AuthUser) -> Result<impl IntoResponse, AppError
     ))
 }
 
-pub async fn falco_events(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn falco_events(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
     user.require_permission("vulnerabilities", "read")?;
 
     let (_unit, falco_active, _) = distro::service_is_active("falco").await;
-    let log_path = if tokio::fs::try_exists("/var/log/falco/events.json")
+    let ingested_path = ctx.storage_dir.join("secops").join("falco-events.jsonl");
+    let ingested_str = ingested_path.to_string_lossy().into_owned();
+
+    let (log_path, lines) = if tokio::fs::try_exists("/var/log/falco/events.json")
         .await
         .unwrap_or(false)
     {
-        "/var/log/falco/events.json"
+        (
+            "/var/log/falco/events.json".to_string(),
+            tail_file_lines("/var/log/falco/events.json", 100).await,
+        )
+    } else if tokio::fs::try_exists("/var/log/falco_events.json")
+        .await
+        .unwrap_or(false)
+    {
+        (
+            "/var/log/falco_events.json".to_string(),
+            tail_file_lines("/var/log/falco_events.json", 100).await,
+        )
     } else {
-        "/var/log/falco_events.json"
+        (
+            ingested_str.clone(),
+            tail_file_lines(&ingested_str, 100).await,
+        )
     };
 
-    let lines = tail_file_lines(log_path, 100).await;
     let events: Vec<Value> = lines
         .into_iter()
         .filter(|l| !l.trim().is_empty())
@@ -216,9 +231,119 @@ pub async fn falco_events(user: AuthUser) -> Result<impl IntoResponse, AppError>
     ))
 }
 
+pub async fn ingest_falco_event(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("vulnerabilities", "manage")?;
+
+    let secops_dir = ctx.storage_dir.join("secops");
+    tokio::fs::create_dir_all(&secops_dir)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let path = secops_dir.join("falco-events.jsonl");
+
+    let mut payload = if body.is_object() {
+        body
+    } else {
+        json!({ "event": body })
+    };
+    if payload.get("receivedAt").is_none() {
+        payload["receivedAt"] = Value::String(Utc::now().to_rfc3339());
+    }
+
+    use tokio::io::AsyncWriteExt;
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let line = format!("{}\n", payload);
+    file.write_all(line.as_bytes())
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+
+    Ok(ok(json!({ "ingested": true }), "Event Falco/eBPF disimpan"))
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
-// Pilar C.2 — SIEM Mini & Sigma Rule Engine
+// Pilar C.2 — SIEM Mini & Sigma Rule Engine (with SQLite FTS5 Index)
 // ─────────────────────────────────────────────────────────────────────────────
+
+async fn ensure_siem_fts_tables(db: &sqlx::SqlitePool) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS siem_events (
+           id         INTEGER PRIMARY KEY AUTOINCREMENT,
+           source     TEXT NOT NULL,
+           severity   TEXT NOT NULL,
+           message    TEXT NOT NULL,
+           created_at TEXT NOT NULL
+         )",
+    )
+    .execute(db)
+    .await?;
+    sqlx::query(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS siem_events_fts
+         USING fts5(source, severity, message)",
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct SiemIngestBody {
+    pub source: Option<String>,
+    pub severity: Option<String>,
+    pub message: String,
+}
+
+pub async fn siem_ingest(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    Json(body): Json<SiemIngestBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("vulnerabilities", "manage")?;
+    let msg = body.message.trim();
+    if msg.is_empty() {
+        return Err(AppError::BadRequest("Pesan log SIEM wajib diisi".into()));
+    }
+    let source = body.source.as_deref().unwrap_or("custom").trim().to_string();
+    let severity = body.severity.as_deref().unwrap_or("info").trim().to_string();
+    let now = Utc::now().to_rfc3339();
+
+    ensure_siem_fts_tables(&ctx.db).await?;
+    let res = sqlx::query(
+        "INSERT INTO siem_events (source, severity, message, created_at) VALUES (?1, ?2, ?3, ?4)",
+    )
+    .bind(&source)
+    .bind(&severity)
+    .bind(msg)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    let row_id = res.last_insert_rowid();
+    let _ = sqlx::query(
+        "INSERT INTO siem_events_fts (rowid, source, severity, message) VALUES (?1, ?2, ?3, ?4)",
+    )
+    .bind(row_id)
+    .bind(&source)
+    .bind(&severity)
+    .bind(msg)
+    .execute(&ctx.db)
+    .await;
+
+    Ok(ok(json!({ "id": row_id, "indexed": true }), "Event log diindeks ke FTS5 SIEM"))
+}
 
 #[derive(Deserialize)]
 pub struct SiemSearchQuery {
@@ -334,6 +459,49 @@ pub async fn siem_search(
             }));
             if hits.len() >= limit {
                 break;
+            }
+        }
+    }
+
+    if hits.len() < limit && (source == "all" || source == "indexed") {
+        let _ = ensure_siem_fts_tables(&ctx.db).await;
+        if q_str.is_empty() {
+            let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+                "SELECT source, severity, message, created_at
+                 FROM siem_events ORDER BY id DESC LIMIT 100",
+            )
+            .fetch_all(&ctx.db)
+            .await
+            .unwrap_or_default();
+            for (src, sev, msg, ts) in rows {
+                hits.push(json!({
+                    "source": format!("indexed:{src}"),
+                    "severity": sev,
+                    "timestamp": ts,
+                    "message": msg,
+                }));
+                if hits.len() >= limit {
+                    break;
+                }
+            }
+        } else {
+            let safe_fts = format!("\"{}\"", q_str.replace('"', "\"\""));
+            let rows: Vec<(String, String, String)> = sqlx::query_as(
+                "SELECT source, severity, message FROM siem_events_fts WHERE siem_events_fts MATCH ?1 LIMIT 100",
+            )
+            .bind(&safe_fts)
+            .fetch_all(&ctx.db)
+            .await
+            .unwrap_or_default();
+            for (src, sev, msg) in rows {
+                hits.push(json!({
+                    "source": format!("indexed:{src}"),
+                    "severity": sev,
+                    "message": msg,
+                }));
+                if hits.len() >= limit {
+                    break;
+                }
             }
         }
     }
@@ -1272,6 +1440,42 @@ pub async fn list_forensic_bundles(
         json!({ "bundles": bundles, "count": bundles.len() }),
         "Daftar bundle forensik berhasil diambil",
     ))
+}
+
+pub async fn download_forensic_bundle(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    AxumPath(name): AxumPath<String>,
+) -> Result<Response, AppError> {
+    user.require_permission("vulnerabilities", "read")?;
+    let clean = name.trim();
+    if clean.is_empty()
+        || clean.contains("..")
+        || clean.contains('/')
+        || clean.contains('\\')
+        || (!clean.ends_with(".tar.gz") && !clean.ends_with(".json"))
+    {
+        return Err(AppError::BadRequest("Nama bundle forensik tidak valid".into()));
+    }
+
+    let path = ctx.storage_dir.join("forensics").join(clean);
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|_| AppError::NotFound("Bundle forensik tidak ditemukan".into()))?;
+
+    let ctype = if clean.ends_with(".json") {
+        "application/json"
+    } else {
+        "application/gzip"
+    };
+    let mut res = (StatusCode::OK, bytes).into_response();
+    if let Ok(v) = HeaderValue::from_str(ctype) {
+        res.headers_mut().insert(header::CONTENT_TYPE, v);
+    }
+    if let Ok(disp) = HeaderValue::from_str(&format!("attachment; filename=\"{clean}\"")) {
+        res.headers_mut().insert(header::CONTENT_DISPOSITION, disp);
+    }
+    Ok(res)
 }
 
 #[derive(Deserialize)]

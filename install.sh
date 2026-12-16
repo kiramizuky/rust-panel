@@ -250,8 +250,14 @@ build_binary() {
   cargo build --release --workspace
   mkdir -p "$PANEL_DIR/bin" "$PANEL_DIR/storage/backups"
   chmod 700 "$PANEL_DIR/storage"
-  cp -f "$PANEL_DIR/target/release/panelku-server" "$PANEL_DIR/bin/panelku-server"
-  chmod +x "$PANEL_DIR/bin/panelku-server"
+  cp -f "$PANEL_DIR/target/release/panelku-server" "$PANEL_DIR/bin/panelku-server.new"
+  chmod +x "$PANEL_DIR/bin/panelku-server.new"
+  mv -f "$PANEL_DIR/bin/panelku-server.new" "$PANEL_DIR/bin/panelku-server"
+  if [ -f "$PANEL_DIR/target/release/panelku-cli" ]; then
+    cp -f "$PANEL_DIR/target/release/panelku-cli" "$PANEL_DIR/bin/panelku-cli.new"
+    chmod +x "$PANEL_DIR/bin/panelku-cli.new"
+    mv -f "$PANEL_DIR/bin/panelku-cli.new" "$PANEL_DIR/bin/panelku-cli"
+  fi
   log "Binary siap di $PANEL_DIR/bin/panelku-server"
 }
 
@@ -297,6 +303,7 @@ Type=simple
 User=${PANEL_USER}
 Group=${PANEL_USER}
 WorkingDirectory=${PANEL_DIR}
+Environment="PATH=/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 EnvironmentFile=${PANEL_DIR}/.env
 ExecStart=${PANEL_DIR}/bin/panelku-server
 Restart=always

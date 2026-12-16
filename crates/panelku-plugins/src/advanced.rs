@@ -1448,3 +1448,176 @@ pub async fn api_docs_spec(user: AuthUser) -> Result<impl IntoResponse, AppError
         "API specification retrieved",
     ))
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiApprovalRequestBody {
+    pub command: String,
+    pub reason: String,
+    pub risk_level: Option<String>,
+}
+
+async fn load_ai_approval_queue(db: &sqlx::SqlitePool) -> Result<Vec<Value>, AppError> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'ai_approval_queue'")
+            .fetch_optional(db)
+            .await?;
+    Ok(row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default())
+}
+
+async fn save_ai_approval_queue(db: &sqlx::SqlitePool, items: &[Value]) -> Result<(), AppError> {
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'ai_approval_queue', ?2, 'json', 'ai', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(serde_json::to_string(items).unwrap_or_else(|_| "[]".into()))
+    .bind(&now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn list_ai_approvals(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let items = load_ai_approval_queue(&ctx.db).await?;
+    Ok(ok(
+        json!({ "approvals": items, "count": items.len() }),
+        "Daftar antrean approval AI Copilot diambil",
+    ))
+}
+
+pub async fn request_ai_approval(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    Json(body): Json<AiApprovalRequestBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let cmd = body.command.trim();
+    let reason = body.reason.trim();
+    if cmd.is_empty() || reason.is_empty() {
+        return Err(AppError::BadRequest("Command dan reason wajib diisi".into()));
+    }
+    if cmd.chars().any(|c| matches!(c, '\n' | '\r' | ';' | '|' | '&' | '$' | '`' | '<' | '>')) {
+        return Err(AppError::BadRequest(
+            "Command tidak boleh mengandung operator shell chaining (;, |, &, $, `, <, >)".into(),
+        ));
+    }
+
+    let risk = body
+        .risk_level
+        .as_deref()
+        .unwrap_or("high")
+        .trim()
+        .to_lowercase();
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let item = json!({
+        "id": id,
+        "command": cmd,
+        "reason": reason,
+        "riskLevel": risk,
+        "status": "pending",
+        "requestedBy": user.username,
+        "requestedAt": now,
+    });
+
+    let mut queue = load_ai_approval_queue(&ctx.db).await?;
+    queue.insert(0, item.clone());
+    queue.truncate(100);
+    save_ai_approval_queue(&ctx.db, &queue).await?;
+
+    Ok(ok(item, "Permintaan eksekusi AI Copilot menunggu persetujuan admin"))
+}
+
+pub async fn approve_ai_request(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let mut queue = load_ai_approval_queue(&ctx.db).await?;
+    let idx = queue
+        .iter()
+        .position(|item| item.get("id").and_then(|v| v.as_str()) == Some(id.as_str()))
+        .ok_or_else(|| AppError::NotFound("Permintaan approval tidak ditemukan".into()))?;
+
+    if queue[idx].get("status").and_then(|v| v.as_str()) != Some("pending") {
+        return Err(AppError::BadRequest("Permintaan sudah diproses sebelumnya".into()));
+    }
+
+    let cmd = queue[idx]["command"].as_str().unwrap_or("").trim().to_string();
+    let mut parts = cmd.split_whitespace();
+    let prog = parts
+        .next()
+        .ok_or_else(|| AppError::BadRequest("Command kosong".into()))?;
+    let args: Vec<&str> = parts.collect();
+
+    let out = panelku_core::guard::run_safe_command(prog, &args, 30_000).await;
+    let now = chrono::Utc::now().to_rfc3339();
+
+    if let Some(obj) = queue[idx].as_object_mut() {
+        obj.insert("status".into(), Value::String(if out.ok { "executed".into() } else { "failed".into() }));
+        obj.insert("approvedBy".into(), Value::String(user.username.clone()));
+        obj.insert("executedAt".into(), Value::String(now));
+        obj.insert("exitCode".into(), json!(out.exit_code));
+        obj.insert("stdout".into(), Value::String(out.stdout.clone()));
+        obj.insert("stderr".into(), Value::String(out.stderr.clone()));
+    }
+    let updated = queue[idx].clone();
+    save_ai_approval_queue(&ctx.db, &queue).await?;
+
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "ai.approval.approve",
+        "ai",
+        Some(id),
+        Some(json!({ "command": cmd, "ok": out.ok }).to_string()),
+    );
+
+    Ok(ok(updated, "Permintaan AI disetujui dan dieksekusi"))
+}
+
+pub async fn reject_ai_request(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let mut queue = load_ai_approval_queue(&ctx.db).await?;
+    let idx = queue
+        .iter()
+        .position(|item| item.get("id").and_then(|v| v.as_str()) == Some(id.as_str()))
+        .ok_or_else(|| AppError::NotFound("Permintaan approval tidak ditemukan".into()))?;
+
+    let now = chrono::Utc::now().to_rfc3339();
+    if let Some(obj) = queue[idx].as_object_mut() {
+        obj.insert("status".into(), Value::String("rejected".into()));
+        obj.insert("rejectedBy".into(), Value::String(user.username.clone()));
+        obj.insert("rejectedAt".into(), Value::String(now));
+    }
+    let updated = queue[idx].clone();
+    save_ai_approval_queue(&ctx.db, &queue).await?;
+
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "ai.approval.reject",
+        "ai",
+        Some(id),
+        None,
+    );
+
+    Ok(ok(updated, "Permintaan AI ditolak"))
+}

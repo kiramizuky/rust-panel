@@ -45,6 +45,12 @@ where
         .route("/api/auth/ldap/config", get(parity::get_ldap_config).post(parity::save_ldap_config))
         .route("/api/auth/ldap/test", post(parity::test_ldap))
         .route("/api/auth/ldap/login", post(parity::ldap_login))
+        // Scoped API Tokens
+        .route(
+            "/api/auth/tokens",
+            get(parity::list_scoped_tokens).post(parity::create_scoped_token),
+        )
+        .route("/api/auth/tokens/{id}", delete(parity::revoke_scoped_token))
         // Users
         .route("/api/users", get(handlers::list_users).post(handlers::create_user))
         .route("/api/users/me/profile", put(handlers::update_my_profile))

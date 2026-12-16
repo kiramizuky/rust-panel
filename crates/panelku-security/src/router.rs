@@ -68,8 +68,12 @@ where
         .route("/api/fim/events", get(fim::get_events))
         // Blue Team SecOps (Telemetry, SIEM/Sigma, Malware/SBOM, Containment, Forensics)
         .route("/api/secops/telemetry/auditd", get(secops::auditd_events))
-        .route("/api/secops/telemetry/falco", get(secops::falco_events))
+        .route(
+            "/api/secops/telemetry/falco",
+            get(secops::falco_events).post(secops::ingest_falco_event),
+        )
         .route("/api/secops/siem/search", get(secops::siem_search))
+        .route("/api/secops/siem/ingest", post(secops::siem_ingest))
         .route("/api/secops/sigma/rules", get(secops::list_sigma_rules))
         .route("/api/secops/sigma/evaluate", post(secops::evaluate_sigma))
         .route("/api/secops/scanners/status", get(secops::scanners_status))
@@ -79,6 +83,10 @@ where
         .route("/api/secops/contain", post(secops::execute_containment))
         .route("/api/secops/forensics/bundle", post(secops::create_forensic_bundle))
         .route("/api/secops/forensics/bundles", get(secops::list_forensic_bundles))
+        .route(
+            "/api/secops/forensics/bundles/{name}/download",
+            get(secops::download_forensic_bundle),
+        )
         .route("/api/secops/compliance/cis", get(secops::cis_benchmark_report))
         // Firewall (UFW / nftables)
         .route("/api/firewall/status", get(firewall::get_status))

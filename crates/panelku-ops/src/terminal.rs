@@ -46,22 +46,62 @@ pub async fn delete_session(
     Ok(ok(json!({ "id": id, "closed": true }), "Terminal session closed"))
 }
 
-pub async fn get_stats(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn get_stats(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
     user.require_permission("terminal", "read")?;
-    Ok(ok(json!({ "activeSessions": 0, "recordings": 0 }), "Terminal stats retrieved"))
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'terminal_recordings_index'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let count = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str::<Vec<serde_json::Value>>(&s).ok())
+        .map(|v| v.len())
+        .unwrap_or(0);
+    Ok(ok(json!({ "activeSessions": 0, "recordings": count }), "Terminal stats retrieved"))
 }
 
-pub async fn list_recordings(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn list_recordings(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
     user.require_permission("terminal", "read")?;
-    Ok(ok(json!({ "recordings": [] }), "Terminal recordings retrieved"))
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'terminal_recordings_index'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let recordings: Vec<serde_json::Value> = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    Ok(ok(json!({ "recordings": recordings }), "Terminal recordings retrieved"))
 }
 
 pub async fn get_recording(
     user: AuthUser,
+    State(ctx): State<OpsCtx>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("terminal", "read")?;
-    Err::<(), AppError>(AppError::NotFound(format!("Recording {id} not found")))
+    let clean = id.trim();
+    if clean.is_empty()
+        || !clean
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err(AppError::BadRequest("Invalid recording id".into()));
+    }
+    let path = ctx.storage_dir.join("recordings").join(format!("{clean}.cast.enc"));
+    let enc = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|_| AppError::NotFound(format!("Recording {clean} not found")))?;
+    let cast = ctx.vault.decrypt(enc.trim())?;
+    Ok(ok(
+        json!({ "id": clean, "format": "asciicast-v2", "cast": cast }),
+        "Terminal recording retrieved",
+    ))
 }
 
 pub async fn copilot_stub(
@@ -105,10 +145,15 @@ pub async fn terminal_ws(
         return Err(AppError::Unauthorized("Invalid token type".into()));
     }
 
-    Ok(ws.on_upgrade(handle_pty_socket))
+    Ok(ws.on_upgrade(move |socket| handle_pty_socket(socket, ctx, claims.sub, claims.username)))
 }
 
-async fn handle_pty_socket(socket: WebSocket) {
+async fn handle_pty_socket(
+    socket: WebSocket,
+    ctx: OpsCtx,
+    user_id: String,
+    username: String,
+) {
     let pty_system = native_pty_system();
     let Ok(pair) = pty_system.openpty(PtySize {
         rows: 24,
@@ -146,6 +191,17 @@ async fn handle_pty_socket(socket: WebSocket) {
         return;
     };
 
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let started_instant = std::time::Instant::now();
+    let started_iso = chrono::Utc::now().to_rfc3339();
+    let header_line = format!(
+        "{{\"version\":2,\"width\":80,\"height\":24,\"timestamp\":{},\"title\":\"PanelKu Bastion ({})\"}}\n",
+        chrono::Utc::now().timestamp(),
+        username.replace(['"', '\\'], "")
+    );
+    let cast_buf = std::sync::Arc::new(std::sync::Mutex::new(header_line));
+    let cast_buf_writer = std::sync::Arc::clone(&cast_buf);
+
     let (mut ws_tx, mut ws_rx) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(64);
 
@@ -165,6 +221,15 @@ async fn handle_pty_socket(socket: WebSocket) {
     let send_task = tokio::spawn(async move {
         while let Some(bytes) = out_rx.recv().await {
             let text = String::from_utf8_lossy(&bytes).into_owned();
+            let elapsed = started_instant.elapsed().as_secs_f64();
+            if let Ok(mut guard) = cast_buf_writer.lock() {
+                if guard.len() < 2 * 1024 * 1024 {
+                    if let Ok(line_json) = serde_json::to_string(&json!([elapsed, "o", text])) {
+                        guard.push_str(&line_json);
+                        guard.push('\n');
+                    }
+                }
+            }
             if ws_tx.send(Message::Text(text.into())).await.is_err() {
                 break;
             }
@@ -199,4 +264,64 @@ async fn handle_pty_socket(socket: WebSocket) {
 
     let _ = child.kill();
     send_task.abort();
+
+    let cast_content = cast_buf
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    if cast_content.lines().count() > 1 {
+        let rec_dir = ctx.storage_dir.join("recordings");
+        if tokio::fs::create_dir_all(&rec_dir).await.is_ok() {
+            if let Ok(encrypted) = ctx.vault.encrypt(&cast_content) {
+                let rec_path = rec_dir.join(format!("{session_id}.cast.enc"));
+                if tokio::fs::write(&rec_path, encrypted.as_bytes()).await.is_ok() {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = std::fs::set_permissions(
+                            &rec_path,
+                            std::fs::Permissions::from_mode(0o600),
+                        );
+                    }
+                    let duration_secs = started_instant.elapsed().as_secs();
+                    let row: Option<(Option<String>,)> = sqlx::query_as(
+                        "SELECT value FROM settings WHERE key = 'terminal_recordings_index'",
+                    )
+                    .fetch_optional(&ctx.db)
+                    .await
+                    .ok()
+                    .flatten();
+                    let mut index: Vec<serde_json::Value> = row
+                        .and_then(|(v,)| v)
+                        .and_then(|s| serde_json::from_str(&s).ok())
+                        .unwrap_or_default();
+                    index.insert(
+                        0,
+                        json!({
+                            "id": session_id,
+                            "userId": user_id,
+                            "username": username,
+                            "startedAt": started_iso,
+                            "durationSecs": duration_secs,
+                            "sizeBytes": cast_content.len(),
+                            "format": "asciicast-v2",
+                            "encrypted": true,
+                        }),
+                    );
+                    index.truncate(100);
+                    let now = chrono::Utc::now().to_rfc3339();
+                    let _ = sqlx::query(
+                        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+                         VALUES (?1, 'terminal_recordings_index', ?2, 'json', 'terminal', ?3, ?3)
+                         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                    )
+                    .bind(uuid::Uuid::new_v4().to_string())
+                    .bind(serde_json::to_string(&index).unwrap_or_else(|_| "[]".into()))
+                    .bind(&now)
+                    .execute(&ctx.db)
+                    .await;
+                }
+            }
+        }
+    }
 }

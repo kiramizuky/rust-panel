@@ -64,6 +64,7 @@ impl FromRef<AppState> for OpsCtx {
             processes: state.processes.clone(),
             vault: state.vault.clone(),
             fs_root,
+            storage_dir: state.config.storage_dir.clone(),
         }
     }
 }

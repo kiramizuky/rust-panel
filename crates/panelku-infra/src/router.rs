@@ -29,6 +29,9 @@ where
     Router::new()
         // Docker
         .route("/api/docker/summary", get(docker::get_summary))
+        .route("/api/docker/runtime/info", get(docker::runtime_info))
+        .route("/api/docker/images/scan", post(docker::scan_image_trivy))
+        .route("/api/docker/compose/validate", post(docker::validate_compose_yaml))
         .route("/api/docker/containers", get(docker::list_containers).post(docker::create_container))
         .route(
             "/api/docker/containers/{id}",
@@ -124,6 +127,14 @@ where
         .route(
             "/api/websites/{id}/traffic/switch",
             post(websites::switch_traffic_routing),
+        )
+        .route(
+            "/api/websites/{id}/gitops",
+            get(websites::get_gitops_config).post(websites::save_gitops_config),
+        )
+        .route(
+            "/api/gitops/webhook/{website_id}",
+            post(websites::trigger_gitops_webhook),
         )
         // Caddy
         .route("/api/caddy/status", get(caddy::get_status))

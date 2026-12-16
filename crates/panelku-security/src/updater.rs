@@ -196,9 +196,16 @@ pub async fn run_update(
         .await
         .map(|s| format!("export GIT_SSH_COMMAND=\"{s}\"; "))
         .unwrap_or_default();
-    let cmd = format!(
-        "{ssh_export}cd {REPO_DIR} && git fetch origin {branch} && git reset --hard origin/{branch} && cargo build --release && cp target/release/panelku-server /opt/panelku-rust/bin/panelku-server && systemctl restart panelku-rust"
-    );
+    let path_export = "export PATH=\"/root/.cargo/bin:${HOME:-/root}/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH\"; if [ -f /root/.cargo/env ]; then . /root/.cargo/env; fi; ";
+    let cmd = if std::path::Path::new("/opt/panelku-rust/install.sh").exists() {
+        format!(
+            "{path_export}{ssh_export}bash /opt/panelku-rust/install.sh update --branch {branch}"
+        )
+    } else {
+        format!(
+            "{path_export}{ssh_export}cd {REPO_DIR} && git fetch origin {branch} && git reset --hard origin/{branch} && cargo build --release --workspace && cp -f target/release/panelku-server /opt/panelku-rust/bin/panelku-server.new && chmod +x /opt/panelku-rust/bin/panelku-server.new && mv -f /opt/panelku-rust/bin/panelku-server.new /opt/panelku-rust/bin/panelku-server && systemctl restart panelku-rust"
+        )
+    };
 
     let process_id = ctx
         .processes
@@ -290,7 +297,10 @@ pub async fn get_health(
         .await
         .is_ok();
     let svc = run_safe_command("systemctl", &["is-active", "panelku-rust"], 3000).await;
-    let cargo = run_safe_command("cargo", &["--version"], 3000).await;
+    let mut cargo = run_safe_command("cargo", &["--version"], 3000).await;
+    if !cargo.ok {
+        cargo = run_safe_command("/root/.cargo/bin/cargo", &["--version"], 3000).await;
+    }
     let checks = vec![
         json!({ "name": "SQLite Database", "status": if db_ok { "ok" } else { "error" }, "detail": if db_ok { "Connected" } else { "Error" } }),
         json!({ "name": "Systemd Service", "status": if svc.ok && svc.stdout.trim() == "active" { "ok" } else { "warn" }, "detail": svc.stdout.trim() }),

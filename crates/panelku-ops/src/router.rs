@@ -17,6 +17,7 @@ pub struct OpsCtx {
     pub processes: ProcessRunner,
     pub vault: Arc<SecretVault>,
     pub fs_root: PathBuf,
+    pub storage_dir: PathBuf,
 }
 
 pub fn ops_router<S>() -> Router<S>

@@ -740,3 +740,212 @@ pub async fn compose_proxy(
     let _ = panelku_core::distro::service_control("nginx", "reload").await;
     Ok(ok(json!({ "domain": domain, "port": body.port }), "Reverse proxy configured"))
 }
+
+#[derive(Deserialize)]
+pub struct ValidateComposeBody {
+    pub yaml: String,
+}
+
+#[derive(Deserialize)]
+pub struct ScanImageBody {
+    pub image: String,
+}
+
+pub async fn validate_compose_yaml(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    axum::Json(body): axum::Json<ValidateComposeBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "read")?;
+    let yaml = body.yaml.trim();
+    if yaml.is_empty() {
+        return Err(AppError::BadRequest("Konten docker-compose.yml tidak boleh kosong".into()));
+    }
+
+    let mut security_warnings = Vec::new();
+    for (idx, line) in yaml.lines().enumerate() {
+        let low = line.trim().to_ascii_lowercase();
+        let ln = idx + 1;
+        if low.starts_with('#') {
+            continue;
+        }
+        if low.contains("privileged:") && low.contains("true") {
+            security_warnings.push(json!({ "line": ln, "severity": "high", "message": "Privileged container mode terdeteksi (privileged: true)" }));
+        }
+        if low.contains("/:/") || low.contains("'/:/") || low.contains("\"/:/") {
+            security_warnings.push(json!({ "line": ln, "severity": "critical", "message": "Bind mount host root '/' terdeteksi" }));
+        }
+        if low.contains("docker.sock") {
+            security_warnings.push(json!({ "line": ln, "severity": "high", "message": "Docker socket mount (/var/run/docker.sock) memberi akses root daemon" }));
+        }
+        if low.contains("network_mode:") && low.contains("host") {
+            security_warnings.push(json!({ "line": ln, "severity": "medium", "message": "network_mode: host melewati isolasi jaringan container" }));
+        }
+        if low.contains("pid:") && low.contains("host") {
+            security_warnings.push(json!({ "line": ln, "severity": "high", "message": "pid: host membuka namespace proses host" }));
+        }
+        if low.contains("sys_admin") {
+            security_warnings.push(json!({ "line": ln, "severity": "high", "message": "Capability SYS_ADMIN sangat berisiko" }));
+        }
+    }
+
+    let tmp_dir = ctx.storage_dir.join("tmp");
+    tokio::fs::create_dir_all(&tmp_dir)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let tmp_file = tmp_dir.join(format!("compose-{}.yml", uuid::Uuid::new_v4()));
+    tokio::fs::write(&tmp_file, yaml.as_bytes())
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp_file, std::fs::Permissions::from_mode(0o600));
+    }
+
+    let tmp_str = tmp_file.to_string_lossy().into_owned();
+    let has_docker = run_safe_command("which", &["docker"], 1500).await.ok;
+    let (engine, syntax_valid, validation_output) = if has_docker {
+        let out = run_safe_command("docker", &["compose", "-f", &tmp_str, "config", "--quiet"], 8000).await;
+        ("docker-compose", out.ok, format!("{}\n{}", out.stdout, out.stderr).trim().to_string())
+    } else if run_safe_command("which", &["podman"], 1500).await.ok {
+        let out = run_safe_command("podman", &["compose", "-f", &tmp_str, "config", "--quiet"], 8000).await;
+        ("podman-compose", out.ok, format!("{}\n{}", out.stdout, out.stderr).trim().to_string())
+    } else {
+        let basic_ok = yaml.contains("services:");
+        ("static", basic_ok, if basic_ok { "YAML contains services section (docker compose CLI unavailable)".into() } else { "Missing 'services:' root key".into() })
+    };
+
+    let _ = tokio::fs::remove_file(&tmp_file).await;
+
+    Ok(ok(
+        json!({
+            "valid": syntax_valid,
+            "engine": engine,
+            "output": validation_output,
+            "securityWarnings": security_warnings,
+            "warningCount": security_warnings.len(),
+        }),
+        if syntax_valid {
+            "Validasi docker-compose.yml selesai"
+        } else {
+            "docker-compose.yml memiliki error sintaks"
+        },
+    ))
+}
+
+pub async fn runtime_info(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "read")?;
+
+    let docker_installed = run_safe_command("which", &["docker"], 1500).await.ok;
+    let podman_installed = run_safe_command("which", &["podman"], 1500).await.ok;
+    let kubectl_installed = run_safe_command("which", &["kubectl"], 1500).await.ok;
+    let k3s_installed = run_safe_command("which", &["k3s"], 1500).await.ok;
+
+    let podman_containers: serde_json::Value = if podman_installed {
+        let out = run_safe_command("podman", &["ps", "-a", "--format", "json"], 4000).await;
+        serde_json::from_str(&out.stdout).unwrap_or_else(|_| json!([]))
+    } else {
+        json!([])
+    };
+
+    let k8s_nodes: serde_json::Value = if kubectl_installed {
+        let out = run_safe_command("kubectl", &["get", "nodes", "-o", "json"], 4000).await;
+        serde_json::from_str::<serde_json::Value>(&out.stdout)
+            .ok()
+            .and_then(|v| v.get("items").cloned())
+            .unwrap_or_else(|| json!([]))
+    } else {
+        json!([])
+    };
+
+    Ok(ok(
+        json!({
+            "docker": { "installed": docker_installed },
+            "podman": {
+                "installed": podman_installed,
+                "rootless": podman_installed,
+                "containers": podman_containers,
+            },
+            "kubernetes": {
+                "kubectlInstalled": kubectl_installed,
+                "k3sInstalled": k3s_installed,
+                "nodes": k8s_nodes,
+            }
+        }),
+        "Informasi runtime container & K3s berhasil diambil",
+    ))
+}
+
+pub async fn scan_image_trivy(
+    user: AuthUser,
+    axum::Json(body): axum::Json<ScanImageBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "read")?;
+    let image = body.image.trim();
+    if image.is_empty()
+        || image.len() > 256
+        || image.starts_with('-')
+        || image.contains("..")
+        || image.chars().any(|c| {
+            c.is_whitespace() || matches!(c, ';' | '|' | '&' | '$' | '`' | '\'' | '"' | '<' | '>')
+        })
+    {
+        return Err(AppError::BadRequest("Nama image Docker tidak valid".into()));
+    }
+
+    if !run_safe_command("which", &["trivy"], 1500).await.ok {
+        return Ok(ok(
+            json!({
+                "scanner": "none",
+                "installed": false,
+                "image": image,
+                "message": "Trivy belum terpasang pada host",
+            }),
+            "Trivy belum terpasang",
+        ));
+    }
+
+    let out = run_safe_command(
+        "trivy",
+        &["image", "--format", "json", "--quiet", image],
+        60_000,
+    )
+    .await;
+
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut vulns_top = Vec::new();
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&out.stdout) {
+        if let Some(results) = parsed.get("Results").and_then(|v| v.as_array()) {
+            for r in results {
+                if let Some(vulns) = r.get("Vulnerabilities").and_then(|v| v.as_array()) {
+                    for v in vulns {
+                        let sev = v["Severity"].as_str().unwrap_or("UNKNOWN").to_string();
+                        *counts.entry(sev.clone()).or_insert(0) += 1;
+                        if vulns_top.len() < 40 {
+                            vulns_top.push(json!({
+                                "id": v["VulnerabilityID"],
+                                "pkgName": v["PkgName"],
+                                "installedVersion": v["InstalledVersion"],
+                                "fixedVersion": v["FixedVersion"],
+                                "severity": sev,
+                                "title": v["Title"],
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(ok(
+        json!({
+            "scanner": "trivy",
+            "installed": true,
+            "image": image,
+            "severityCounts": counts,
+            "vulnerabilities": vulns_top,
+        }),
+        "Pemindaian kerentanan image Docker selesai",
+    ))
+}

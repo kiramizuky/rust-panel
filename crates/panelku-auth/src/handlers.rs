@@ -110,21 +110,16 @@ async fn write_audit(
     status: &str,
     details: serde_json::Value,
 ) {
-    let now = Utc::now().to_rfc3339();
-    let _ = sqlx::query(
-        "INSERT INTO audit_logs (id, user_id, username, action, resource, details, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(user_id)
-    .bind(username)
-    .bind(action)
-    .bind(resource)
-    .bind(details.to_string())
-    .bind(status)
-    .bind(now)
-    .execute(&ctx.db)
-    .await;
+    panelku_core::audit::record_audit_with_status(
+        &ctx.db,
+        user_id.map(str::to_string),
+        username.map(str::to_string),
+        action,
+        resource,
+        None,
+        status,
+        Some(details.to_string()),
+    );
 }
 
 async fn issue_session_tokens(

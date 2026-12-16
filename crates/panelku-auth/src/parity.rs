@@ -984,3 +984,181 @@ pub async fn verify_audit_chain(
     let report = panelku_core::audit::verify_audit_chain(&ctx.db).await?;
     Ok(ok(report, "Verifikasi rantai SHA-256 audit log selesai"))
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateScopedTokenBody {
+    pub name: String,
+    pub scopes: Vec<String>,
+    pub expires_in_days: Option<u32>,
+}
+
+async fn load_scoped_tokens_vec(db: &sqlx::SqlitePool) -> Result<Vec<Value>, AppError> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'api_scoped_tokens'")
+            .fetch_optional(db)
+            .await?;
+    Ok(row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default())
+}
+
+async fn save_scoped_tokens_vec(db: &sqlx::SqlitePool, tokens: &[Value]) -> Result<(), AppError> {
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'api_scoped_tokens', ?2, 'json', 'auth', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(serde_json::to_string(tokens).unwrap_or_else(|_| "[]".into()))
+    .bind(&now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn list_scoped_tokens(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    let all = load_scoped_tokens_vec(&ctx.db).await?;
+    let visible: Vec<Value> = all
+        .into_iter()
+        .filter(|t| {
+            user.is_super_admin
+                || t.get("userId").and_then(|v| v.as_str()) == Some(user.id.as_str())
+        })
+        .map(|t| {
+            json!({
+                "id": t["id"],
+                "name": t["name"],
+                "userId": t["userId"],
+                "username": t["username"],
+                "tokenPrefix": t["tokenPrefix"],
+                "scopes": t["scopes"],
+                "expiresAt": t["expiresAt"],
+                "revoked": t["revoked"],
+                "createdAt": t["createdAt"],
+            })
+        })
+        .collect();
+    Ok(ok(
+        json!({ "tokens": visible, "count": visible.len() }),
+        "Daftar scoped API token diambil",
+    ))
+}
+
+pub async fn create_scoped_token(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Json(body): Json<CreateScopedTokenBody>,
+) -> Result<impl IntoResponse, AppError> {
+    let name = body.name.trim();
+    if name.is_empty() || name.len() > 80 {
+        return Err(AppError::BadRequest("Nama token harus 1-80 karakter".into()));
+    }
+    let clean_scopes: Vec<String> = body
+        .scopes
+        .into_iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| {
+            !s.is_empty()
+                && s.contains(':')
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '*'))
+        })
+        .collect();
+    if clean_scopes.is_empty() {
+        return Err(AppError::BadRequest(
+            "Minimal satu scope (misal read:monitor, deploy:websites, sec:contain) harus dipilih".into(),
+        ));
+    }
+
+    let id = Uuid::new_v4().to_string();
+    let plaintext = format!("pk_tok_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let token_hash = panelku_core::audit::sha256_hex(plaintext.as_bytes());
+    let prefix: String = plaintext.chars().take(16).collect();
+    let now = Utc::now();
+    let expires_at = body
+        .expires_in_days
+        .filter(|&d| d > 0)
+        .map(|d| (now + chrono::Duration::days(i64::from(d.min(3650)))).to_rfc3339());
+
+    let mut all = load_scoped_tokens_vec(&ctx.db).await?;
+    all.insert(
+        0,
+        json!({
+            "id": id,
+            "name": name,
+            "userId": user.id,
+            "username": user.username,
+            "tokenPrefix": prefix,
+            "tokenHash": token_hash,
+            "scopes": clean_scopes,
+            "expiresAt": expires_at,
+            "revoked": false,
+            "createdAt": now.to_rfc3339(),
+        }),
+    );
+    save_scoped_tokens_vec(&ctx.db, &all).await?;
+
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "auth.scoped_token.create",
+        "auth",
+        Some(id.clone()),
+        Some(json!({ "name": name, "scopes": clean_scopes }).to_string()),
+    );
+
+    Ok(ok(
+        json!({
+            "id": id,
+            "name": name,
+            "token": plaintext,
+            "tokenPrefix": prefix,
+            "scopes": clean_scopes,
+            "expiresAt": expires_at,
+        }),
+        "Scoped API token dibuat (simpan sekarang, tidak ditampilkan lagi)",
+    ))
+}
+
+pub async fn revoke_scoped_token(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    let mut all = load_scoped_tokens_vec(&ctx.db).await?;
+    let mut found = false;
+    for entry in &mut all {
+        if entry.get("id").and_then(|v| v.as_str()) == Some(id.as_str()) {
+            let is_owner = entry.get("userId").and_then(|v| v.as_str()) == Some(user.id.as_str());
+            if !is_owner && !user.is_super_admin {
+                return Err(AppError::Forbidden("Cannot revoke another user's token".into()));
+            }
+            entry["revoked"] = Value::Bool(true);
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        return Err(AppError::NotFound("Scoped token tidak ditemukan".into()));
+    }
+    save_scoped_tokens_vec(&ctx.db, &all).await?;
+
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "auth.scoped_token.revoke",
+        "auth",
+        Some(id.clone()),
+        None,
+    );
+
+    Ok(ok(json!({ "id": id, "revoked": true }), "Scoped API token dicabut"))
+}

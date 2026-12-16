@@ -18,6 +18,54 @@ pub fn sha256_hex(data: &[u8]) -> String {
     out
 }
 
+pub fn verify_hmac_sha256_hex(secret: &str, payload: &[u8], signature_header: &str) -> bool {
+    let sig = signature_header
+        .trim()
+        .strip_prefix("sha256=")
+        .unwrap_or(signature_header.trim())
+        .to_ascii_lowercase();
+    if sig.len() != 64 {
+        return false;
+    }
+
+    let mut key_block = [0u8; 64];
+    let key_bytes = secret.as_bytes();
+    if key_bytes.len() > 64 {
+        let hashed = Sha256::digest(key_bytes);
+        key_block[..32].copy_from_slice(&hashed);
+    } else {
+        key_block[..key_bytes.len()].copy_from_slice(key_bytes);
+    }
+
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for i in 0..64 {
+        ipad[i] ^= key_block[i];
+        opad[i] ^= key_block[i];
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(payload);
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_digest);
+    let outer_digest = outer.finalize();
+
+    let mut expected = String::with_capacity(64);
+    for b in outer_digest {
+        let _ = write!(expected, "{b:02x}");
+    }
+
+    let mut diff = 0u8;
+    for (a, b) in expected.as_bytes().iter().zip(sig.as_bytes().iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
 pub fn sha256_file_hex(path: &std::path::Path) -> std::io::Result<String> {
     use std::io::Read;
     let mut file = std::fs::File::open(path)?;
@@ -64,19 +112,41 @@ pub fn record_audit(
     resource_id: Option<String>,
     details: Option<String>,
 ) {
+    record_audit_with_status(
+        db,
+        Some(user_id.into()),
+        Some(username.into()),
+        action,
+        resource,
+        resource_id,
+        "success",
+        details,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn record_audit_with_status(
+    db: &SqlitePool,
+    user_id: Option<String>,
+    username: Option<String>,
+    action: impl Into<String>,
+    resource: impl Into<String>,
+    resource_id: Option<String>,
+    status: impl Into<String>,
+    details: Option<String>,
+) {
     let db = db.clone();
     let id = Uuid::new_v4().to_string();
-    let user_id = user_id.into();
-    let username = username.into();
     let action = action.into();
     let resource = resource.into();
+    let status = status.into();
     let now = Utc::now().to_rfc3339();
 
     tokio::spawn(async move {
         let _guard = CHAIN_LOCK.lock().await;
         let _ = sqlx::query(
             "INSERT INTO audit_logs (id, user_id, username, action, resource, resource_id, details, status, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'success', ?8)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         )
         .bind(&id)
         .bind(&user_id)
@@ -85,6 +155,7 @@ pub fn record_audit(
         .bind(&resource)
         .bind(&resource_id)
         .bind(&details)
+        .bind(&status)
         .bind(&now)
         .execute(&db)
         .await;
@@ -99,7 +170,7 @@ pub fn record_audit(
             let prev_hash = prev.map(|(h,)| h).unwrap_or_else(|| "0".repeat(64));
             let payload_hash = sha256_hex(
                 format!(
-                    "{id}|{action}|{resource}|success|{}|{now}",
+                    "{id}|{action}|{resource}|{status}|{}|{now}",
                     details.as_deref().unwrap_or("")
                 )
                 .as_bytes(),
