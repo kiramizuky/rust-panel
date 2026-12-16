@@ -79,7 +79,7 @@ where
         .route("/api/tasks", get(advanced::list_tasks))
         .route("/api/tasks/metrics", get(advanced::list_tasks))
         .route("/api/tasks/{id}", get(advanced::get_task))
-        .route("/api/tasks/{queue}/{id}/cancel", post(advanced::list_tasks))
+        .route("/api/tasks/{id}/{job_id}/cancel", post(advanced::list_tasks))
         .route("/api/ai/status", get(advanced::ai_status))
         .route("/api/ai/chat", post(advanced::ai_chat))
         .route("/api/ai/exec", post(advanced::ai_chat))

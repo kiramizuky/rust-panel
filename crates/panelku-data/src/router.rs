@@ -156,7 +156,6 @@ where
             get(backup::list_backup_jobs).post(backup::save_backup_job),
         )
         .route("/api/backup/jobs/{id}", delete(backup::delete_backup_job))
-        .route("/api/backup/queue/metrics", get(backup::queue_metrics))
         .route(
             "/api/backup/snapshots",
             get(backup::list_snapshots).post(backup::create_snapshot),
