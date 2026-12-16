@@ -59,6 +59,9 @@ const MonitorPage = (() => {
         const cpuModel = [d.cpu?.manufacturer, d.cpu?.brand].filter(Boolean).join(' ');
         document.getElementById('sys-cpuModel').textContent = cpuModel || '—';
         document.getElementById('sys-cpuCores').textContent = d.cpu?.cores || '—';
+        const sysRam = d.ramTotal ?? d.memory?.total ?? 0;
+        const sysRamEl = document.getElementById('sys-ramTotal');
+        if (sysRamEl) sysRamEl.textContent = sysRam ? LP.formatBytes(sysRam) : '—';
       }
     } catch (err) {
       console.error('Failed to load sysinfo:', err);
@@ -82,7 +85,7 @@ const MonitorPage = (() => {
         <div class="mb-3">
           <div class="d-flex justify-content-between mb-1" style="font-size:12px;">
             <span class="font-mono" style="color: #cbd5e1;">${LP.escHtml(d.fs || d.mount)}</span>
-            <span style="color: #f8fafc;">${usedPct}% (${LP.formatBytes(used)} / ${LP.formatBytes(total)})</span>
+            <span style="color: #f8fafc;">${Math.round((usedPct || 0) * 10) / 10}% (${LP.formatBytes(used)} / ${LP.formatBytes(total)})</span>
           </div>
           <div class="progress" style="height:6px; background:rgba(255,255,255,0.1)">
             <div class="progress-bar ${usedPct > 80 ? 'bg-danger' : usedPct > 60 ? 'bg-warning' : 'bg-primary'}" style="width:${usedPct}%"></div>
@@ -156,8 +159,13 @@ const MonitorPage = (() => {
     const load = d.loadAvg || d.cpu?.loadAvg || [0, 0, 0];
     const memUsed = d.ramUsed ?? d.memory?.used ?? 0;
     const memTotal = d.ramTotal ?? d.memory?.total ?? 0;
-    const memPct = d.ramPercent ?? d.memory?.percent
-      ?? (memTotal ? Math.round((memUsed / memTotal) * 100) : 0);
+    const _rawMemPct = d.ramPercent ?? d.memory?.percent
+      ?? (memTotal ? ((memUsed / memTotal) * 100) : 0);
+    const memPct = Math.round(_rawMemPct * 10) / 10;
+    const sysRamEl = document.getElementById('sys-ramTotal');
+    if (sysRamEl && memTotal) sysRamEl.textContent = LP.formatBytes(memTotal);
+    const memCapEl = document.getElementById('memCapacityText');
+    if (memCapEl && memTotal) memCapEl.textContent = `(${LP.formatBytes(memUsed)} / ${LP.formatBytes(memTotal)})`;
     const uptime = d.uptime ?? d.system?.uptime ?? d.os?.uptime ?? 0;
     const disks = d.disks || d.disk || [];
     const networks = d.networks || d.network || [];

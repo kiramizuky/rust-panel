@@ -95,8 +95,21 @@ async fn handle_pty_socket(socket: WebSocket) {
         return;
     };
 
-    let shell = if cfg!(windows) { "powershell.exe" } else { "bash" };
-    let cmd = CommandBuilder::new(shell);
+    let mut cmd = if cfg!(windows) {
+        CommandBuilder::new("powershell.exe")
+    } else if let Ok(os_user) = std::env::var("PANELKU_TERMINAL_USER") {
+        let u = os_user.trim();
+        if !u.is_empty() && u != "root" && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+            let mut c = CommandBuilder::new("su");
+            c.args(["-", u]);
+            c
+        } else {
+            CommandBuilder::new("/bin/login")
+        }
+    } else {
+        CommandBuilder::new("/bin/login")
+    };
+    cmd.env("TERM", "xterm-256color");
     let Ok(mut child) = pair.slave.spawn_command(cmd) else {
         return;
     };

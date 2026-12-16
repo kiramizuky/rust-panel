@@ -52,9 +52,12 @@ pub struct TokenRequest {
 pub struct FileEntry {
     pub name: String,
     pub path: String,
+    #[serde(rename = "type")]
+    pub entry_type: &'static str,
     pub is_dir: bool,
     pub size: u64,
     pub modified: Option<String>,
+    pub permissions: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -139,12 +142,29 @@ pub async fn list_dir(
             .and_then(|m| m.modified().ok())
             .map(|t| chrono::DateTime::<Utc>::from(t).to_rfc3339());
 
+        let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        #[cfg(unix)]
+        let permissions = {
+            use std::os::unix::fs::PermissionsExt;
+            meta.as_ref()
+                .map(|m| format!("{:04o}", m.permissions().mode() & 0o7777))
+                .unwrap_or_else(|| "-".into())
+        };
+        #[cfg(not(unix))]
+        let permissions = if meta.as_ref().map(|m| m.permissions().readonly()).unwrap_or(false) {
+            "0444".to_string()
+        } else {
+            "0644".to_string()
+        };
+
         items.push(FileEntry {
             name,
             path: rel,
-            is_dir: meta.as_ref().map(|m| m.is_dir()).unwrap_or(false),
+            entry_type: if is_dir { "dir" } else { "file" },
+            is_dir,
             size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
             modified,
+            permissions,
         });
     }
     items.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
@@ -349,6 +369,7 @@ pub async fn get_info(
         json!({
             "path": rel,
             "isDir": meta.is_dir(),
+            "isDirectory": meta.is_dir(),
             "isFile": meta.is_file(),
             "size": meta.len(),
             "readonly": meta.permissions().readonly(),
@@ -419,7 +440,12 @@ pub async fn search_files(
                     .strip_prefix(&ctx.fs_root)
                     .map(|p| format!("/{}", p.to_string_lossy().replace('\\', "/")))
                     .unwrap_or_default();
-                results.push(json!({ "name": name, "path": rel_str, "isDir": is_dir }));
+                results.push(json!({
+                    "name": name,
+                    "path": rel_str,
+                    "type": if is_dir { "dir" } else { "file" },
+                    "isDir": is_dir,
+                }));
             }
             if is_dir {
                 stack.push((path, depth + 1));

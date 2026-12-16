@@ -114,8 +114,33 @@ pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLa
                         return;
                     };
 
-                    let shell = if cfg!(windows) { "powershell.exe" } else { "bash" };
-                    let mut cmd = CommandBuilder::new(shell);
+                    let mut cmd = if cfg!(windows) {
+                        CommandBuilder::new("powershell.exe")
+                    } else {
+                        let req_user = payload
+                            .as_ref()
+                            .and_then(|v| v.get("osUser"))
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|u| !u.is_empty() && *u != "root" && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+                        let env_user = std::env::var("PANELKU_TERMINAL_USER").ok();
+                        let target_user = req_user.or_else(|| {
+                            env_user
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|u| !u.is_empty() && *u != "root")
+                        });
+                        if let Some(os_user) = target_user {
+                            let mut c = CommandBuilder::new("su");
+                            c.args(["-", os_user]);
+                            c
+                        } else {
+                            // Never auto-login as root; require OS login prompt
+                            CommandBuilder::new("/bin/login")
+                        }
+                    };
+                    cmd.env("TERM", "xterm-256color");
+                    cmd.env("COLORTERM", "truecolor");
                     if let Some(cwd) = payload
                         .as_ref()
                         .and_then(|v| v.get("cwd"))
