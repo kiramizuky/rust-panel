@@ -1,58 +1,16 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use sysinfo::System;
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 use uuid::Uuid;
 
 use panelku_core::distro;
 use panelku_core::guard::run_safe_command;
 use panelku_core::ProcessRunner;
-
-async fn post_json_curl(url: &str, payload: &Value) -> Result<(), String> {
-    let mut child = Command::new("curl")
-        .args([
-            "-sS",
-            "-f",
-            "--max-time",
-            "10",
-            "-X",
-            "POST",
-            "-H",
-            "Content-Type: application/json",
-            "--data-binary",
-            "@-",
-            url,
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("curl spawn error: {e}"))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(payload.to_string().as_bytes())
-            .await
-            .map_err(|e| format!("curl stdin error: {e}"))?;
-    }
-
-    let out = child
-        .wait_with_output()
-        .await
-        .map_err(|e| format!("curl wait error: {e}"))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
-}
 
 async fn dispatch_alerts(db: &SqlitePool, message: &str) {
     let row: Option<(String, String, String, String)> = sqlx::query_as(
@@ -80,34 +38,40 @@ async fn dispatch_alerts(db: &SqlitePool, message: &str) {
             .unwrap_or_default();
         if !token.is_empty() && !chat_id.is_empty() {
             let url = format!("https://api.telegram.org/bot{token}/sendMessage");
-            let _ = post_json_curl(&url, &json!({ "chat_id": chat_id, "text": message })).await;
+            let _ = panelku_core::http::post_json(
+                &url,
+                &json!({ "chat_id": chat_id, "text": message }),
+                10,
+            )
+            .await;
         }
     }
 
     if dc["enabled"].as_bool() == Some(true) {
         let url = dc["webhookUrl"].as_str().unwrap_or("").trim();
         if !url.is_empty() {
-            let _ = post_json_curl(url, &json!({ "content": message })).await;
+            let _ = panelku_core::http::post_json(url, &json!({ "content": message }), 10).await;
         }
     }
 
     if sl["enabled"].as_bool() == Some(true) {
         let url = sl["webhookUrl"].as_str().unwrap_or("").trim();
         if !url.is_empty() {
-            let _ = post_json_curl(url, &json!({ "text": message })).await;
+            let _ = panelku_core::http::post_json(url, &json!({ "text": message }), 10).await;
         }
     }
 
     if wh["enabled"].as_bool() == Some(true) {
         let url = wh["url"].as_str().unwrap_or("").trim();
         if !url.is_empty() {
-            let _ = post_json_curl(
+            let _ = panelku_core::http::post_json(
                 url,
                 &json!({
                     "event": "panel.alert",
                     "message": message,
                     "timestamp": Utc::now().to_rfc3339(),
                 }),
+                10,
             )
             .await;
         }

@@ -239,9 +239,6 @@ async fn call_remote_agent(
     path: &str,
     payload: Option<&Value>,
 ) -> Result<Value, String> {
-    use std::process::Stdio;
-    use tokio::io::AsyncWriteExt;
-
     let api_key = ctx
         .vault
         .decrypt(encrypted_key)
@@ -263,74 +260,29 @@ async fn call_remote_agent(
         format!("/{path}")
     };
     let url = format!("{scheme}://{ip}:{port}{clean_path}");
+    let hdrs = [("X-API-Key", api_key.as_str())];
 
-    let mut args: Vec<String> = vec![
-        "-sS".into(),
-        "-f".into(),
-        "--max-time".into(),
-        "6".into(),
-        "-X".into(),
-        method.into(),
-        "-H".into(),
-        format!("X-API-Key: {api_key}"),
-        "-H".into(),
-        "Content-Type: application/json".into(),
-    ];
-
-    if use_mtls {
-        args.push("--cacert".into());
-        args.push(ca_crt.to_string_lossy().into_owned());
-        args.push("--cert".into());
-        args.push(node_crt.to_string_lossy().into_owned());
-        args.push("--key".into());
-        args.push(node_key.to_string_lossy().into_owned());
-    }
-
-    if payload.is_some() {
-        args.push("--data-binary".into());
-        args.push("@-".into());
-    }
-    args.push(url);
-
-    let mut cmd = tokio::process::Command::new("curl");
-    cmd.args(&args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if payload.is_some() {
-        cmd.stdin(Stdio::piped());
+    let (status, body) = if use_mtls {
+        panelku_core::http::request_json_mtls(
+            method,
+            &url,
+            &hdrs,
+            payload,
+            &ca_crt,
+            &node_crt,
+            &node_key,
+            6,
+        )
+        .await?
     } else {
-        cmd.stdin(Stdio::null());
+        panelku_core::http::request_json(method, &url, &hdrs, payload, 6).await?
+    };
+
+    if !(200..300).contains(&status) {
+        return Err(format!("Agent HTTP {status}: {body}"));
     }
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to spawn curl: {e}"))?;
-
-    if let Some(body) = payload {
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(body.to_string().as_bytes())
-                .await
-                .map_err(|e| format!("Failed writing payload: {e}"))?;
-        }
-    }
-
-    let out = child
-        .wait_with_output()
-        .await
-        .map_err(|e| format!("Failed waiting for curl: {e}"))?;
-
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            format!("Agent HTTP request failed (code {:?})", out.status.code())
-        } else {
-            stderr
-        });
-    }
-
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let parsed: Value = serde_json::from_str(&stdout)
+    let parsed: Value = serde_json::from_str(&body)
         .map_err(|e| format!("Invalid JSON from agent: {e}"))?;
     if parsed.get("success").and_then(|v| v.as_bool()) == Some(false) {
         let msg = parsed["message"]

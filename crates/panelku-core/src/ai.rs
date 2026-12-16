@@ -1,9 +1,5 @@
-use std::process::Stdio;
-
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 
 use crate::{AppError, SecretVault};
 
@@ -76,16 +72,13 @@ pub async fn ask_user_ai(
         )
     })?;
 
-    let (url, headers, body): (String, Vec<String>, Value) = match cfg.provider.as_str() {
+    let (url, headers, body): (String, Vec<(&'static str, String)>, Value) = match cfg.provider.as_str() {
         "gemini" => (
             format!(
                 "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
                 cfg.model
             ),
-            vec![
-                "Content-Type: application/json".into(),
-                format!("x-goog-api-key: {}", cfg.api_key),
-            ],
+            vec![("x-goog-api-key", cfg.api_key.clone())],
             json!({
                 "systemInstruction": { "parts": [{ "text": system_prompt }] },
                 "contents": [{ "role": "user", "parts": [{ "text": user_prompt }] }]
@@ -94,9 +87,8 @@ pub async fn ask_user_ai(
         "anthropic" => (
             "https://api.anthropic.com/v1/messages".into(),
             vec![
-                "Content-Type: application/json".into(),
-                format!("x-api-key: {}", cfg.api_key),
-                "anthropic-version: 2023-06-01".into(),
+                ("x-api-key", cfg.api_key.clone()),
+                ("anthropic-version", "2023-06-01".into()),
             ],
             json!({
                 "model": cfg.model,
@@ -107,7 +99,7 @@ pub async fn ask_user_ai(
         ),
         "ollama" => (
             "http://127.0.0.1:11434/api/chat".into(),
-            vec!["Content-Type: application/json".into()],
+            vec![],
             json!({
                 "model": cfg.model,
                 "stream": false,
@@ -119,10 +111,7 @@ pub async fn ask_user_ai(
         ),
         "openrouter" => (
             "https://openrouter.ai/api/v1/chat/completions".into(),
-            vec![
-                "Content-Type: application/json".into(),
-                format!("Authorization: Bearer {}", cfg.api_key),
-            ],
+            vec![("Authorization", format!("Bearer {}", cfg.api_key))],
             json!({
                 "model": cfg.model,
                 "messages": [
@@ -133,10 +122,7 @@ pub async fn ask_user_ai(
         ),
         "groq" => (
             "https://api.groq.com/openai/v1/chat/completions".into(),
-            vec![
-                "Content-Type: application/json".into(),
-                format!("Authorization: Bearer {}", cfg.api_key),
-            ],
+            vec![("Authorization", format!("Bearer {}", cfg.api_key))],
             json!({
                 "model": cfg.model,
                 "messages": [
@@ -147,10 +133,7 @@ pub async fn ask_user_ai(
         ),
         _ => (
             "https://api.openai.com/v1/chat/completions".into(),
-            vec![
-                "Content-Type: application/json".into(),
-                format!("Authorization: Bearer {}", cfg.api_key),
-            ],
+            vec![("Authorization", format!("Bearer {}", cfg.api_key))],
             json!({
                 "model": cfg.model,
                 "messages": [
@@ -161,43 +144,25 @@ pub async fn ask_user_ai(
         ),
     };
 
-    // Pass URL & headers via curl --config - on stdin so API keys never appear in `ps` args.
-    let mut cfg_txt = format!("url = \"{url}\"\nsilent\nshow-error\nmax-time = 35\n");
-    for h in headers {
-        let escaped = h.replace('\\', "\\\\").replace('"', "\\\"");
-        cfg_txt.push_str(&format!("header = \"{escaped}\"\n"));
-    }
-    let body_bytes = body.to_string();
-    let escaped_body = body_bytes.replace('\\', "\\\\").replace('"', "\\\"");
-    cfg_txt.push_str(&format!("data = \"{escaped_body}\"\n"));
-
-    let mut child = Command::new("curl")
-        .args(["--config", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| AppError::Internal(format!("Failed to invoke curl for AI request: {e}")))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(cfg_txt.as_bytes()).await;
-    }
-
-    let out = child
-        .wait_with_output()
+    let hdr_refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let (status, resp_text) = crate::http::request_json("POST", &url, &hdr_refs, Some(&body), 35)
         .await
-        .map_err(|e| AppError::Internal(format!("AI request failed: {e}")))?;
+        .map_err(AppError::Internal)?;
 
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(AppError::Internal(format!("AI provider request error: {err}")));
-    }
-
-    let resp: Value = serde_json::from_slice(&out.stdout)
-        .map_err(|e| AppError::Internal(format!("Invalid AI provider JSON response: {e}")))?;
+    let resp: Value = serde_json::from_str(&resp_text).map_err(|e| {
+        AppError::Internal(format!(
+            "Invalid AI provider JSON response (HTTP {status}): {e}"
+        ))
+    })?;
 
     if let Some(err_msg) = resp["error"]["message"].as_str() {
         return Err(AppError::BadRequest(format!("AI provider error: {err_msg}")));
+    }
+
+    if !(200..300).contains(&status) {
+        return Err(AppError::Internal(format!(
+            "AI provider returned HTTP {status}: {resp_text}"
+        )));
     }
 
     let text = match cfg.provider.as_str() {

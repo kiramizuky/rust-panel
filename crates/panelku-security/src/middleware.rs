@@ -112,6 +112,37 @@ async fn get_waf_block_rules(state: &SecurityMiddlewareState) -> Vec<(String, St
     fresh
 }
 
+fn check_rate_limit(
+    buckets: &DashMap<String, (Instant, u32)>,
+    key: String,
+    limit: u32,
+) -> Option<Response> {
+    let now = Instant::now();
+    let mut entry = buckets.entry(key).or_insert((now, 0));
+    if now.duration_since(entry.0) > Duration::from_secs(60) {
+        *entry = (now, 1);
+        return None;
+    }
+    entry.1 += 1;
+    if entry.1 > limit {
+        let mut resp = (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({
+                "success": false,
+                "message": "Rate limit exceeded. Try again later.",
+                "timestamp": Utc::now().to_rfc3339(),
+            })),
+        )
+            .into_response();
+        resp.headers_mut().insert(
+            axum::http::header::RETRY_AFTER,
+            axum::http::HeaderValue::from_static("60"),
+        );
+        return Some(resp);
+    }
+    None
+}
+
 pub async fn waf_and_rate_limit(
     State(state): State<SecurityMiddlewareState>,
     req: Request,
@@ -132,25 +163,21 @@ pub async fn waf_and_rate_limit(
         .unwrap_or("")
         .to_string();
 
-    // 1. Sliding-window rate limit (300 req / 60s per IP on /api/*)
-    if path.starts_with("/api/") {
-        let now = Instant::now();
-        let mut entry = state.rate_buckets.entry(ip.clone()).or_insert((now, 0));
-        if now.duration_since(entry.0) > Duration::from_secs(60) {
-            *entry = (now, 1);
-        } else {
-            entry.1 += 1;
-            if entry.1 > 300 {
-                return (
-                    StatusCode::TOO_MANY_REQUESTS,
-                    Json(json!({
-                        "success": false,
-                        "message": "Rate limit exceeded. Try again later.",
-                        "timestamp": Utc::now().to_rfc3339(),
-                    })),
-                )
-                    .into_response();
-            }
+    // 1. Adaptive sliding-window rate limit per IP
+    if matches!(
+        path.as_str(),
+        "/api/auth/login" | "/api/auth/2fa/verify" | "/api/auth/ldap/login"
+    ) {
+        if let Some(resp) = check_rate_limit(&state.rate_buckets, format!("auth:{ip}"), 15) {
+            return resp;
+        }
+    } else if path.starts_with("/api/agent/") {
+        if let Some(resp) = check_rate_limit(&state.rate_buckets, format!("agent:{ip}"), 120) {
+            return resp;
+        }
+    } else if path.starts_with("/api/") {
+        if let Some(resp) = check_rate_limit(&state.rate_buckets, ip.clone(), 300) {
+            return resp;
         }
     }
 

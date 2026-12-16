@@ -4,6 +4,7 @@ pub mod config;
 pub mod db;
 pub mod distro;
 pub mod guard;
+pub mod http;
 pub mod process;
 pub mod response;
 pub mod vault;

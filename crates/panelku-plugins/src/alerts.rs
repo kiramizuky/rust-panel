@@ -170,52 +170,6 @@ pub async fn webpush_unsubscribe(
     Ok(ok(json!({ "unsubscribed": true }), "WebPush subscription removed"))
 }
 
-async fn post_json_curl(url: &str, payload: &Value) -> Result<(), String> {
-    use std::process::Stdio;
-    use tokio::io::AsyncWriteExt;
-
-    let mut child = tokio::process::Command::new("curl")
-        .args([
-            "-sS",
-            "-f",
-            "--max-time",
-            "10",
-            "-X",
-            "POST",
-            "-H",
-            "Content-Type: application/json",
-            "--data-binary",
-            "@-",
-            url,
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Failed to spawn curl: {e}"))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(payload.to_string().as_bytes())
-            .await
-            .map_err(|e| format!("Failed to write request body: {e}"))?;
-    }
-
-    let out = child
-        .wait_with_output()
-        .await
-        .map_err(|e| format!("Failed awaiting curl: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if err.is_empty() {
-            format!("HTTP status error ({:?})", out.status.code())
-        } else {
-            err
-        });
-    }
-    Ok(())
-}
-
 pub async fn test_alert(
     user: AuthUser,
     State(ctx): State<PluginsCtx>,
@@ -256,7 +210,7 @@ pub async fn test_alert(
             .unwrap_or_default();
         if !token.is_empty() && !chat_id.is_empty() {
             let url = format!("https://api.telegram.org/bot{token}/sendMessage");
-            let res = post_json_curl(&url, &json!({ "chat_id": chat_id, "text": msg })).await;
+            let res = panelku_core::http::post_json(&url, &json!({ "chat_id": chat_id, "text": msg }), 10).await;
             if res.is_ok() {
                 sent_count += 1;
             }
@@ -271,7 +225,7 @@ pub async fn test_alert(
     if dc["enabled"].as_bool() == Some(true) {
         let url = dc["webhookUrl"].as_str().unwrap_or("").trim();
         if !url.is_empty() {
-            let res = post_json_curl(url, &json!({ "content": msg })).await;
+            let res = panelku_core::http::post_json(url, &json!({ "content": msg }), 10).await;
             if res.is_ok() {
                 sent_count += 1;
             }
@@ -286,7 +240,7 @@ pub async fn test_alert(
     if sl["enabled"].as_bool() == Some(true) {
         let url = sl["webhookUrl"].as_str().unwrap_or("").trim();
         if !url.is_empty() {
-            let res = post_json_curl(url, &json!({ "text": msg })).await;
+            let res = panelku_core::http::post_json(url, &json!({ "text": msg }), 10).await;
             if res.is_ok() {
                 sent_count += 1;
             }
@@ -301,9 +255,10 @@ pub async fn test_alert(
     if wh["enabled"].as_bool() == Some(true) {
         let url = wh["url"].as_str().unwrap_or("").trim();
         if !url.is_empty() {
-            let res = post_json_curl(
+            let res = panelku_core::http::post_json(
                 url,
                 &json!({ "event": "alert.test", "message": msg, "timestamp": now }),
+                10,
             )
             .await;
             if res.is_ok() {

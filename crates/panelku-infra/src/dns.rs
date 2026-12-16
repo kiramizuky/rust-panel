@@ -178,6 +178,27 @@ fn validate_dns_id(s: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+async fn cloudflare_request(
+    method: &str,
+    url: &str,
+    token: &str,
+    payload: Option<&Value>,
+) -> Value {
+    let bearer = format!("Bearer {token}");
+    match panelku_core::http::request_json(
+        method,
+        url,
+        &[("Authorization", bearer.as_str())],
+        payload,
+        10,
+    )
+    .await
+    {
+        Ok((_status, body)) => serde_json::from_str(&body).unwrap_or_else(|_| json!({})),
+        Err(e) => json!({ "success": false, "errors": [{ "message": e }], "result": [] }),
+    }
+}
+
 pub async fn list_zones(
     user: AuthUser,
     State(ctx): State<InfraCtx>,
@@ -186,14 +207,13 @@ pub async fn list_zones(
     user.require_permission("dns", "read")?;
     let token = load_provider_token(&ctx, &provider).await?;
     if provider == "cloudflare" {
-        let auth = format!("Authorization: Bearer {token}");
-        let out = panelku_core::guard::run_safe_command(
-            "curl",
-            &["-sS", "-H", &auth, "https://api.cloudflare.com/client/v4/zones?per_page=50"],
-            10_000,
+        let parsed = cloudflare_request(
+            "GET",
+            "https://api.cloudflare.com/client/v4/zones?per_page=50",
+            &token,
+            None,
         )
         .await;
-        let parsed: Value = serde_json::from_str(&out.stdout).unwrap_or_else(|_| json!({ "result": [] }));
         return Ok(ok(
             json!({ "zones": parsed.get("result").cloned().unwrap_or_else(|| json!([])) }),
             "Daftar zona DNS berhasil diambil",
@@ -211,10 +231,8 @@ pub async fn list_records(
     validate_dns_id(&zone_id)?;
     let token = load_provider_token(&ctx, &provider).await?;
     if provider == "cloudflare" {
-        let auth = format!("Authorization: Bearer {token}");
         let url = format!("https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records?per_page=100");
-        let out = panelku_core::guard::run_safe_command("curl", &["-sS", "-H", &auth, &url], 10_000).await;
-        let parsed: Value = serde_json::from_str(&out.stdout).unwrap_or_else(|_| json!({ "result": [] }));
+        let parsed = cloudflare_request("GET", &url, &token, None).await;
         return Ok(ok(
             json!({ "records": parsed.get("result").cloned().unwrap_or_else(|| json!([])) }),
             "Daftar record DNS berhasil diambil",
@@ -233,16 +251,8 @@ pub async fn upsert_record(
     validate_dns_id(&zone_id)?;
     let token = load_provider_token(&ctx, &provider).await?;
     if provider == "cloudflare" {
-        let auth = format!("Authorization: Bearer {token}");
         let url = format!("https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records");
-        let payload = body.to_string();
-        let out = panelku_core::guard::run_safe_command(
-            "curl",
-            &["-sS", "-X", "POST", "-H", &auth, "-H", "Content-Type: application/json", "-d", &payload, &url],
-            10_000,
-        )
-        .await;
-        let parsed: Value = serde_json::from_str(&out.stdout).unwrap_or_else(|_| json!({}));
+        let parsed = cloudflare_request("POST", &url, &token, Some(&body)).await;
         return Ok(ok(parsed, "Record DNS berhasil dibuat"));
     }
     Err(AppError::BadRequest("Operasi record langsung baru mendukung Cloudflare".into()))
@@ -259,16 +269,8 @@ pub async fn update_record(
     validate_dns_id(&record_id)?;
     let token = load_provider_token(&ctx, &provider).await?;
     if provider == "cloudflare" {
-        let auth = format!("Authorization: Bearer {token}");
         let url = format!("https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records/{record_id}");
-        let payload = body.to_string();
-        let out = panelku_core::guard::run_safe_command(
-            "curl",
-            &["-sS", "-X", "PUT", "-H", &auth, "-H", "Content-Type: application/json", "-d", &payload, &url],
-            10_000,
-        )
-        .await;
-        let parsed: Value = serde_json::from_str(&out.stdout).unwrap_or_else(|_| json!({}));
+        let parsed = cloudflare_request("PUT", &url, &token, Some(&body)).await;
         return Ok(ok(parsed, "Record DNS berhasil diperbarui"));
     }
     Err(AppError::BadRequest("Operasi record langsung baru mendukung Cloudflare".into()))
@@ -284,15 +286,8 @@ pub async fn delete_record(
     validate_dns_id(&record_id)?;
     let token = load_provider_token(&ctx, &provider).await?;
     if provider == "cloudflare" {
-        let auth = format!("Authorization: Bearer {token}");
         let url = format!("https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records/{record_id}");
-        let out = panelku_core::guard::run_safe_command(
-            "curl",
-            &["-sS", "-X", "DELETE", "-H", &auth, &url],
-            10_000,
-        )
-        .await;
-        let parsed: Value = serde_json::from_str(&out.stdout).unwrap_or_else(|_| json!({}));
+        let parsed = cloudflare_request("DELETE", &url, &token, None).await;
         return Ok(ok(parsed, "Record DNS berhasil dihapus"));
     }
     Err(AppError::BadRequest("Operasi record langsung baru mendukung Cloudflare".into()))
@@ -307,10 +302,8 @@ pub async fn get_dnssec(
     validate_dns_id(&zone_id)?;
     let token = load_provider_token(&ctx, &provider).await?;
     if provider == "cloudflare" {
-        let auth = format!("Authorization: Bearer {token}");
         let url = format!("https://api.cloudflare.com/client/v4/zones/{zone_id}/dnssec");
-        let out = panelku_core::guard::run_safe_command("curl", &["-sS", "-H", &auth, &url], 10_000).await;
-        let parsed: Value = serde_json::from_str(&out.stdout).unwrap_or_else(|_| json!({}));
+        let parsed = cloudflare_request("GET", &url, &token, None).await;
         return Ok(ok(parsed, "Status DNSSEC diambil"));
     }
     Ok(ok(json!({ "status": "disabled" }), "Status DNSSEC diambil"))
@@ -325,17 +318,10 @@ pub async fn toggle_dnssec(
     validate_dns_id(&zone_id)?;
     let token = load_provider_token(&ctx, &provider).await?;
     if provider == "cloudflare" {
-        let auth = format!("Authorization: Bearer {token}");
         let url = format!("https://api.cloudflare.com/client/v4/zones/{zone_id}/dnssec");
         let status_str = if action == "enable" { "active" } else { "disabled" };
-        let payload = json!({ "status": status_str }).to_string();
-        let out = panelku_core::guard::run_safe_command(
-            "curl",
-            &["-sS", "-X", "PATCH", "-H", &auth, "-H", "Content-Type: application/json", "-d", &payload, &url],
-            10_000,
-        )
-        .await;
-        let parsed: Value = serde_json::from_str(&out.stdout).unwrap_or_else(|_| json!({}));
+        let payload = json!({ "status": status_str });
+        let parsed = cloudflare_request("PATCH", &url, &token, Some(&payload)).await;
         return Ok(ok(parsed, "DNSSEC diperbarui"));
     }
     Ok(ok(json!({ "status": action }), "DNSSEC diperbarui"))

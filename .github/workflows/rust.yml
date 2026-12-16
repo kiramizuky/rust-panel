@@ -71,6 +71,10 @@ jobs:
             echo "ERROR: Hardcoded credential or private key pattern detected!"
             exit 1
           fi
+          if grep -rnE 'run_safe_command\(\s*"curl"|Command::new\(\s*"curl"' crates/ 2>/dev/null; then
+            echo "ERROR: Subprocess curl found in crates/ (use panelku_core::http to avoid ps aux secret leaks)!"
+            exit 1
+          fi
 
       - name: Verify Rust safety, unique routes, distro abstraction & CSP
         run: |

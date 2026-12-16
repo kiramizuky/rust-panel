@@ -164,11 +164,72 @@ async fn issue_session_tokens(
     Ok((access_token, refresh_token))
 }
 
+static FAILED_LOGINS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, (u32, std::time::Instant)>>,
+> = std::sync::OnceLock::new();
+
+const LOCKOUT_MAX_ATTEMPTS: u32 = 5;
+const LOCKOUT_WINDOW_SECS: u64 = 15 * 60;
+
+fn failed_login_map(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, (u32, std::time::Instant)>> {
+    FAILED_LOGINS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn is_account_locked(username_key: &str) -> bool {
+    let Ok(mut map) = failed_login_map().lock() else {
+        return false;
+    };
+    let window = std::time::Duration::from_secs(LOCKOUT_WINDOW_SECS);
+    map.retain(|_, (_, ts)| ts.elapsed() < window);
+    map.get(username_key)
+        .is_some_and(|(count, ts)| *count >= LOCKOUT_MAX_ATTEMPTS && ts.elapsed() < window)
+}
+
+fn record_failed_attempt(username_key: &str) -> u32 {
+    let Ok(mut map) = failed_login_map().lock() else {
+        return 0;
+    };
+    let now = std::time::Instant::now();
+    let window = std::time::Duration::from_secs(LOCKOUT_WINDOW_SECS);
+    let entry = map.entry(username_key.to_string()).or_insert((0, now));
+    if now.duration_since(entry.1) >= window {
+        *entry = (1, now);
+    } else {
+        entry.0 += 1;
+        entry.1 = now;
+    }
+    entry.0
+}
+
+fn clear_failed_attempts(username_key: &str) {
+    if let Ok(mut map) = failed_login_map().lock() {
+        map.remove(username_key);
+    }
+}
+
 pub async fn login(
     State(ctx): State<AuthCtx>,
     headers: HeaderMap,
     axum::Json(body): axum::Json<LoginRequest>,
 ) -> Result<impl IntoResponse, AppError> {
+    let lock_key = body.username.trim().to_lowercase();
+    if is_account_locked(&lock_key) {
+        write_audit(
+            &ctx,
+            None,
+            Some(&body.username),
+            "auth.login",
+            "auth",
+            "locked_out",
+            json!({"reason": "too_many_failed_attempts"}),
+        )
+        .await;
+        return Err(AppError::Forbidden(
+            "Account temporarily locked due to too many failed login attempts. Try again in 15 minutes.".into(),
+        ));
+    }
+
     let row: Option<(String, String, String, String, String, i64, Option<String>, i64, i64)> =
         sqlx::query_as(
             "SELECT id, username, email, password, role_id, two_factor_enabled, two_factor_secret, is_active, is_super_admin
@@ -181,7 +242,9 @@ pub async fn login(
 
     let Some((id, username, email, pw_hash, role_id, tfa_enabled, _tfa_secret, is_active, is_super_admin)) = row
     else {
-        write_audit(&ctx, None, Some(&body.username), "auth.login", "auth", "failed", json!({"reason": "not_found"})).await;
+        let attempts = record_failed_attempt(&lock_key);
+        let status = if attempts >= LOCKOUT_MAX_ATTEMPTS { "locked_out" } else { "failed" };
+        write_audit(&ctx, None, Some(&body.username), "auth.login", "auth", status, json!({"reason": "not_found", "attempts": attempts})).await;
         return Err(AppError::Unauthorized("Invalid credentials".into()));
     };
 
@@ -190,9 +253,13 @@ pub async fn login(
     }
 
     if !verify_password(&body.password, &pw_hash) {
-        write_audit(&ctx, Some(&id), Some(&username), "auth.login", "auth", "failed", json!({"reason": "bad_password"})).await;
+        let attempts = record_failed_attempt(&lock_key);
+        let status = if attempts >= LOCKOUT_MAX_ATTEMPTS { "locked_out" } else { "failed" };
+        write_audit(&ctx, Some(&id), Some(&username), "auth.login", "auth", status, json!({"reason": "bad_password", "attempts": attempts})).await;
         return Err(AppError::Unauthorized("Invalid credentials".into()));
     }
+
+    clear_failed_attempts(&lock_key);
 
     if tfa_enabled != 0 {
         let temp_token = sign_temp_2fa_token(&ctx.app_secret, &id, &username)?;
