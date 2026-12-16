@@ -24,6 +24,7 @@ pub fn data_router<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
     DataCtx: axum::extract::FromRef<S>,
+    panelku_auth::router::AuthCtx: axum::extract::FromRef<S>,
 {
     Router::new()
         // Database Explorer & Streaming Dump

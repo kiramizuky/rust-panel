@@ -24,6 +24,7 @@ pub fn infra_router<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
     InfraCtx: axum::extract::FromRef<S>,
+    panelku_auth::router::AuthCtx: axum::extract::FromRef<S>,
 {
     Router::new()
         // Docker

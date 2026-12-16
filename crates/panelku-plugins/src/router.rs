@@ -23,6 +23,7 @@ pub fn plugins_router<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
     PluginsCtx: axum::extract::FromRef<S>,
+    panelku_auth::router::AuthCtx: axum::extract::FromRef<S>,
 {
     Router::new()
         // Plugins & Marketplace & Dynamic Loader
