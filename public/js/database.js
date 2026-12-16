@@ -397,12 +397,13 @@ const DB = (() => {
 
     try {
       const res = await LP.get(`/database/explore?type=${activeType}&name=${encodeURIComponent(activeDb)}&schema=${encodeURIComponent(activeSchema)}`);
-      if (res?.success && Array.isArray(res.data.tables)) {
-        document.getElementById('explorerTableCount').textContent = res.data.tables.length;
-        if (res.data.tables.length === 0) {
+      const tables = LP.asArray(res?.data, 'tables');
+      if (res?.success) {
+        document.getElementById('explorerTableCount').textContent = tables.length;
+        if (tables.length === 0) {
           listEl.innerHTML = '<p class="text-muted" style="font-size:12px;">No tables found</p>';
         } else {
-          listEl.innerHTML = res.data.tables.map(tbl => `
+          listEl.innerHTML = tables.map(tbl => `
             <button class="btn-lp btn-lp-ghost btn-lp-sm text-start w-100" style="padding:5px 8px;font-size:12px;${activeTable === tbl ? 'background:rgba(99,102,241,0.15);color:var(--accent-primary);' : ''}" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { DB.selectTable((LP.escHtml(tbl)))
     })}">
               <i class="bi bi-table text-info me-1"></i> ${LP.escHtml(tbl)}
@@ -697,8 +698,9 @@ const DB = (() => {
   async function loadHistory() {
     try {
       const res = await LP.get('/database/query-history');
-      if (res?.success && res.data.history?.length > 0) {
-        document.getElementById('historyList').innerHTML = res.data.history.slice(0, 50).map(h => `
+      const history = LP.asArray(res.data, 'history');
+      if (res?.success && history.length > 0) {
+        document.getElementById('historyList').innerHTML = history.slice(0, 50).map(h => `
           <div class="lp-glass-card" style="padding:10px;margin-bottom:5px;font-size:12px;cursor:pointer;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { document.getElementById('queryInput').value=(LP.escHtml(h.query).replace(/'/g, "\\'"));DB.switchExplorerTab('query')
     })}">
             <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
@@ -727,8 +729,9 @@ const DB = (() => {
   async function populateExportTables() {
     try {
       const res = await LP.get(`/database/explore?type=${activeType}&name=${encodeURIComponent(activeDb)}&schema=${encodeURIComponent(activeSchema)}`);
-      if (res?.success && Array.isArray(res.data.tables)) {
-        const html = res.data.tables.map(t => `<option value="${LP.escHtml(t)}">${LP.escHtml(t)}</option>`).join('');
+      const tbls = LP.asArray(res.data, 'tables');
+      if (res?.success && tbls.length > 0) {
+        const html = tbls.map(t => `<option value="${LP.escHtml(t)}">${LP.escHtml(t)}</option>`).join('');
         document.getElementById('exportTableSelect').innerHTML = html;
         document.getElementById('importTableSelect').innerHTML = html;
       }
@@ -1166,8 +1169,9 @@ const DB = (() => {
 
     try {
       const res = await LP.get(`/database/backups?type=${encodeURIComponent(type)}&name=${encodeURIComponent(name)}`);
-      if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
-        selectEl.innerHTML = res.data.map(b => `
+      const bks = LP.asArray(res.data, 'backups', 'snapshots');
+      if (res?.success && bks.length > 0) {
+        selectEl.innerHTML = bks.map(b => `
           <option value="${LP.escHtml(b.filename)}">${LP.escHtml(b.filename)} (${LP.formatBytes(b.size)} - ${new Date(b.created).toLocaleString()})</option>
         `).join('');
       } else {
@@ -1308,7 +1312,7 @@ const DB = (() => {
       LP.toast('Menjalankan auto-backup database...', 'info');
       const res = await LP.post('/database/autobackup/run');
       if (res?.success) {
-        const count = res.data?.results?.filter(r => r.status === 'success').length || 0;
+        const count = LP.asArray(res.data, 'results').filter(r => r.status === 'success').length || (res.data?.snapshotId ? 1 : 0);
         LP.toast(`Auto-backup complete: ${count} database(s) backed up!`, 'success');
       } else {
         LP.toast(res?.message || 'Auto-backup failed to run', 'error');
@@ -1341,7 +1345,10 @@ const DB = (() => {
         return;
       }
 
-      const { applied = [], pending = [] } = res.data || {};
+      const dMig = res.data || {};
+      const allMigs = LP.asArray(dMig, 'migrations');
+      const applied = LP.asArray(dMig.applied).length > 0 ? LP.asArray(dMig.applied) : allMigs.filter(m => m.status === 'applied');
+      const pending = LP.asArray(dMig.pending).length > 0 ? LP.asArray(dMig.pending) : allMigs.filter(m => m.status !== 'applied');
       const allRows = [];
 
       applied.forEach(m => {

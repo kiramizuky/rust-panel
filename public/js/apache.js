@@ -150,7 +150,7 @@ const ApachePage = {
       const res = await LP.get('/apache/vhosts');
       if (!res?.success) throw new Error(res?.message);
 
-      const vhosts = res.data?.vhosts || [];
+      const vhosts = LP.asArray(res.data, 'vhosts');
       const tbody = document.getElementById('vhostsTableBody');
 
       if (vhosts.length === 0) {
@@ -310,7 +310,8 @@ const ApachePage = {
       const res = await LP.get(`/apache/logs?${qs}`);
       if (!res?.success) throw new Error(res?.message);
 
-      const { logFile, lines } = res.data;
+      const lines = LP.asArray(res.data, 'lines');
+      const logFile = res.data?.logFile;
       document.getElementById('logFilePath').textContent = logFile || '';
 
       const output = document.getElementById('logOutputArea');
@@ -331,7 +332,9 @@ const ApachePage = {
       const res = await LP.get('/apache/modules');
       if (!res?.success) throw new Error(res?.message);
 
-      const { enabled, available } = res.data?.modules || { enabled: [], available: [] };
+      const modObj = res.data?.modules || {};
+      const enabled = LP.asArray(modObj.enabled);
+      const available = LP.asArray(modObj.available);
       const container = document.getElementById('moduleListContainer');
 
       const allModules = [...new Set([...available, ...enabled])];

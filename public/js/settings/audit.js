@@ -16,11 +16,13 @@ const AuditPage = (() => {
         const data = res.data;
         
         // Sum total logins (7d)
-        const totalLogins = data.logins.reduce((sum, item) => sum + item.count, 0);
+        const logins = LP.asArray(data.logins);
+        const totalLogins = logins.reduce((sum, item) => sum + (item.count || 0), 0);
         document.getElementById('statTotalLogins').textContent = totalLogins;
         
         // Sum total terminal commands (7d)
-        const totalCmds = data.terminalCmds.reduce((sum, item) => sum + item.count, 0);
+        const terminalCmds = LP.asArray(data.terminalCmds);
+        const totalCmds = terminalCmds.reduce((sum, item) => sum + (item.count || 0), 0);
         document.getElementById('statTotalCmds').textContent = totalCmds;
 
         // Top command
@@ -28,8 +30,8 @@ const AuditPage = (() => {
         document.getElementById('statTopCmd').textContent = topCmd;
 
         // Render charts
-        renderLoginsChart(data.logins);
-        renderCommandsChart(data.terminalCmds);
+        renderLoginsChart(logins);
+        renderCommandsChart(terminalCmds);
       }
     } catch (err) {
       console.error('Failed to load audit stats:', err);
@@ -39,8 +41,9 @@ const AuditPage = (() => {
   async function loadLogs() {
     try {
       const res = await LP.get('/system/audit/logs?limit=150');
-      if (res?.success && res.data?.logs) {
-        allLogs = res.data.logs;
+      const logs = LP.asArray(res?.data, 'logs');
+      if (res?.success && logs.length >= 0) {
+        allLogs = logs;
         renderLogsTable(allLogs);
 
         // Auto-filter if ?filter=password_policy is present in URL
@@ -64,6 +67,7 @@ const AuditPage = (() => {
   }
 
   function renderLogsTable(logs) {
+    logs = LP.asArray(logs);
     const tbody = document.getElementById('auditLogsTableBody');
     if (logs.length === 0) {
       tbody.innerHTML = `
@@ -97,7 +101,7 @@ const AuditPage = (() => {
     const type = document.getElementById('logTypeFilter').value;
     const query = document.getElementById('logSearch').value.toLowerCase().trim();
 
-    let filtered = allLogs;
+    let filtered = LP.asArray(allLogs);
     if (type !== 'all') {
       filtered = filtered.filter(l => l.type === type);
     }
@@ -116,7 +120,7 @@ const AuditPage = (() => {
     const ctx = document.getElementById('chartLogins').getContext('2d');
     
     // Sort chronological for chart
-    const dataSorted = [...logins].reverse();
+    const dataSorted = LP.asArray(logins).slice().reverse();
     const labels = dataSorted.map(item => item.date);
     const dataset = dataSorted.map(item => item.count);
 
@@ -150,7 +154,7 @@ const AuditPage = (() => {
   function renderCommandsChart(commands) {
     const ctx = document.getElementById('chartCommands').getContext('2d');
     
-    const dataSorted = [...commands].reverse();
+    const dataSorted = LP.asArray(commands).slice().reverse();
     const labels = dataSorted.map(item => item.date);
     const dataset = dataSorted.map(item => item.count);
 

@@ -1094,15 +1094,42 @@ const LP = {
     return bsModal;
   },
 
+  // Array Normalization Helper
+  asArray(val, ...keys) {
+    if (Array.isArray(val)) return val;
+    if (!val || typeof val !== 'object') return [];
+    for (const k of keys) {
+      if (Array.isArray(val[k])) return val[k];
+    }
+    const commonKeys = [
+      'items', 'data', 'list', 'rows', 'results', 'entries', 'records',
+      'findings', 'patterns', 'fixPatterns', 'backups', 'snapshots', 'nodes',
+      'zones', 'providers', 'services', 'processes', 'containers', 'images',
+      'certificates', 'certs', 'rules', 'websites', 'domains', 'accounts',
+      'users', 'roles', 'logs', 'history', 'tasks', 'plugins', 'sessions',
+      'passkeys', 'keys', 'files', 'databases', 'tables', 'collections',
+      'migrations', 'jobs', 'alerts', 'notifications', 'devices', 'gpus',
+      'profiles', 'fans', 'hits', 'traps', 'ips', 'versions', 'packages',
+      'venvs', 'apps', 'programs', 'sites', 'vhosts', 'queue'
+    ];
+    for (const k of commonKeys) {
+      if (Array.isArray(val[k])) return val[k];
+    }
+    const arrVals = Object.values(val).filter(v => Array.isArray(v));
+    if (arrVals.length === 1) return arrVals[0];
+    return [];
+  },
+
   // Pagination Helper
   _paginationState: {},
   paginate(data, itemsPerPage, tbodyId, paginationContainerId, renderRowFn, emptyMessage, colspan) {
+    data = this.asArray(data);
     const tbody = document.getElementById(tbodyId);
     const pagContainer = document.getElementById(paginationContainerId);
     const safeColspan = this.escHtml(String(colspan || 1));
     const safeEmpty = this.escHtml(emptyMessage || '');
     
-    if (!data || data.length === 0) {
+    if (data.length === 0) {
       if (tbody) tbody.innerHTML = `<tr><td colspan="${safeColspan}" class="text-center text-muted">${safeEmpty}</td></tr>`;
       if (pagContainer) pagContainer.innerHTML = '';
       return;

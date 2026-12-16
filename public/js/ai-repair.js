@@ -124,7 +124,7 @@ const AIRepairPage = {
             <i class="bi bi-server text-primary me-1"></i> Services (${data.services?.length || 0})
           </h6>
           <div style="max-height:250px;overflow-y:auto;">
-            ${(data.services || []).map(s => `
+            ${LP.asArray(data.services).map(s => `
               <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.04);font-size:12px;">
                 <span style="color:var(--text-primary);">${s.name}</span>
                 <span class="lp-badge lp-badge-${s.status === 'running' ? 'success' : (s.status === 'stopped' ? 'danger' : 'secondary')}" style="font-size:9px;">${s.status}</span>
@@ -167,9 +167,9 @@ const AIRepairPage = {
           <h6 style="font-size:13px;font-weight:600;margin-bottom:8px;">
             <i class="bi bi-exclamation-triangle text-warning me-1"></i> Issues Found
           </h6>
-          ${(data.issues || []).length === 0
+          ${LP.asArray(data.issues).length === 0
             ? '<div style="font-size:12px;color:var(--text-muted);padding:8px 0;">No issues detected. System is healthy.</div>'
-            : data.issues.map(i => `
+            : LP.asArray(data.issues).map(i => `
               <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.04);font-size:12px;">
                 <span style="color:var(--text-primary);">
                   <span class="lp-badge lp-badge-${issueColors[i.severity] || 'secondary'}" style="font-size:8px;text-transform:uppercase;margin-right:8px;">${i.severity}</span>
@@ -178,12 +178,12 @@ const AIRepairPage = {
               </div>
             `).join('')}
         </div>
-        ${(data.recommendations || []).length > 0 ? `
+        ${LP.asArray(data.recommendations).length > 0 ? `
           <div class="col-12">
             <h6 style="font-size:13px;font-weight:600;margin-bottom:8px;">
               <i class="bi bi-lightbulb text-warning me-1"></i> Recommendations
             </h6>
-            ${data.recommendations.map(r => `
+            ${LP.asArray(data.recommendations).map(r => `
               <div style="font-size:12px;color:var(--text-secondary);padding:4px 0;">• ${r}</div>
             `).join('')}
           </div>
@@ -215,9 +215,10 @@ const AIRepairPage = {
         let html = '';
 
         // Issues
-        if (d.issues?.length > 0) {
+        const issues = LP.asArray(d.issues);
+        if (issues.length > 0) {
           html += '<div style="margin-bottom:10px;"><strong>🔍 Detected Issues:</strong></div>';
-          d.issues.forEach(i => {
+          issues.forEach(i => {
             html += `<div style="padding:4px 0;font-size:12px;">• <span style="color:${i.severity === 'critical' ? '#ef4444' : (i.severity === 'high' ? '#f59e0b' : '#3b82f6')};">[${i.severity}]</span> <strong>${i.name}</strong>${i.autoFixable ? ' <span class="lp-badge lp-badge-success" style="font-size:9px;">Auto-fixable</span>' : ''}</div>`;
             if (i.diagnosis) html += `<pre style="margin:4px 0 8px 16px;font-size:11px;color:var(--text-muted);">${LP.escapeHtml(i.diagnosis)}</pre>`;
           });
@@ -286,7 +287,7 @@ const AIRepairPage = {
     try {
       const res = await LP.get('/ai-repair/fix-patterns');
       if (res?.success) {
-        this.fixPatterns = res.data || [];
+        this.fixPatterns = LP.asArray(res.data, 'patterns', 'fixPatterns');
         this._renderFixPatterns();
       }
     } catch { /* ignore */ }
@@ -295,7 +296,7 @@ const AIRepairPage = {
   _renderFixPatterns() {
     const container = document.getElementById('fixPatternsContainer');
     const sevColors = { critical: 'danger', high: 'warning', medium: 'info' };
-    container.innerHTML = (this.fixPatterns || []).map(p => `
+    container.innerHTML = LP.asArray(this.fixPatterns).map(p => `
       <div class="col-md-6">
         <div class="lp-glass-card" style="padding:14px;border-left:3px solid ${p.severity === 'critical' ? '#ef4444' : (p.severity === 'high' ? '#f59e0b' : '#3b82f6')};">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px;">
@@ -314,7 +315,7 @@ const AIRepairPage = {
 
   async runFix(fixId) {
     const fixParams = {};
-    const pattern = (this.fixPatterns || []).find(p => p.id === fixId);
+    const pattern = LP.asArray(this.fixPatterns).find(p => p.id === fixId);
 
     // Ask for params based on fix type
     if (fixId === 'port.conflict') {

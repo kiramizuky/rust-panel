@@ -522,7 +522,7 @@
           ...options,
           challenge: b64urlToBuf(options.challenge),
         };
-        if (publicKeyOpts.allowCredentials) {
+        if (Array.isArray(publicKeyOpts.allowCredentials)) {
           publicKeyOpts.allowCredentials = publicKeyOpts.allowCredentials.map(c => ({
             ...c,
             id: b64urlToBuf(c.id),

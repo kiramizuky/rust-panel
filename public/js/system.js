@@ -78,7 +78,7 @@ const SystemPage = {
     try {
       const res = await LP.get('/system/services');
       if (res?.success) {
-        this._allServices = res.data;
+        this._allServices = res.data || {};
         this.renderServices();
       } else {
         tbody.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:20px;color:var(--accent-danger)">Error: ${LP.escHtml(res?.message || 'Failed to load services')}</td></tr>`;
@@ -96,15 +96,18 @@ const SystemPage = {
     const tbody = document.getElementById('servicesTableBody');
     const search = (document.getElementById('serviceSearch').value || '').toLowerCase();
     
-    const services = Object.keys(this._allServices).filter(svc => svc.toLowerCase().includes(search));
+    const services = Array.isArray(this._allServices)
+      ? this._allServices.filter(s => String(s.name || s).toLowerCase().includes(search))
+      : Object.keys(this._allServices || {}).filter(svc => svc.toLowerCase().includes(search));
 
     if (services.length === 0) {
       tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;padding:20px;color:var(--text-muted)">No services found</td></tr>';
       return;
     }
 
-    tbody.innerHTML = services.map(svc => {
-      const val = this._allServices[svc];
+    tbody.innerHTML = services.map(item => {
+      const svc = typeof item === 'string' ? item : (item?.name || String(item));
+      const val = typeof item === 'string' ? this._allServices[svc] : item;
       const isRunning = typeof val === 'boolean' ? val : !!val?.active;
       return `
       <tr>
@@ -256,7 +259,7 @@ const SystemPage = {
     try {
       const res = await LP.get('/system/ssh/keys');
       if (res?.success) {
-        const keys = res.data;
+        const keys = LP.asArray(res.data, 'keys');
         if (keys.length === 0) {
           tbody.innerHTML = '<tr><td colspan="3" style="text-align:center; padding:15px; color:var(--text-muted);">No authorized SSH keys found.</td></tr>';
           return;
@@ -419,7 +422,7 @@ const SystemPage = {
     try {
       const res = await LP.get('/system/sysctl');
       if (res?.success) {
-        const info = res.data;
+        const info = res.data || {};
         const keys = Object.keys(info);
         if (keys.length === 0) {
           tbody.innerHTML = '<tr><td colspan="2" class="text-center text-muted">No sysctl info available</td></tr>';

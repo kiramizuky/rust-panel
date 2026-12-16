@@ -132,7 +132,7 @@ const MongoDBPage = {
     try {
       const res = await LP.get('/mongodb/databases');
       if (res?.success) {
-        const dbs = res.data.databases || [];
+        const dbs = LP.asArray(res.data, 'databases');
         const container = document.getElementById('mdbDatabaseList');
 
         if (!dbs.length) {
@@ -208,7 +208,7 @@ const MongoDBPage = {
     try {
       const res = await LP.get(`/mongodb/databases/${encodeURIComponent(dbName)}/collections`);
       if (res?.success) {
-        const collections = res.data.collections || [];
+        const collections = LP.asArray(res.data, 'collections');
         if (!collections.length) {
           container.innerHTML = '<div style="padding:15px;text-align:center;color:var(--text-muted);font-size:13px;">No collections in this database.</div>';
           return;
@@ -255,7 +255,7 @@ const MongoDBPage = {
     try {
       const res = await LP.get('/mongodb/users');
       if (res?.success) {
-        const users = res.data.users || [];
+        const users = LP.asArray(res.data, 'users');
         document.getElementById('mdbUserCount').textContent = users.length;
 
         if (!users.length) {
@@ -336,7 +336,7 @@ const MongoDBPage = {
     try {
       const res = await LP.get('/mongodb/databases');
       if (res?.success) {
-        const dbs = res.data.databases || [];
+        const dbs = LP.asArray(res.data, 'databases');
         const sel = document.getElementById(selectId);
         if (!sel) return;
         const current = sel.value;

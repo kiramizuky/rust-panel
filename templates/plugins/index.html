@@ -193,7 +193,7 @@ plugin-name/
         const res = await LP.get('/plugins');
         if (res?.success) {
           const payload = res.data;
-          const plugins = Array.isArray(payload) ? payload : (payload?.plugins || []);
+          const plugins = LP.asArray(payload, 'plugins');
           const policy = payload?.policy || null;
           renderPolicyBar(plugins, policy);
           renderInstalled(plugins);
@@ -221,7 +221,7 @@ plugin-name/
     }
 
     function renderInstalled(plugins) {
-      plugins = plugins.filter(p => p.installed);
+      plugins = LP.asArray(plugins).filter(p => p.installed);
       
       const container = document.getElementById('pluginsContainer');
       if (!plugins || plugins.length === 0) {
@@ -274,7 +274,7 @@ plugin-name/
       try {
         const res = await LP.get('/plugins/marketplace');
         if (res?.success) {
-          marketplaceData = Array.isArray(res.data) ? res.data : (res.data?.plugins || []);
+          marketplaceData = LP.asArray(res.data, 'plugins', 'marketplace');
           filterMarketplace();
         } else {
           container.innerHTML = '<div class="col-12" style="text-align:center;padding:30px;color:var(--accent-danger);">Failed to load marketplace</div>';
@@ -287,7 +287,7 @@ plugin-name/
     function filterMarketplace() {
       const cat = document.getElementById('mkCategory').value;
       const q = document.getElementById('mkSearch').value.toLowerCase();
-      const filtered = marketplaceData.filter(p => {
+      const filtered = LP.asArray(marketplaceData).filter(p => {
         if (cat !== 'all' && p.category !== cat) return false;
         if (q && !(p.name || '').toLowerCase().includes(q) && !(p.description || '').toLowerCase().includes(q)) return false;
         return true;

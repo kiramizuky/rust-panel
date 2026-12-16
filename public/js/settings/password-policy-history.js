@@ -14,7 +14,7 @@ const PolicyHistoryPage = {
 
     try {
       const res = await LP.api('/api/system/password-policy/history?limit=50');
-      const entries = res.data || [];
+      const entries = LP.asArray(res?.data, 'entries', 'history');
 
       if (entries.length === 0) {
         container.innerHTML = `

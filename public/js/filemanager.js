@@ -283,7 +283,7 @@ const FMPage = (() => {
         return;
       }
       
-      const items = res.data.results || [];
+      const items = LP.asArray(res.data, 'results', 'items');
       // To re-use renderItems, we need to map paths properly
       renderItems(items.map(item => ({
         ...item,

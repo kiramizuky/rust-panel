@@ -217,7 +217,7 @@ const BackupPage = {
       const res = await LP.get('/backup/jobs');
       if (!res?.success) throw new Error(res?.message);
 
-      const jobs = res.data?.jobs || [];
+      const jobs = LP.asArray(res.data, 'jobs');
       const container = document.getElementById('jobsListContainer');
 
       if (jobs.length === 0) {
@@ -488,7 +488,7 @@ const BackupPage = {
       const res = await LP.get('/backup');
       if (!res?.success) throw new Error(res?.message);
 
-      const backups = res.data || [];
+      const backups = LP.asArray(res.data, 'backups', 'snapshots');
       const tbody = document.getElementById('backupTableBody');
 
       if (backups.length === 0) {
@@ -548,7 +548,7 @@ const BackupPage = {
     if (['mysql', 'postgres', 'sqlite'].includes(type)) {
       selectEl.style.display = 'block';
       inputEl.style.display = 'none';
-      const dbs = (this._dbListCache && this._dbListCache[type]) || [];
+      const dbs = LP.asArray(this._dbListCache && this._dbListCache[type]);
 
       if (dbs.length === 0) {
         selectEl.innerHTML = '<option value="">-- No database found --</option>';
@@ -789,7 +789,7 @@ const BackupPage = {
       const res = await LP.get(`/backup/rclone/files?${qs}`);
       if (res?.success) {
         const data = res.data;
-        const files = data.files || [];
+        const files = LP.asArray(data, 'files');
         if (files.length === 0) {
           resultsEl.innerHTML = '<div style="padding:15px;text-align:center;color:var(--text-muted);">No files found at this path</div>';
         } else {
@@ -1055,8 +1055,8 @@ const BackupPage = {
       const res = await LP.get(`/backup/remote-backups?${qs}`);
       if (res?.success) {
         const data = res.data;
-        const files = data.files || [];
-        const dirs = data.dirs || [];
+        const files = LP.asArray(data, 'files');
+        const dirs = LP.asArray(data.dirs);
 
         let html = '';
         if (dirs.length > 0) {
@@ -1127,7 +1127,7 @@ const BackupPage = {
 
     try {
       const res = await LP.get('/backup/snapshots');
-      const snapshots = res?.data?.snapshots || [];
+      const snapshots = LP.asArray(res?.data, 'snapshots');
 
       if (snapshots.length === 0) {
         tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">No snapshot recovery points created yet.</td></tr>';

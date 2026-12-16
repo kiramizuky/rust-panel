@@ -21,7 +21,7 @@ const DNSPage = {
     try {
       const res = await LP.get('/dns/providers');
       if (res?.success) {
-        this.providers = res.data || [];
+        this.providers = LP.asArray(res.data, 'providers');
         this.renderProviders();
       }
     } catch { /* ignore */ }
@@ -83,7 +83,7 @@ const DNSPage = {
     try {
       const res = await LP.get(`/dns/${id}/zones`);
       if (res?.success) {
-        this.zones = res.data || [];
+        this.zones = LP.asArray(res.data, 'zones');
         this.renderZones();
         document.getElementById('currentProviderStatus').textContent = `${this.zones.length} zones loaded`;
       } else {
@@ -136,7 +136,7 @@ const DNSPage = {
     try {
       const res = await LP.get(`/dns/${this.activeProvider}/zones/${this.activeZoneId}/records`);
       if (res?.success) {
-        this.records = res.data || [];
+        this.records = LP.asArray(res.data, 'records');
         this.renderRecords();
       } else {
         _tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:20px;color:var(--accent-danger);">${LP.escHtml(res?.message || 'Failed to load records')}</td></tr>`;

@@ -41,7 +41,7 @@ const CronPage = (() => {
     try {
       const res = await LP.get('/cron');
       if (res?.success) {
-        renderTasks(res.data || []);
+        renderTasks(LP.asArray(res.data, 'tasks', 'crons', 'jobs'));
       }
     } catch (e) {
       console.error(e);

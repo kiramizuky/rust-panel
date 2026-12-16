@@ -25,7 +25,7 @@ const FirewallPage = {
           text.style.color = 'var(--text-muted)';
         }
 
-        this.allRules = rules;
+        this.allRules = LP.asArray(rules);
         this.renderRules(this.allRules);
         
         // Reset search field if it exists
@@ -126,7 +126,7 @@ const FirewallPage = {
   filterRules(query) {
     if (!query) return this.renderRules(this.allRules);
     query = query.toLowerCase();
-    const filtered = this.allRules.filter(r => 
+    const filtered = LP.asArray(this.allRules).filter(r => 
       String(r.to).toLowerCase().includes(query) ||
       String(r.from).toLowerCase().includes(query) ||
       String(r.action).toLowerCase().includes(query) ||

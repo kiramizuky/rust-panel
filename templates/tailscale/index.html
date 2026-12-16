@@ -172,8 +172,8 @@
             <td colspan="4" class="text-center text-muted py-3">No other peers connected in this Tailnet.</td>
           </tr>`;
         
-        if (this.status.peers && this.status.peers.length > 0) {
-          peersHtml = this.status.peers.map(p => {
+        if (LP.asArray(this.status?.peers).length > 0) {
+          peersHtml = LP.asArray(this.status?.peers).map(p => {
             let osIcon = 'bi-laptop';
             if (p.os === 'linux') osIcon = 'bi-ubuntu';
             if (p.os === 'windows') osIcon = 'bi-windows';

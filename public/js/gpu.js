@@ -14,7 +14,7 @@ const GPU = (() => {
         }
         contentEl.style.display = 'block';
         renderInfoCards(res.data);
-        renderGpuCards(res.data.gpus);
+        renderGpuCards(LP.asArray(res.data, 'gpus'));
         renderPowerSelect(res.data.gpus);
         loadProcesses();
       } else {
@@ -95,7 +95,7 @@ const GPU = (() => {
     try {
       const res = await LP.get('/gpu/processes');
       if (res?.success) {
-        const procs = res.data.processes || [];
+        const procs = LP.asArray(res.data, 'processes');
         document.getElementById('gpuProcessCount').textContent = `(${procs.length} running)`;
         const tbody = document.getElementById('gpuProcessesBody');
         if (procs.length === 0) {

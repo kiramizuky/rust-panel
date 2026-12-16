@@ -157,7 +157,7 @@ const NodeJSPage = {
       const res = await LP.get('/nodejs/versions/remote?filter=lts');
       if (!res?.success) throw new Error(res?.message);
 
-      const versions = res.data.versions || [];
+      const versions = LP.asArray(res.data, 'versions');
       const container = document.getElementById('remoteVersionsList');
 
       if (versions.length === 0) {
@@ -289,7 +289,7 @@ const NodeJSPage = {
     try {
       const res = await LP.get('/nodejs/packages');
       if (res?.success) {
-        const packages = res.data.packages || [];
+        const packages = LP.asArray(res.data, 'packages');
         if (packages.length === 0) {
           tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;padding:20px;color:var(--text-muted)">No global packages installed.</td></tr>';
           return;
@@ -377,7 +377,7 @@ const NodeJSPage = {
         }
 
         if (pm2Banner) pm2Banner.style.display = 'none';
-        const processes = data.processes || [];
+        const processes = LP.asArray(data, 'processes');
 
         if (processes.length === 0) {
           tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;color:var(--text-muted)">No PM2 processes running. Start one using the button above.</td></tr>';

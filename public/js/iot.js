@@ -59,8 +59,9 @@ const IOT = (() => {
         // Load users
         const usr = await LP.get('/iot/mqtt/users');
         const usrList = document.getElementById('mqttUsersList');
-        if (usr?.success && usr.data.users?.length > 0) {
-          usrList.innerHTML = usr.data.users.map(u => `
+        const users = LP.asArray(usr?.data, 'users');
+        if (usr?.success && users.length > 0) {
+          usrList.innerHTML = users.map(u => `
             <div style="display:flex;justify-content:space-between;align-items:center;padding:8px;border-bottom:1px solid rgba(255,255,255,0.05);">
               <span>${LP.escHtml(u.username)}</span>
               <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('IOT.deleteMqttUser', (LP.encJsArg(u.username)))
@@ -217,14 +218,15 @@ const IOT = (() => {
 
     try {
       const res = await LP.post('/iot/discover', { subnet });
-      if (res?.success && Array.isArray(res.data.devices)) {
-        if (res.data.devices.length === 0) {
+      const devices = LP.asArray(res.data, 'devices');
+      if (res?.success && (Array.isArray(res.data?.devices) || devices.length > 0)) {
+        if (devices.length === 0) {
           el.innerHTML = '<p class="text-muted">No devices found.</p>';
           return;
         }
-        el.innerHTML = `<div style="font-size:12px;margin-bottom:8px;color:var(--text-muted);">Found ${res.data.count} devices</div>
+        el.innerHTML = `<div style="font-size:12px;margin-bottom:8px;color:var(--text-muted);">Found ${res.data.count ?? devices.length} devices</div>
           <table class="lp-table" style="font-size:12px;"><thead><tr><th>IP Address</th><th>Hostname</th></tr></thead>
-          <tbody>${res.data.devices.map(d => `<tr><td>${d.ip}</td><td>${LP.escHtml(d.hostname)}</td></tr>`).join('')}</tbody></table>`;
+          <tbody>${devices.map(d => `<tr><td>${d.ip}</td><td>${LP.escHtml(d.hostname || d.mac || '')}</td></tr>`).join('')}</tbody></table>`;
       } else el.innerHTML = '<p class="text-danger">Failed to scan</p>';
     } catch { el.innerHTML = '<p class="text-danger">Error scanning network</p>'; }
   }

@@ -31,7 +31,7 @@ const WebsitesPage = (() => {
         return;
       }
 
-      const { websites } = res.data;
+      const websites = LP.asArray(res.data, 'websites');
       LP.paginate(websites, 10, 'websitesTableBody', 'websitesPagination', w => {
         const isProxy = w.type === 'proxy';
         const isSsl = Boolean(w.ssl && w.ssl.enabled);
@@ -558,7 +558,7 @@ const WebsitesPage = (() => {
             : `Retrieved: ${new Date().toLocaleTimeString()}`;
         }
         if (contentEl) {
-          const rawLines = res.data.lines || [];
+          const rawLines = LP.asArray(res.data, 'lines');
           if (rawLines.length === 0 || res.data.empty) {
             contentEl.textContent = rawLines[0] || '(Log file is currently empty)';
             contentEl.style.color = '#94a3b8';
@@ -698,7 +698,7 @@ const WebsitesPage = (() => {
         try {
           const res = await LP.get('/docker/containers');
           if (res?.success && res.data?.containers) {
-            res.data.containers.forEach(c => {
+            LP.asArray(res.data, 'containers').forEach(c => {
               const name = c.names[0] || c.id;
               const portInfo = c.ports?.find(p => p.PublicPort);
               const publicPort = portInfo ? portInfo.PublicPort : '';

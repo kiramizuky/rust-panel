@@ -12,7 +12,7 @@ const WAFPage = {
     try {
       const res = await LP.get('/waf/rules');
       if (res?.success) {
-        const rules = res.data;
+        const rules = LP.asArray(res.data, 'rules');
 
         LP.paginate(rules, 10, 'wafTableBody', 'wafPagination', r => `
           <tr>
@@ -111,7 +111,7 @@ const WAFPage = {
       if (res?.success && res.data) {
         const summary = res.data.summary || {};
         const score = summary.score !== undefined ? summary.score : 100;
-        const findings = res.data.findings || [];
+        const findings = LP.asArray(res.data, 'findings');
         
         const scoreTextEl = document.getElementById('securityScoreText');
         scoreTextEl.textContent = score;
@@ -233,23 +233,23 @@ const WAFPage = {
   renderThreatMap(data) {
     document.getElementById('tmTotalThreats').textContent = data.totalThreats || 0;
     document.getElementById('tmUniqueIps').textContent = data.uniqueIps || 0;
-    document.getElementById('tmTopCountry').textContent = data.topAttackingCountries[0]?.countryName || 'None';
+    document.getElementById('tmTopCountry').textContent = (LP.asArray(data.topAttackingCountries)[0]?.countryName) || 'None';
     document.getElementById('tmBlockedCount').textContent = data.blockedCountriesList?.length || 0;
 
     // Populate country select dropdown
     const selectEl = document.getElementById('geoBlockCountrySelect');
     if (selectEl && data.allCountryOptions) {
       selectEl.innerHTML = '<option value="">-- Choose Country --</option>' +
-        data.allCountryOptions.map(c => `<option value="${c.code}">${LP.escHtml(c.name)} (${c.code})</option>`).join('');
+        LP.asArray(data.allCountryOptions).map(c => `<option value="${c.code}">${LP.escHtml(c.name)} (${c.code})</option>`).join('');
     }
 
     // Render Country Bars
     const barsEl = document.getElementById('tmCountryBars');
     if (barsEl) {
-      if (!data.countries || data.countries.length === 0) {
+      if (LP.asArray(data.countries).length === 0) {
         barsEl.innerHTML = '<p class="text-muted" style="font-size:12px;">No intrusion events recorded yet.</p>';
       } else {
-        barsEl.innerHTML = data.countries.slice(0, 8).map(c => `
+        barsEl.innerHTML = LP.asArray(data.countries).slice(0, 8).map(c => `
           <div>
             <div style="display:flex; justify-content:space-between; font-size:11.5px; margin-bottom:4px;">
               <span style="font-weight:600; color:#fff;">
@@ -267,7 +267,7 @@ const WAFPage = {
     }
 
     // Store threat list for pagination & filtering
-    this._allThreats = data.threats || [];
+    this._allThreats = LP.asArray(data.threats);
     this._filteredThreats = [...this._allThreats];
     this._threatsPage = 1;
     this.renderThreatFeed();
@@ -574,7 +574,7 @@ const WAFPage = {
       }
 
       if (decisionsRes?.success && tbody) {
-        const decisions = decisionsRes.data?.decisions || [];
+        const decisions = LP.asArray(decisionsRes.data, 'decisions');
         if (decisions.length === 0) {
           tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">No active ban decisions</td></tr>';
           return;
@@ -675,9 +675,9 @@ const WAFPage = {
     try {
       const res = await LP.get('/waf/honeypot/hits');
       if (res?.success && res.data) {
-        const { hits, traps } = res.data;
+        const hits = LP.asArray(res.data, 'hits'); const traps = LP.asArray(res.data.traps);
 
-        if (pills && Array.isArray(traps)) {
+        if (pills && traps.length > 0) {
           pills.innerHTML = traps.map(t => `
             <span class="badge bg-dark border border-secondary font-mono" style="font-size:10.5px; padding:6px 10px;">
               <i class="bi bi-shield-lock-fill text-warning me-1"></i>${LP.escHtml(t)}

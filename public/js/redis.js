@@ -163,8 +163,8 @@ const RedisPage = {
     try {
       const res = await LP.get(`/redis/keys?db=${encodeURIComponent(db)}&match=${encodeURIComponent(match)}&count=100`);
       if (res?.success) {
-        const data = res.data;
-        const keys = data.keys || [];
+        const data = res.data || {};
+        const keys = LP.asArray(data, 'keys');
         if (!keys.length) {
           tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:15px;color:var(--text-muted);">No keys found.</td></tr>';
           return;
@@ -210,7 +210,8 @@ const RedisPage = {
     try {
       const res = await LP.get(`/redis/keys/${encodeURIComponent(key)}`);
       if (res?.success) {
-        const data = res.data;
+        const data = res.data || {};
+        const keys = LP.asArray(data, 'keys');
         document.getElementById('rdDetailKeyType').textContent = data.type;
         const val = data.value;
         document.getElementById('rdDetailValue').textContent = typeof val === 'object' ? JSON.stringify(val, null, 2) : String(val);
@@ -263,7 +264,7 @@ const RedisPage = {
     try {
       const res = await LP.get(`/redis/config?pattern=${encodeURIComponent(filter)}`);
       if (res?.success) {
-        const configs = res.data.configs || [];
+        const configs = LP.asArray(res.data, 'configs', 'config');
         if (!configs.length) {
           tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;padding:15px;color:var(--text-muted);">No config matching filter.</td></tr>';
           return;
@@ -302,7 +303,7 @@ const RedisPage = {
     try {
       const res = await LP.get('/redis/clients');
       if (res?.success) {
-        const clients = res.data.clients || [];
+        const clients = LP.asArray(res.data, 'clients');
         if (!clients.length) {
           tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:15px;color:var(--text-muted);">No connected clients.</td></tr>';
           return;
@@ -346,7 +347,7 @@ const RedisPage = {
     try {
       const res = await LP.get('/redis/slowlog?count=20');
       if (res?.success) {
-        const entries = res.data.entries || [];
+        const entries = LP.asArray(res.data, 'entries');
         if (!entries.length) {
           tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:15px;color:var(--text-muted);">No slow queries recorded.</td></tr>';
           return;

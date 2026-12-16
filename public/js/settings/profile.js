@@ -34,8 +34,8 @@ const ProfilePage = (() => {
 
     try {
       const res = await LP.get('/auth/passkey/list');
-      if (res?.data?.passkeys && res.data.passkeys.length > 0) {
-        container.innerHTML = res.data.passkeys.map(k => `
+      if (LP.asArray(res?.data, 'passkeys').length > 0) {
+        container.innerHTML = LP.asArray(res.data, 'passkeys').map(k => `
           <div class="d-flex align-items-center justify-content-between p-2 rounded" style="background:rgba(0,0,0,0.25); border:1px solid var(--glass-border);">
             <div style="display:flex; align-items:center; gap:8px; overflow:hidden;">
               <i class="bi bi-shield-check text-primary" style="font-size:16px;"></i>
@@ -82,7 +82,7 @@ const ProfilePage = (() => {
           id: b64urlToBuf(options.user.id),
         },
       };
-      if (publicKeyOpts.excludeCredentials) {
+      if (Array.isArray(publicKeyOpts.excludeCredentials)) {
         publicKeyOpts.excludeCredentials = publicKeyOpts.excludeCredentials.map(c => ({
           ...c,
           id: b64urlToBuf(c.id),

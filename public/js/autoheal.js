@@ -130,7 +130,7 @@ const AutoHealPage = {
       const res = await LP.get('/autoheal/status');
       if (!res?.success) throw new Error(res?.message);
 
-      const services = res.data?.status || [];
+      const services = LP.asArray(res.data, 'status', 'services');
       let healthy = 0, warning = 0, critical = 0;
 
       services.forEach(s => {
@@ -262,8 +262,8 @@ const AutoHealPage = {
       ]);
       if (!res?.success) throw new Error(res?.message);
 
-      const services = res.data?.config?.services || [];
-      const available = availRes?.data?.services || [];
+      const services = LP.asArray(res.data?.config, 'services');
+      const available = LP.asArray(availRes?.data, 'services');
       const container = document.getElementById('ahServiceManagerList');
 
       if (services.length === 0) {
@@ -328,7 +328,7 @@ const AutoHealPage = {
     try {
       const res = await LP.get('/autoheal/config');
       const config = res.data?.config || {};
-      const services = config.services || [];
+      const services = LP.asArray(config, 'services');
       if (services.some((s) => s.name === name)) return;
       services.push({ name, displayName: name, type: 'systemd', enabled: true, critical: false });
       await LP.post('/autoheal/config', { ...config, services });
@@ -342,7 +342,7 @@ const AutoHealPage = {
   async toggleService(idx, enabled) {
     try {
       const res = await LP.get('/autoheal/config');
-      const services = res.data?.config?.services || [];
+      const services = LP.asArray(res.data?.config, 'services');
       if (services[idx]) {
         services[idx].enabled = enabled;
         await LP.post('/autoheal/config', { ...res.data.config, services });
@@ -425,7 +425,7 @@ const AutoHealPage = {
     LP.toast(`Checking ${serviceName}...`, 'info');
     try {
       const res = await LP.get('/autoheal/status');
-      const svc = res.data?.status?.find(s => s.serviceName === serviceName || s.name === serviceName);
+      const svc = LP.asArray(res.data, 'status', 'services').find(s => s.serviceName === serviceName || s.name === serviceName);
       if (svc) {
         LP.toast(`${serviceName}: ${svc.status} — ${svc.message}`, svc.status === 'healthy' ? 'success' : 'warning');
       } else {
@@ -462,7 +462,7 @@ const AutoHealPage = {
       const res = await LP.get('/autoheal/incidents?limit=50');
       if (!res?.success) throw new Error(res?.message);
 
-      const incidents = res.data?.incidents || [];
+      const incidents = LP.asArray(res.data, 'incidents');
       const container = document.getElementById('ahIncidentList');
 
       if (incidents.length === 0) {

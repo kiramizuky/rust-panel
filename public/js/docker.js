@@ -305,12 +305,12 @@ const DockerPage = (() => {
 
     const res = await LP.get(`/docker/images/search?term=${encodeURIComponent(term)}`);
     if (res?.success && res.data.results) {
-      if (res.data.results.length === 0) {
+      if (LP.asArray(res.data, 'results').length === 0) {
         resultsContainer.innerHTML = `<p class="text-muted text-center py-3">No images found for "${LP.escHtml(term)}"</p>`;
         return;
       }
 
-      resultsContainer.innerHTML = res.data.results.map(img => `
+      resultsContainer.innerHTML = LP.asArray(res.data, 'results').map(img => `
         <div style="padding:10px; border-bottom:1px solid var(--glass-border); display:flex; justify-content:space-between; align-items:center;">
           <div>
             <div class="font-mono" style="font-weight:600; font-size:12px; color:var(--text-primary)">${LP.escHtml(img.name)}</div>
@@ -592,7 +592,7 @@ services:
         container.innerHTML = `<div class="col-12 text-center py-4 text-danger">${LP.escHtml(res?.message || 'Failed to load stacks')}</div>`;
         return;
       }
-      renderComposeStacks(res.data?.stacks || []);
+      renderComposeStacks(LP.asArray(res.data, 'stacks'));
     } catch (err) {
       container.innerHTML = `<div class="col-12 text-center py-4 text-danger">${LP.escHtml(err.message || 'Error loading stacks')}</div>`;
     }
@@ -1371,7 +1371,7 @@ services:
     try {
       const res = await LP.get('/docker/appstore');
       if (res?.success && res.data?.catalog) {
-        appStoreCatalog = res.data.catalog;
+        appStoreCatalog = LP.asArray(res.data, 'catalog');
         renderAppStoreGrid();
       } else {
         grid.innerHTML = `<div class="col-12 text-center text-danger p-4">${LP.escHtml(res?.message || 'Failed to load App Store')}</div>`;

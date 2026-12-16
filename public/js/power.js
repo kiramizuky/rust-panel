@@ -96,23 +96,26 @@ const POWER = (() => {
     try {
       const res = await LP.get('/power/profiles');
       if (res?.success && res.data) {
-        const { available, current, profiles } = res.data;
-        if (!available) {
+        const { available, current } = res.data;
+        const profiles = LP.asArray(res.data.profiles);
+        const isAvail = available !== false;
+        if (!isAvail && profiles.length === 0) {
           el.innerHTML = '<p class="text-muted">Power profiles daemon (power-profiles-daemon) not available.</p>';
           return;
         }
+        const curProfile = current || res.data.activeProfile || res.data.governor || '';
         el.innerHTML = `
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            ${(profiles || []).map(p => `
-              <button class="btn-lp ${p === current ? 'btn-lp-primary' : 'btn-lp-ghost'}" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { POWER.setProfile((p))
+            ${profiles.map(p => `
+              <button class="btn-lp ${p === curProfile ? 'btn-lp-primary' : 'btn-lp-ghost'}" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { POWER.setProfile((p))
     })}" style="text-transform:capitalize;">
-                <i class="bi ${p === 'performance' ? 'bi-lightning-charge' : p === 'power-saver' ? 'bi-battery' : 'bi-sliders'} me-1"></i>
+                <i class="bi ${p === 'performance' ? 'bi-lightning-charge' : p === 'power-saver' || p === 'powersave' ? 'bi-battery' : 'bi-sliders'} me-1"></i>
                 ${p.replace('-', ' ')}
               </button>
             `).join('')}
           </div>
           <div style="margin-top:10px;font-size:11px;color:var(--text-muted);">
-            Current: <strong style="color:var(--accent-primary);">${current}</strong>
+            Current: <strong style="color:var(--accent-primary);">${curProfile}</strong>
           </div>
         `;
       } else {
@@ -179,7 +182,7 @@ const POWER = (() => {
     try {
       const res = await LP.get('/power/fans');
       if (res?.success) {
-        const fans = res.data.fans || [];
+        const fans = LP.asArray(res.data, 'fans');
         if (fans.length === 0) {
           el.innerHTML = '<p class="text-muted">No fan sensors detected.</p>';
           return;

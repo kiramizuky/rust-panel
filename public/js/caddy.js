@@ -143,7 +143,7 @@ const CaddyPage = {
       const res = await LP.get('/caddy/sites');
       if (!res?.success) throw new Error(res?.message);
 
-      const sites = res.data?.sites || [];
+      const sites = LP.asArray(res.data, 'sites');
       const tbody = document.getElementById('sitesTableBody');
 
       if (sites.length === 0) {
@@ -362,12 +362,13 @@ const CaddyPage = {
       const res = await LP.get('/caddy/certificates');
       const container = document.getElementById('certsContainer');
 
-      if (!res?.success || !res.data?.certificates || res.data.certificates.length === 0) {
+      const certs = LP.asArray(res.data, 'certificates', 'certs');
+      if (!res?.success || certs.length === 0) {
         container.innerHTML = '<div style="padding:24px;text-align:center;color:var(--text-muted);background:rgba(0,0,0,0.1);border-radius:10px;"><i class="bi bi-patch-check" style="font-size:32px;display:block;margin-bottom:8px;"></i>No certificates yet. Certificates are automatically provisioned when a site is accessed via HTTPS.</div>';
         return;
       }
 
-      container.innerHTML = res.data.certificates.map(c =>
+      container.innerHTML = certs.map(c =>
         `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,0.04);">
           <div>
             <span style="font-weight:600;color:var(--text-primary);">${LP.escHtml(c.domain)}</span>
@@ -395,7 +396,7 @@ const CaddyPage = {
       const res = await LP.get(`/caddy/logs?type=${type}&lines=100`);
       if (res?.success) {
         pathEl.textContent = res.data.logFile || '';
-        area.textContent = (res.data.lines || []).map(l =>
+        area.textContent = LP.asArray(res.data, 'lines').map(l =>
           l.toLowerCase().includes('error') || l.toLowerCase().includes('panic')
             ? `⚠️ ${l}` : l
         ).join('\n') || '(empty log)';

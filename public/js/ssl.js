@@ -17,7 +17,7 @@ const SSLPage = {
     try {
       const res = await LP.get('/ssl/certificates');
       if (res?.success) {
-        const certs = res.data;
+        const certs = LP.asArray(res.data, 'certificates', 'certs');
 
         LP.paginate(certs, 10, 'sslTableBody', 'sslPagination', c => {
           const isExpired = new Date(c.expiresAt) < new Date();
@@ -76,7 +76,7 @@ const SSLPage = {
     try {
       const res = await LP.get('/websites');
       if (res?.success) {
-        const websites = res.data?.websites || res.data || [];
+        const websites = LP.asArray(res.data, 'websites');
         select.innerHTML = websites.length
           ? websites.map(w => `<option value="${w._id}">${w.domain} (${w.type}${w.ssl?.enabled ? ' - Current: SSL Active' : ''})</option>`).join('')
           : '<option value="">No websites found. Create a website first.</option>';

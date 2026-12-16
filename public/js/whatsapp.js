@@ -8,7 +8,7 @@ const WhatsappPage = (() => {
     try {
       const res = await LP.get('/whatsapp/accounts');
       if (res?.success) {
-        renderAccounts(res.data.accounts || []);
+        renderAccounts(LP.asArray(res.data, 'accounts', 'sessions'));
       }
     } catch (e) {
       console.error(e);

@@ -71,7 +71,8 @@ const MonitorPage = (() => {
   function renderDisks(disks) {
     const container = document.getElementById('disksContainer');
     if (!container) return;
-    if (!disks || !disks.length) {
+    disks = LP.asArray(disks);
+    if (!disks.length) {
       container.innerHTML = '<div class="text-center text-muted">No disk data</div>';
       return;
     }
@@ -248,7 +249,7 @@ const MonitorPage = (() => {
     try {
       const res = await LP.get('/monitor/processes');
       if (res?.success) {
-        processesList = res.data || [];
+        processesList = LP.asArray(res.data, 'processes');
         renderProcessesTable();
       } else {
         tbody.innerHTML = `<tr><td colspan="6" class="text-center text-danger py-4">Failed to fetch processes: ${LP.escHtml(res?.message || 'Unknown error')}</td></tr>`;

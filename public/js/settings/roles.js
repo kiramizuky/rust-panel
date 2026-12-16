@@ -68,7 +68,7 @@ const RolesPage = (() => {
   async function fetchRoles() {
     try {
       const res = await LP.get('/roles');
-      const roles = res.data?.roles || [];
+      const roles = LP.asArray(res?.data, 'roles');
       const tbody = document.getElementById('rolesTableBody');
       
       if (roles.length === 0) {

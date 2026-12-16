@@ -295,7 +295,7 @@ const VulnerabilitiesPage = {
 
       const res = await LP.get(`/vulnerabilities/findings?${params.toString()}`);
       if (res?.success) {
-        this.findings = res.data || [];
+        this.findings = LP.asArray(res.data, 'findings');
         this.applyFilter();
       } else {
         container.innerHTML = `<div class="lp-glass-card p-4 text-center text-muted">Failed to load vulnerability findings.</div>`;
@@ -309,7 +309,7 @@ const VulnerabilitiesPage = {
     const container = document.getElementById('findingsContainer');
     if (!container) return;
 
-    let filtered = this.findings;
+    let filtered = LP.asArray(this.findings);
 
     if (this.activeCategory !== 'all') {
       filtered = filtered.filter(f => f.category === this.activeCategory);

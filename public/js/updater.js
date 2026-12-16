@@ -193,9 +193,10 @@ const UpdaterPage = (() => {
   // ── Changelog ──────────────────────────────────────────────────
   async function loadChangelog() {    try {
       const res = await LP.get('/updater/changelog?limit=30');
-      if (res?.success && res.data?.entries) {
-        state.changelog = res.data.entries;
-        renderChangelog(res.data.entries);
+      const entries = LP.asArray(res.data, 'entries');
+      if (res?.success && entries.length > 0) {
+        state.changelog = entries;
+        renderChangelog(entries);
       }
     } catch (err) {
       console.error('Failed to load changelog', err);
@@ -211,7 +212,8 @@ const UpdaterPage = (() => {
 
     content.style.display = 'block';
 
-    if (!entries || entries.length === 0) {
+    entries = LP.asArray(entries);
+    if (entries.length === 0) {
       content.innerHTML = '<div style="padding:12px;color:var(--text-muted);text-align:center;">No commit history available</div>';
       return;
     }
@@ -348,7 +350,7 @@ const UpdaterPage = (() => {
     const container = document.getElementById('historyContent');
     if (!container) return;
 
-    const updates = data?.updates || [];
+    const updates = LP.asArray(data, 'updates', 'history');
 
     if (updates.length === 0) {
       container.innerHTML = '<div style="text-align:center;padding:30px;color:var(--text-muted);"><i class="bi bi-inbox" style="font-size:32px;display:block;margin-bottom:10px;"></i>No update history yet</div>';
@@ -425,9 +427,10 @@ const UpdaterPage = (() => {
     try {
       const res = await LP.get('/updater/backups');
       if (res?.success) {
-        state.backups = res.data || [];
-        renderBackups(res.data || []);
-        populateBackupSelect(res.data || []);
+        const backups = LP.asArray(res.data, 'backups');
+        state.backups = backups;
+        renderBackups(backups);
+        populateBackupSelect(backups);
       }
     } catch (err) {
       console.error('Failed to load backups', err);
@@ -438,7 +441,8 @@ const UpdaterPage = (() => {
     const container = document.getElementById('rbBackupList');
     if (!container) return;
 
-    if (!backups || backups.length === 0) {
+    backups = LP.asArray(backups);
+    if (backups.length === 0) {
       container.innerHTML = '<div style="text-align:center;padding:12px;color:var(--text-muted);font-size:12px;">No backups yet. Create one before updating.</div>';
       return;
     }
@@ -460,7 +464,8 @@ const UpdaterPage = (() => {
     const select = document.getElementById('rbBackupSelect');
     if (!select) return;
 
-    if (!backups || backups.length === 0) {
+    backups = LP.asArray(backups);
+    if (backups.length === 0) {
       select.innerHTML = '<option value="">No backups available</option>';
       return;
     }

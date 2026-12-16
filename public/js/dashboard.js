@@ -198,8 +198,8 @@ const Dashboard = (() => {
     setElText('tempVal', temp ? `${Math.round(temp)}°C` : 'N/A');
 
     // Load avg
-    const load = metrics.loadAvg || [0, 0, 0];
-    setElText('loadAvg', load.map(l => l.toFixed(2)).join(' / '));
+    const load = LP.asArray(metrics.loadAvg);
+    setElText('loadAvg', (load.length ? load : [0, 0, 0]).map(l => Number(l || 0).toFixed(2)).join(' / '));
 
     // Uptime
     setElText('uptimeDisplay', LP.formatUptime(metrics.uptime || 0) + ' uptime');
@@ -222,7 +222,7 @@ const Dashboard = (() => {
     setElText('infoSwap', LP.formatBytes(metrics.swapUsed || 0) + ' / ' + LP.formatBytes(metrics.swapTotal || 0));
 
     // Services
-    const services = info.services || [];
+    const services = LP.asArray(info, 'services');
     const tbl = document.getElementById('servicesTable');
     if (tbl) {
       if (services.length) {
@@ -253,7 +253,8 @@ const Dashboard = (() => {
   function updateDiskPartitions(disks) {
     const container = document.getElementById('diskPartitions');
     if (!container) return;
-    if (!disks?.length) {
+    disks = LP.asArray(disks);
+    if (!disks.length) {
       container.innerHTML = '<div style="text-align:center;color:var(--text-muted)">No disk data</div>';
       return;
     }

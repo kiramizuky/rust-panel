@@ -109,7 +109,7 @@ const AnalyticsPage = {
       document.getElementById('ovAvgDisk').textContent = (stats.disk?.avg ?? 0) + '%';
 
       // Combined chart
-      this._renderCombinedChart(data.series || []);
+      this._renderCombinedChart(LP.asArray(data, 'series'));
 
       // Load services count
       this._loadServicesQuick();
@@ -137,7 +137,7 @@ const AnalyticsPage = {
       ]);
 
       if (svcRes?.success) {
-        const services = svcRes.data.services || [];
+        const services = LP.asArray(svcRes.data, 'services');
         const el = document.getElementById('ovTopServices');
         if (services.length === 0) {
           el.innerHTML = '<div style="padding:10px;color:var(--text-muted);font-size:12px;">No services</div>';
@@ -155,7 +155,7 @@ const AnalyticsPage = {
       }
 
       if (procRes?.success) {
-        const processes = procRes.data || [];
+        const processes = LP.asArray(procRes.data, 'processes');
         const el = document.getElementById('ovTopProcesses');
         if (processes.length === 0) {
           el.innerHTML = '<div style="padding:10px;color:var(--text-muted);font-size:12px;">No data</div>';
@@ -172,6 +172,7 @@ const AnalyticsPage = {
   },
 
   _renderCombinedChart(series) {
+    series = LP.asArray(series);
     const ctx = document.getElementById('ovCombinedChart');
     if (!ctx) return;
     if (this.charts.combined) this.charts.combined.destroy();
@@ -242,7 +243,8 @@ const AnalyticsPage = {
       const res = await LP.get(`/analytics/metrics/history?hours=${hours}`);
       if (!res?.success) throw new Error(res?.message);
 
-      const { series, stats } = res.data;
+      const stats = res.data?.stats;
+      const series = LP.asArray(res.data, 'series');
 
       if (!series || series.length === 0) {
         document.querySelectorAll('#tab-metrics canvas').forEach(c => {
@@ -413,7 +415,7 @@ const AnalyticsPage = {
 
   renderLogs() {
     const outputPre = document.getElementById('logOutputPre');
-    let displayLines = this._lastLoadedLogs;
+    let displayLines = LP.asArray(this._lastLoadedLogs);
     if (this._currentLogFilter !== 'ALL') {
       const targetLevel = this._currentLogFilter.toLowerCase();
       displayLines = displayLines.filter(l => l.level === targetLevel || (targetLevel === 'error' && l.status >= 400));
@@ -461,7 +463,7 @@ const AnalyticsPage = {
       const data = res.data;
       pathEl.textContent = `📄 ${data.logFile || 'No file'}`;
 
-      const lines = data.lines || [];
+      const lines = LP.asArray(data, 'lines');
 
       // Count errors
       const errors = lines.filter(l => l.level === 'error' || l.status >= 400);
@@ -494,7 +496,8 @@ const AnalyticsPage = {
       const res = await LP.get('/analytics/services');
       if (!res?.success) throw new Error(res?.message);
 
-      const { services, stats } = res.data;
+      const stats = res.data?.stats;
+      const services = LP.asArray(res.data, 'services');
       const tbody = document.getElementById('servicesTableBody');
 
       if (stats) {
@@ -542,7 +545,7 @@ const AnalyticsPage = {
       const res = await LP.get(`/analytics/processes?sort=${sortBy}&limit=30`);
       if (!res?.success) throw new Error(res?.message);
 
-      const processes = res.data || [];
+      const processes = LP.asArray(res.data, 'processes');
       const tbody = document.getElementById('processesTableBody');
 
       if (processes.length === 0) {
@@ -584,7 +587,7 @@ const AnalyticsPage = {
 
       // Interfaces
       const ifacesEl = document.getElementById('netInterfaces');
-      const ifaces = data.interfaces || [];
+      const ifaces = LP.asArray(data, 'interfaces');
       if (ifaces.length === 0) {
         ifacesEl.innerHTML = '<div style="padding:10px;color:var(--text-muted);font-size:12px;">No interfaces</div>';
       } else {
@@ -603,7 +606,7 @@ const AnalyticsPage = {
       }
 
       // Traffic
-      const traffic = data.traffic || [];
+      const traffic = LP.asArray(data.traffic);
       if (traffic.length > 0) {
         const t = traffic[0];
         const trafficHtml = `
@@ -652,7 +655,7 @@ const AnalyticsPage = {
 
       // Listening ports
       const portsEl = document.getElementById('netListeningPorts');
-      const ports = conn.listeningPorts || [];
+      const ports = LP.asArray(conn.listeningPorts);
       if (ports.length === 0) {
         portsEl.innerHTML = '<div style="padding:10px;color:var(--text-muted);font-size:12px;">No listening ports</div>';
       } else {

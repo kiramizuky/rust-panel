@@ -156,8 +156,8 @@ const MAIL = (() => {
       const body = document.getElementById('mailDomainsBody');
       if (!body) return;
 
-      if (res?.success && Array.isArray(res.data?.domains)) {
-        const domains = res.data.domains;
+      const domains = LP.asArray(res.data, 'domains');
+      if (res?.success && domains.length >= 0 && Array.isArray(domains)) {
         if (domains.length === 0) {
           body.innerHTML = '<tr><td colspan="3" class="text-muted" style="text-align:center;padding:24px;">No mail domains configured. Click "Add Domain" to register a domain.</td></tr>';
           return;
@@ -211,8 +211,8 @@ const MAIL = (() => {
       const body = document.getElementById('mailAccountsBody');
       if (!body) return;
 
-      if (res?.success && Array.isArray(res.data?.accounts)) {
-        const accs = res.data.accounts;
+      const accs = LP.asArray(res.data, 'accounts');
+      if (res?.success && Array.isArray(accs)) {
         if (accs.length === 0) {
           body.innerHTML = '<tr><td colspan="3" class="text-muted" style="text-align:center;padding:24px;">No email accounts created yet. Click "Add Account" to get started.</td></tr>';
           return;
@@ -255,14 +255,15 @@ const MAIL = (() => {
 
     try {
       const res = await LP.get(`/mail/dns-helper?domain=${encodeURIComponent(domain)}`);
-      if (res?.success && Array.isArray(res.data?.records)) {
-        currentDnsRecords = res.data.records;
+      const recs = LP.asArray(res.data, 'records');
+      if (res?.success && recs.length > 0) {
+        currentDnsRecords = recs;
         currentDnsDomain = res.data.domain || domain;
         currentDnsServerIp = res.data.serverIp || 'YOUR_SERVER_IP';
 
         if (ipDisplay) ipDisplay.textContent = currentDnsServerIp;
 
-        tbody.innerHTML = res.data.records.map(r => `
+        tbody.innerHTML = recs.map(r => `
           <tr>
             <td><strong class="text-info">${LP.escHtml(r.type)}</strong></td>
             <td>
@@ -389,7 +390,7 @@ const MAIL = (() => {
       const tbody = document.getElementById('mailQueueTableBody');
 
       if (res?.success) {
-        const queue = res.data?.queue || [];
+        const queue = LP.asArray(res.data, 'queue');
         const total = res.data?.total !== undefined ? res.data.total : queue.length;
         if (badge) badge.textContent = total;
         if (countEl) countEl.textContent = `(${total} message${total === 1 ? '' : 's'})`;
@@ -494,7 +495,8 @@ const MAIL = (() => {
     try {
       const res = await LP.get(`/mail/logs?service=${svc}&lines=${lines}`);
       if (res?.success) {
-        el.textContent = (res.data?.logs || []).join('\n') || 'No logs found.';
+        const rawLogs = res.data?.logs;
+      el.textContent = (Array.isArray(rawLogs) ? rawLogs.join('\n') : String(rawLogs || '')) || 'No logs found.';
       } else {
         el.textContent = 'Failed to load logs';
       }

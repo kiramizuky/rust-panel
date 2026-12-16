@@ -227,7 +227,7 @@ const ClusterPage = (() => {
         return;
       }
 
-      const nodes = res.data;
+      const nodes = LP.asArray(res.data, 'nodes');
       if (nodes.length === 0) {
         container.innerHTML = `
           <div class="col-12 text-center" style="padding:70px 20px; color:var(--text-muted);">
@@ -266,7 +266,7 @@ const ClusterPage = (() => {
       // Extract variables properly from metrics object
       const cpuPct   = metrics?.cpu?.usage ?? null;
       const ramPct   = metrics?.memory ? Math.round((metrics.memory.used / metrics.memory.total) * 100) : null;
-      const diskList = metrics?.disk || [];
+      const diskList = LP.asArray(metrics?.disk);
       const primaryDisk = diskList.find(d => d.mount === '/' || d.mount === 'C:') 
         || diskList.filter(d => !d.fs?.startsWith('/dev/loop') && d.mount !== '/boot/efi').sort((a, b) => (b.total || b.size || 0) - (a.total || a.size || 0))[0] 
         || diskList[0] 
@@ -390,7 +390,7 @@ const ClusterPage = (() => {
 
     try {
       const nodeRes = await LP.get('/cluster/nodes');
-      const nodes = nodeRes?.data || [];
+      const nodes = LP.asArray(nodeRes?.data, 'nodes');
       const nodeObj = nodes.find(n => n.id === id);
 
       const res = await LP.get(`/cluster/nodes/${id}/metrics`);
@@ -424,7 +424,7 @@ const ClusterPage = (() => {
         <div class="col-12 col-md-6">
           <table class="table table-dark table-sm table-borderless m-0" style="background:transparent; font-size:12.5px;">
             <tr><td style="color:var(--text-muted); width:110px;">CPU Cores</td><td class="text-white font-mono">${LP.escHtml(String(cpu.cores || 1))} core(s) @ ${LP.escHtml(String(cpu.speed || 0))}MHz</td></tr>
-            <tr><td style="color:var(--text-muted);">Load Average</td><td class="text-white font-mono">${cpu.loadAvg ? LP.escHtml(cpu.loadAvg.join(', ')) : 'N/A'}</td></tr>
+            <tr><td style="color:var(--text-muted);">Load Average</td><td class="text-white font-mono">${LP.asArray(cpu.loadAvg).length ? LP.escHtml(LP.asArray(cpu.loadAvg).join(', ')) : 'N/A'}</td></tr>
             <tr><td style="color:var(--text-muted);">Temperature</td><td class="text-white font-mono">${LP.escHtml(temp)}</td></tr>
             <tr><td style="color:var(--text-muted);">Response Time</td><td class="text-white font-mono">${LP.escHtml(new Date(m.timestamp || Date.now()).toLocaleTimeString())}</td></tr>
           </table>
@@ -432,7 +432,7 @@ const ClusterPage = (() => {
       `;
 
       // 2. Network Info
-      const net = m.network || [];
+      const net = LP.asArray(m.network);
       if (net.length > 0) {
         document.getElementById('detailNetworkInfo').innerHTML = net.map(n => `
           <div class="col-12 col-md-6">
@@ -453,7 +453,7 @@ const ClusterPage = (() => {
       }
 
       // 3. Disks Info
-      const disks = m.disk || [];
+      const disks = LP.asArray(m.disk);
       if (disks.length > 0) {
         document.getElementById('detailDisksInfo').innerHTML = disks.map(d => {
           const usedPct = typeof d.usedPercent === 'number' ? d.usedPercent.toFixed(1) : d.usedPercent;
@@ -676,7 +676,7 @@ const ClusterPage = (() => {
     try {
       const res = await LP.post('/cluster/exec', { nodeIds, command: cmd });
       if (res?.success && res.data) {
-        const results = res.data.results || [];
+        const results = LP.asArray(res.data, 'results');
         if (results.length === 0) {
           consoleEl.innerHTML = '<span class="text-danger">No results returned from nodes.</span>';
           return;
@@ -775,7 +775,7 @@ const ClusterPage = (() => {
                 </tr>
               </thead>
               <tbody>
-                ${(k.nodes || []).map(n => `
+                ${LP.asArray(k.nodes).map(n => `
                   <tr>
                     <td class="font-mono text-white font-weight-bold">${LP.escHtml(n.name)}</td>
                     <td><span class="lp-badge lp-badge-success">${LP.escHtml(n.status)}</span></td>

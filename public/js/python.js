@@ -123,7 +123,7 @@ const PythonPage = {
     try {
       const res = await LP.get('/python/versions/remote?filter=stable');
       if (!res?.success) throw new Error(res?.message);
-      const versions = res.data.versions || [];
+      const versions = LP.asArray(res.data, 'versions');
       const container = document.getElementById('remoteVersionsList');
 
       if (!versions.length) {
@@ -205,7 +205,7 @@ const PythonPage = {
     try {
       const res = await LP.get('/python/venvs');
       if (res?.success) {
-        const venvs = res.data.venvs || [];
+        const venvs = LP.asArray(res.data, 'venvs');
         if (!venvs.length) {
           tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:20px;color:var(--text-muted)">No virtual environments found.</td></tr>';
           return;
@@ -268,7 +268,7 @@ const PythonPage = {
     try {
       const res = await LP.get('/python/packages');
       if (res?.success) {
-        const pkgs = res.data.packages || [];
+        const pkgs = LP.asArray(res.data, 'packages');
         if (!pkgs.length) {
           tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;padding:20px;color:var(--text-muted)">No packages installed globally.</td></tr>';
           return;
@@ -320,7 +320,7 @@ const PythonPage = {
     try {
       const res = await LP.get('/python/wsgi');
       if (res?.success) {
-        const servers = res.data.servers || [];
+        const servers = LP.asArray(res.data, 'apps', 'servers');
         if (!servers.length) {
           tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--text-muted)">No Gunicorn/Uvicorn servers running.</td></tr>';
           return;
@@ -388,7 +388,7 @@ const PythonPage = {
         const notInstalled = document.getElementById('supervisorNotInstalled');
         const help = document.getElementById('supervisorHelp');
 
-        if (!data.isInstalled) {
+        if (!(data.isInstalled ?? data.installed)) {
           if (notInstalled) notInstalled.style.display = 'block';
           if (help) help.style.display = 'block';
           tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:20px;color:var(--text-muted)">Supervisor not installed or not running.</td></tr>';
@@ -397,7 +397,7 @@ const PythonPage = {
         if (notInstalled) notInstalled.style.display = 'none';
         if (help) help.style.display = 'none';
 
-        const processes = data.processes || [];
+        const processes = LP.asArray(data, 'processes', 'programs');
         if (!processes.length) {
           tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:20px;color:var(--text-muted)">No supervisor processes configured.</td></tr>';
           return;

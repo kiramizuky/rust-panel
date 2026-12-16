@@ -28,7 +28,7 @@ const UsersPage = (() => {
   async function fetchRoles() {
     try {
       const res = await LP.get('/roles');
-      const roles = res?.data?.roles || (Array.isArray(res?.data) ? res.data : []);
+      const roles = LP.asArray(res?.data, 'roles');
       if (roles && roles.length > 0) {
         allRoles = roles;
         const roleSelect = document.getElementById('role');
@@ -44,7 +44,7 @@ const UsersPage = (() => {
   async function fetchUsers() {
     try {
       const res = await LP.get('/users?limit=100');
-      const users = Array.isArray(res?.data) ? res.data : (res?.data?.users || res?.data?.data || []);
+      const users = LP.asArray(res?.data, 'users');
       
       LP.paginate(
         users, 
@@ -306,7 +306,7 @@ const UsersPage = (() => {
         return;
       }
 
-      const sessions = res.data?.sessions || [];
+      const sessions = LP.asArray(res.data, 'sessions');
       if (sessions.length === 0) {
         tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:20px;color:var(--text-muted);">No active sessions found for this user.</td></tr>';
         return;

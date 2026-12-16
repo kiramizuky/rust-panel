@@ -14,9 +14,10 @@ const CDN = (() => {
 
     try {
       const res = await LP.post('/cdn/cloudflare/zones', { apiKey: cfKey, email: cfEmail });
-      if (res?.success && res.data.zones) {
+      const cfZones = LP.asArray(res.data, 'zones');
+      if (res?.success && cfZones.length > 0) {
         document.getElementById('cfZoneContent').style.display = 'block';
-        document.getElementById('cfZonesList').innerHTML = res.data.zones.map(z => `
+        document.getElementById('cfZonesList').innerHTML = cfZones.map(z => `
           <div class="lp-glass-card" style="padding:12px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;">
             <div>
               <strong>${LP.escHtml(z.name)}</strong>
@@ -28,7 +29,7 @@ const CDN = (() => {
             </div>
           </div>
         `).join('');
-        LP.toast(`Found ${res.data.zones.length} zones`, 'success');
+        LP.toast(`Found ${cfZones.length} zones`, 'success');
       } else LP.toast('Failed to load zones', 'error');
     } catch { LP.toast('Cloudflare API error', 'error'); }
   }
@@ -47,8 +48,9 @@ const CDN = (() => {
     if (!(await LP.confirm('Purge ALL Cloudflare zones?', 'Purge All'))) return;
     try {
       const res = await LP.post('/cdn/cloudflare/zones', { apiKey: cfKey, email: cfEmail });
-      if (res?.success && res.data.zones) {
-        for (const z of res.data.zones) {
+      const zones = LP.asArray(res.data, 'zones');
+      if (res?.success && zones.length > 0) {
+        for (const z of zones) {
           await LP.post('/cdn/cloudflare/purge', { apiKey: cfKey, email: cfEmail, zoneId: z.id });
         }
         LP.toast('All zones purged', 'success');
@@ -66,7 +68,7 @@ const CDN = (() => {
       const zonesRes = await LP.post('/cdn/cloudflare/zones', { apiKey: cfKey, email: cfEmail });
       if (zonesRes?.success && zonesRes.data.zones) {
         const html = [];
-        for (const z of zonesRes.data.zones.slice(0, 5)) {
+        for (const z of LP.asArray(zonesRes.data, 'zones').slice(0, 5)) {
           const a = await LP.post('/cdn/cloudflare/analytics', { apiKey: cfKey, email: cfEmail, zoneId: z.id });
           if (a?.success && a.data) {
             html.push(`<div class="lp-glass-card" style="padding:10px;margin-bottom:8px;font-size:12px;">
