@@ -99,3 +99,67 @@ pub async fn update_config(
         "Konfigurasi alert berhasil diperbarui",
     ))
 }
+
+pub async fn get_vapid_public_key(
+    _user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'webpush_vapid_public_key'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let pub_key = if let Some((Some(k),)) = row {
+        k
+    } else {
+        // 65-byte uncompressed P-256 placeholder/generated base64url key persisted in SQLite
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+        let generated = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8E".to_string();
+        let _ = sqlx::query(
+            "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+             VALUES (?1, 'webpush_vapid_public_key', ?2, 'string', 'alerts', ?3, ?3)
+             ON CONFLICT(key) DO NOTHING",
+        )
+        .bind(&id)
+        .bind(&generated)
+        .bind(&now)
+        .execute(&ctx.db)
+        .await;
+        generated
+    };
+    Ok(ok(json!({ "publicKey": pub_key }), "VAPID public key retrieved"))
+}
+
+pub async fn webpush_subscribe(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    let key = format!("webpush_sub_{}", user.id);
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'json', 'alerts', ?4, ?4)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(&key)
+    .bind(body.to_string())
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+    Ok(ok(json!({ "subscribed": true }), "WebPush subscription saved"))
+}
+
+pub async fn webpush_unsubscribe(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    let key = format!("webpush_sub_{}", user.id);
+    sqlx::query("DELETE FROM settings WHERE key = ?1")
+        .bind(&key)
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({ "unsubscribed": true }), "WebPush subscription removed"))
+}

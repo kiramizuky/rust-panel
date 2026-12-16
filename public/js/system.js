@@ -22,6 +22,7 @@ const SystemPage = {
     document.getElementById('btnRestartPanel')?.addEventListener('click', () => this.restartPanel());
     document.getElementById('btnRebootSystem')?.addEventListener('click', () => this.reboot());
     document.getElementById('btnRefreshServiceLog')?.addEventListener('click', () => this.refreshServiceLog());
+    document.getElementById('serviceSearch')?.addEventListener('input', () => this.filterServices());
   },
 
   async loadAutoUpdate() {
@@ -207,9 +208,15 @@ const SystemPage = {
     try {
       const res = await LP.post(`/system/package-manager/${action}`);
       if (res?.success) {
-        document.getElementById('aptLogContent').textContent = res.data.log || 'No output';
-        new bootstrap.Modal(document.getElementById('aptLogModal')).show();
-        LP.toast(`${this.pmInfo ? this.pmInfo.name : 'Package Manager'} ${action} completed`, 'success');
+        if (res.data?.processId && LP.ProcessModal) {
+          LP.ProcessModal.open(res.data.processId, {
+            title: `${this.pmInfo ? this.pmInfo.name : 'Package Manager'} ${action}`,
+          });
+        } else {
+          document.getElementById('aptLogContent').textContent = res.data.log || 'No output';
+          new bootstrap.Modal(document.getElementById('aptLogModal')).show();
+        }
+        LP.toast(`${this.pmInfo ? this.pmInfo.name : 'Package Manager'} ${action} started`, 'success');
       } else {
         LP.toast(res?.message || 'Package manager operation failed', 'error');
       }

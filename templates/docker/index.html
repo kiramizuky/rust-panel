@@ -9,7 +9,7 @@
     </div>
   </div>
   <div style="display:flex;gap:10px">
-    <button class="btn-lp btn-lp-ghost" onclick="DockerPage.loadData()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+    <button class="btn-lp btn-lp-ghost" data-docker-click="loadData"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
   </div>
 </div>
 
@@ -56,10 +56,10 @@
 
 <ul class="nav nav-tabs mb-4 dk-tabs">
   <li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#containers"><i class="bi bi-hdd-stack me-1"></i> Containers</a></li>
-  <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#app-store" onclick="DockerPage.loadAppStore()"><i class="bi bi-shop me-1 text-primary"></i> App Store (1-Click)</a></li>
+  <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#app-store" data-docker-click="loadAppStore"><i class="bi bi-shop me-1 text-primary"></i> App Store (1-Click)</a></li>
   <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#images"><i class="bi bi-disc me-1"></i> Images</a></li>
   <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#create-container"><i class="bi bi-plus-circle me-1"></i> Custom Container</a></li>
-  <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#docker-compose" onclick="DockerPage.loadComposeStacks()"><i class="bi bi-layers-half me-1 text-primary"></i> Compose Studio</a></li>
+  <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#docker-compose" data-docker-click="loadComposeStacks"><i class="bi bi-layers-half me-1 text-primary"></i> Compose Studio</a></li>
 </ul>
 
 <!-- Tab Content -->
@@ -91,12 +91,12 @@
     <!-- Category Filter Bar -->
     <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
       <div class="d-flex gap-2 flex-wrap" id="appStoreCategories">
-        <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="DockerPage.filterAppStore('all', this)">All Apps</button>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="DockerPage.filterAppStore('Web & CMS', this)">Web &amp; CMS</button>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="DockerPage.filterAppStore('AI & LLM', this)">AI &amp; LLM</button>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="DockerPage.filterAppStore('Dev & Tools', this)">Dev &amp; Tools</button>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="DockerPage.filterAppStore('Database', this)">Database</button>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="DockerPage.filterAppStore('Media & Home', this)">Media &amp; Home</button>
+        <button class="btn-lp btn-lp-primary btn-lp-sm" data-docker-click="filterAppStore" data-docker-arg="all">All Apps</button>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="filterAppStore" data-docker-arg="Web &amp; CMS">Web &amp; CMS</button>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="filterAppStore" data-docker-arg="AI &amp; LLM">AI &amp; LLM</button>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="filterAppStore" data-docker-arg="Dev &amp; Tools">Dev &amp; Tools</button>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="filterAppStore" data-docker-arg="Database">Database</button>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="filterAppStore" data-docker-arg="Media &amp; Home">Media &amp; Home</button>
       </div>
       <div style="width: 240px;">
         <input type="text" id="appStoreSearch" class="lp-input" placeholder="Search apps..." oninput="DockerPage.searchAppStore(this.value)" style="height:32px; font-size:12px;">
@@ -114,7 +114,7 @@
     <div class="lp-glass-card" style="padding:0;overflow-x:auto;">
       <div style="padding:15px; border-bottom:1px solid var(--glass-border); display:flex; justify-content:space-between; align-items:center;">
         <span style="font-weight:600; color:var(--text-primary);">Docker Images</span>
-        <button class="btn-lp btn-lp-danger btn-lp-sm" onclick="DockerPage.pruneImages()"><i class="bi bi-trash"></i> Prune Unused Images</button>
+        <button class="btn-lp btn-lp-danger btn-lp-sm" data-docker-click="pruneImages"><i class="bi bi-trash"></i> Prune Unused Images</button>
       </div>
       <table class="lp-table">
         <thead>
@@ -141,7 +141,7 @@
       <div class="col-12 col-lg-8">
         <div class="lp-glass-card p-4">
           <h4 style="margin-bottom:20px; font-size:16px; font-weight:600">Create Container</h4>
-          <form id="createContainerForm" onsubmit="DockerPage.submitContainer(event)">
+          <form id="createContainerForm" data-docker-submit="submitContainer">
             <div class="row g-3">
               <div class="col-md-6">
                 <div class="lp-form-group">
@@ -160,7 +160,7 @@
             <div class="lp-form-group mt-3">
               <label class="lp-label" style="display:flex; justify-content:space-between">
                 <span>Port Mappings</span>
-                <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" style="padding:2px 8px" onclick="DockerPage.addPortRow()">+ Add</button>
+                <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" style="padding:2px 8px" data-docker-click="addPortRow">+ Add</button>
               </label>
               <div id="portsContainer"></div>
             </div>
@@ -168,7 +168,7 @@
             <div class="lp-form-group mt-3">
               <label class="lp-label" style="display:flex; justify-content:space-between">
                 <span>Volume Mappings</span>
-                <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" style="padding:2px 8px" onclick="DockerPage.addVolumeRow()">+ Add</button>
+                <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" style="padding:2px 8px" data-docker-click="addVolumeRow">+ Add</button>
               </label>
               <div id="volumesContainer"></div>
             </div>
@@ -176,7 +176,7 @@
             <div class="lp-form-group mt-3">
               <label class="lp-label" style="display:flex; justify-content:space-between">
                 <span>Environment Variables</span>
-                <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" style="padding:2px 8px" onclick="DockerPage.addEnvRow()">+ Add</button>
+                <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" style="padding:2px 8px" data-docker-click="addEnvRow">+ Add</button>
               </label>
               <div id="envContainer"></div>
             </div>
@@ -205,7 +205,7 @@
           <h4 style="margin-bottom:20px; font-size:16px; font-weight:600">Search Docker Hub</h4>
           <div class="input-group">
             <input type="text" id="dockerSearchTerm" class="lp-input" placeholder="e.g. redis, node...">
-            <button class="btn-lp btn-lp-primary" onclick="DockerPage.searchOnline()">Search</button>
+            <button class="btn-lp btn-lp-primary" data-docker-click="searchOnline">Search</button>
           </div>
           <div id="onlineSearchResults" class="mt-3" style="max-height: 400px; overflow-y: auto;">
             <p class="text-muted text-center" style="font-size:12px">Search results will appear here</p>
@@ -227,18 +227,18 @@
           <p class="text-muted small mb-0">Manage multi-container stacks, visual compositions, and automatic HTTPS reverse proxy mappings.</p>
         </div>
         <div class="d-flex gap-2">
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="DockerPage.loadComposeStacks()"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="loadComposeStacks"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
           <div class="dropdown">
             <button class="btn-lp btn-lp-ghost btn-lp-sm dropdown-toggle" data-bs-toggle="dropdown"><i class="bi bi-box-seam me-1"></i> Quick Template</button>
             <ul class="dropdown-menu dropdown-menu-dark" style="background:#0f172a; border:1px solid var(--glass-border); font-size:12px;">
-              <li><a class="dropdown-item" href="javascript:void(0)" onclick="DockerPage.newStudioFromTemplate('wordpress')"><i class="bi bi-wordpress me-2 text-info"></i>WordPress + MariaDB</a></li>
-              <li><a class="dropdown-item" href="javascript:void(0)" onclick="DockerPage.newStudioFromTemplate('nextcloud')"><i class="bi bi-cloud-check me-2 text-primary"></i>Nextcloud Hub</a></li>
-              <li><a class="dropdown-item" href="javascript:void(0)" onclick="DockerPage.newStudioFromTemplate('n8n')"><i class="bi bi-diagram-3 me-2 text-danger"></i>N8N Workflow Automation</a></li>
-              <li><a class="dropdown-item" href="javascript:void(0)" onclick="DockerPage.newStudioFromTemplate('vaultwarden')"><i class="bi bi-shield-lock me-2 text-success"></i>Vaultwarden Password Mgr</a></li>
-              <li><a class="dropdown-item" href="javascript:void(0)" onclick="DockerPage.newStudioFromTemplate('ghost')"><i class="bi bi-file-text me-2 text-warning"></i>Ghost Publishing Platform</a></li>
+              <li><a class="dropdown-item" href="javascript:void(0)" data-docker-click="newStudioFromTemplate" data-docker-arg="wordpress"><i class="bi bi-wordpress me-2 text-info"></i>WordPress + MariaDB</a></li>
+              <li><a class="dropdown-item" href="javascript:void(0)" data-docker-click="newStudioFromTemplate" data-docker-arg="nextcloud"><i class="bi bi-cloud-check me-2 text-primary"></i>Nextcloud Hub</a></li>
+              <li><a class="dropdown-item" href="javascript:void(0)" data-docker-click="newStudioFromTemplate" data-docker-arg="n8n"><i class="bi bi-diagram-3 me-2 text-danger"></i>N8N Workflow Automation</a></li>
+              <li><a class="dropdown-item" href="javascript:void(0)" data-docker-click="newStudioFromTemplate" data-docker-arg="vaultwarden"><i class="bi bi-shield-lock me-2 text-success"></i>Vaultwarden Password Mgr</a></li>
+              <li><a class="dropdown-item" href="javascript:void(0)" data-docker-click="newStudioFromTemplate" data-docker-arg="ghost"><i class="bi bi-file-text me-2 text-warning"></i>Ghost Publishing Platform</a></li>
             </ul>
           </div>
-          <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="DockerPage.openNewStudio()"><i class="bi bi-plus-lg me-1"></i> New Stack (Visual Studio)</button>
+          <button class="btn-lp btn-lp-primary btn-lp-sm" data-docker-click="openNewStudio"><i class="bi bi-plus-lg me-1"></i> New Stack (Visual Studio)</button>
         </div>
       </div>
 
@@ -257,7 +257,7 @@
         <!-- Studio Header -->
         <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2 pb-3" style="border-bottom:1px solid var(--glass-border);">
           <div class="d-flex align-items-center gap-3">
-            <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="DockerPage.closeStudio()"><i class="bi bi-arrow-left me-1"></i> Back to Stacks</button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="closeStudio"><i class="bi bi-arrow-left me-1"></i> Back to Stacks</button>
             <h4 id="studioTitle" style="font-size:16px; font-weight:700; margin:0;" class="font-mono">
               <i class="bi bi-sliders2 text-primary me-2"></i>Visual Compose Studio
             </h4>
@@ -265,8 +265,8 @@
           <div class="d-flex align-items-center gap-2">
             <!-- Visual / YAML Mode Switcher -->
             <div class="btn-group" role="group">
-              <button type="button" id="btnModeVisual" class="btn-lp btn-lp-primary btn-lp-sm" onclick="DockerPage.setStudioMode('visual')"><i class="bi bi-ui-checks-grid me-1"></i> Visual Mode</button>
-              <button type="button" id="btnModeYaml" class="btn-lp btn-lp-ghost btn-lp-sm" onclick="DockerPage.setStudioMode('yaml')"><i class="bi bi-code-square me-1"></i> Raw YAML</button>
+              <button type="button" id="btnModeVisual" class="btn-lp btn-lp-primary btn-lp-sm" data-docker-click="setStudioMode" data-docker-arg="visual"><i class="bi bi-ui-checks-grid me-1"></i> Visual Mode</button>
+              <button type="button" id="btnModeYaml" class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="setStudioMode" data-docker-arg="yaml"><i class="bi bi-code-square me-1"></i> Raw YAML</button>
             </div>
           </div>
         </div>
@@ -280,7 +280,7 @@
           </div>
           <div class="col-md-6">
             <label class="lp-label" style="font-size:11px; font-weight:600;">Load Stack Preset Template</label>
-            <select id="studioTemplateSelect" class="lp-input" onchange="DockerPage.onStudioTemplateChange(this.value)">
+            <select id="studioTemplateSelect" class="lp-input" data-docker-change="onStudioTemplateChange">
               <option value="">-- Custom Blank Composition --</option>
               <option value="wordpress">WordPress + MariaDB</option>
               <option value="nextcloud">Nextcloud Hub</option>
@@ -297,13 +297,13 @@
             <h5 style="font-size:13px; font-weight:700; color:var(--text-primary); margin:0;" class="font-mono">
               <i class="bi bi-boxes me-1 text-info"></i> Composed Services (<span id="serviceCount">1</span>)
             </h5>
-            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-primary" onclick="DockerPage.addVisualService()"><i class="bi bi-plus-circle me-1"></i> Add Service</button>
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-primary" data-docker-click="addVisualService"><i class="bi bi-plus-circle me-1"></i> Add Service</button>
           </div>
 
           <!-- Dynamic Service Cards Container -->
           <div id="visualServicesContainer" style="display:flex; flex-direction:column; gap:16px;"></div>
 
-          <button type="button" class="btn-lp btn-lp-ghost w-100 py-2 mt-3" style="border: 1px dashed var(--glass-border); border-radius:10px;" onclick="DockerPage.addVisualService()">
+          <button type="button" class="btn-lp btn-lp-ghost w-100 py-2 mt-3" style="border: 1px dashed var(--glass-border); border-radius:10px;" data-docker-click="addVisualService">
             <i class="bi bi-plus-lg me-1"></i> Add Another Service to this Stack
           </button>
         </div>
@@ -319,8 +319,8 @@
 
         <!-- Footer Actions -->
         <div class="d-flex justify-content-between align-items-center mt-4 pt-3" style="border-top:1px solid var(--glass-border);">
-          <button type="button" class="btn-lp btn-lp-ghost" onclick="DockerPage.closeStudio()">Cancel</button>
-          <button type="button" id="btnDeployStudioStack" class="btn-lp btn-lp-primary" onclick="DockerPage.submitStudioDeploy()"><i class="bi bi-rocket-takeoff me-1"></i> Deploy Stack Now</button>
+          <button type="button" class="btn-lp btn-lp-ghost" data-docker-click="closeStudio">Cancel</button>
+          <button type="button" id="btnDeployStudioStack" class="btn-lp btn-lp-primary" data-docker-click="submitStudioDeploy"><i class="bi bi-rocket-takeoff me-1"></i> Deploy Stack Now</button>
         </div>
       </div>
     </div>
@@ -338,7 +338,7 @@
         </div>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
-      <form onsubmit="DockerPage.submitAutoProxy(event)">
+      <form data-docker-submit="submitAutoProxy">
         <div class="modal-body pt-3">
           <div class="p-3 mb-3 rounded" style="background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.2);">
             <div style="font-size:11px; color:#10b981; font-weight:600;"><i class="bi bi-info-circle-fill me-1"></i> Zero-Config HTTPS</div>
@@ -385,7 +385,7 @@
           <h5 class="modal-title font-mono" style="font-size:14px;"><i class="bi bi-terminal text-info me-2"></i><span id="stackLogsTitle">Stack Logs</span></h5>
         </div>
         <div class="d-flex align-items-center gap-2">
-          <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="DockerPage.refreshStackLogs()"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="refreshStackLogs"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
           <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
         </div>
       </div>
@@ -410,7 +410,7 @@
         </div>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
-      <form id="appInstallForm" onsubmit="DockerPage.submitAppInstall(event)">
+      <form id="appInstallForm" data-docker-submit="submitAppInstall">
         <div class="modal-body pt-3">
           <p class="text-muted" id="appModalDesc" style="font-size:12px; line-height:1.4; margin-bottom:16px;"></p>
           <div class="lp-form-group mb-3">
@@ -453,7 +453,7 @@
           </div>
         </div>
 
-        <form id="resourceForm" onsubmit="DockerPage.saveContainerResources(event)">
+        <form id="resourceForm" data-docker-submit="saveContainerResources">
           <input type="hidden" id="resContainerId">
           <div class="lp-form-group mb-3">
             <label class="lp-label" style="font-size:11px; font-weight:600;">Memory Limit (MB) <small class="text-muted">(0 for unlimited)</small></label>
@@ -485,7 +485,7 @@
     <div class="modal-content">
       <div class="modal-header">
         <h5 class="modal-title font-mono" style="font-size:13px" id="logModalTitle">Container Logs</h5>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" onclick="DockerPage.detachLogs()"></button>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" data-docker-click="detachLogs"></button>
       </div>
       <div class="modal-body" style="padding:0;background:rgba(0,0,0,0.5);">
         <div id="logTerminal" style="width:100%;height:500px"></div>

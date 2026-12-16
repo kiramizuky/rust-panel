@@ -39,6 +39,14 @@ where
             get(docker::get_container_stats),
         )
         .route(
+            "/api/docker/containers/{id}/logs",
+            get(docker::get_container_logs),
+        )
+        .route(
+            "/api/docker/containers/{id}/exec",
+            post(docker::exec_container),
+        )
+        .route(
             "/api/docker/containers/{id}/{action}",
             post(docker::container_action),
         )

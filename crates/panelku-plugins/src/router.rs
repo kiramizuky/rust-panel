@@ -60,6 +60,9 @@ where
             get(alerts::get_config).post(alerts::update_config),
         )
         .route("/api/alerts/test", post(alerts::get_config))
+        .route("/api/alerts/webpush/vapid-public-key", get(alerts::get_vapid_public_key))
+        .route("/api/alerts/webpush/subscribe", post(alerts::webpush_subscribe))
+        .route("/api/alerts/webpush/unsubscribe", post(alerts::webpush_unsubscribe))
         // Settings & Changelog
         .route(
             "/api/settings",

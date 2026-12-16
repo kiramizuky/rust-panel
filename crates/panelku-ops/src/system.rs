@@ -590,6 +590,14 @@ pub async fn set_auto_update(
     .execute(&ctx.db)
     .await?;
 
+    if std::path::Path::new("/etc/apt/apt.conf.d").exists() {
+        let apt_val = if body.enabled { "1" } else { "0" };
+        let conf = format!(
+            "APT::Periodic::Update-Package-Lists \"{apt_val}\";\nAPT::Periodic::Unattended-Upgrade \"{apt_val}\";\n"
+        );
+        let _ = tokio::fs::write("/etc/apt/apt.conf.d/20auto-upgrades", conf).await;
+    }
+
     let msg = if body.enabled {
         "System auto-update enabled"
     } else {

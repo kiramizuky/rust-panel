@@ -329,7 +329,70 @@ pub async fn get_container_stats(
         return Err(AppError::Internal(out.stderr));
     }
     let parsed: serde_json::Value = serde_json::from_str(out.stdout.trim()).unwrap_or_else(|_| json!({}));
-    Ok(ok(parsed, "Container stats retrieved"))
+    let cpu_str = parsed["CPUPerc"].as_str().unwrap_or("0%").trim_end_matches('%');
+    let mem_pct_str = parsed["MemPerc"].as_str().unwrap_or("0%").trim_end_matches('%');
+    let mem_usage = parsed["MemUsage"].as_str().unwrap_or("0MiB / 0MiB");
+    let (used_mb, limit_mb) = mem_usage
+        .split_once('/')
+        .map(|(u, l)| {
+            let to_mb = |s: &str| -> String {
+                let b = parse_docker_size(s.trim().trim_end_matches("iB")) as f64;
+                format!("{:.1}", b / (1024.0 * 1024.0))
+            };
+            (to_mb(u), to_mb(l))
+        })
+        .unwrap_or_else(|| ("0".into(), "0".into()));
+
+    Ok(ok(
+        json!({
+            "stats": {
+                "cpuPercent": cpu_str,
+                "memoryUsageMb": used_mb,
+                "memoryLimitMb": limit_mb,
+                "memoryPercent": mem_pct_str,
+            },
+            "raw": parsed
+        }),
+        "Container stats retrieved",
+    ))
+}
+
+pub async fn get_container_logs(
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "read")?;
+    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.') {
+        return Err(AppError::BadRequest("Invalid container id".into()));
+    }
+    let out = run_safe_command("docker", &["logs", "--tail", "200", &id], 8000).await;
+    let combined = format!("{}\n{}", out.stdout, out.stderr).trim().to_string();
+    Ok(ok(json!({ "logs": combined }), "Container logs retrieved"))
+}
+
+#[derive(Deserialize)]
+pub struct ExecContainerBody {
+    pub cmd: String,
+}
+
+pub async fn exec_container(
+    user: AuthUser,
+    Path(id): Path<String>,
+    axum::Json(body): axum::Json<ExecContainerBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "execute")?;
+    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.') {
+        return Err(AppError::BadRequest("Invalid container id".into()));
+    }
+    let cmd = body.cmd.trim();
+    if cmd.is_empty() {
+        return Err(AppError::BadRequest("Command is empty".into()));
+    }
+    let out = run_safe_command("docker", &["exec", &id, "sh", "-c", cmd], 15_000).await;
+    Ok(ok(
+        json!({ "stdout": out.stdout, "stderr": out.stderr, "ok": out.ok }),
+        "Command executed",
+    ))
 }
 
 pub async fn remove_container(

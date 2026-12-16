@@ -137,10 +137,10 @@
 
         <!-- Save SSO Button -->
         <div style="display:flex; gap:10px;">
-          <button class="btn-lp btn-lp-primary flex-fill" onclick="AuthConfig.saveSSO()" style="padding:10px; font-weight:600; font-size:13px;">
+          <button class="btn-lp btn-lp-primary flex-fill" data-lp-click="AuthConfig.saveSSO" style="padding:10px; font-weight:600; font-size:13px;">
             <i class="bi bi-check2-circle me-1"></i> Save SSO Configuration
           </button>
-          <button class="btn-lp btn-lp-ghost" onclick="AuthConfig.loadSSO()" title="Refresh" style="width:44px; padding:0;">
+          <button class="btn-lp btn-lp-ghost" data-lp-click="AuthConfig.loadSSO" title="Refresh" style="width:44px; padding:0;">
             <i class="bi bi-arrow-clockwise"></i>
           </button>
         </div>
@@ -268,13 +268,13 @@
 
           <!-- LDAP Actions -->
           <div style="display:flex; gap:10px; margin-top:20px; padding-top:20px; border-top:1px solid var(--glass-border); flex-wrap:wrap;">
-            <button class="btn-lp btn-lp-primary flex-fill" onclick="AuthConfig.saveLDAP()" style="padding:10px; font-weight:600; font-size:13px;">
+            <button class="btn-lp btn-lp-primary flex-fill" data-lp-click="AuthConfig.saveLDAP" style="padding:10px; font-weight:600; font-size:13px;">
               <i class="bi bi-check2-circle me-1"></i> Save LDAP Configuration
             </button>
-            <button class="btn-lp btn-lp-info" onclick="AuthConfig.testLDAP()" style="padding:10px 16px; font-weight:600; font-size:12px;">
+            <button class="btn-lp btn-lp-info" data-lp-click="AuthConfig.testLDAP" style="padding:10px 16px; font-weight:600; font-size:12px;">
               <i class="bi bi-plug me-1"></i> Test Connection
             </button>
-            <button class="btn-lp btn-lp-ghost" onclick="AuthConfig.loadLDAP()" title="Refresh" style="width:44px; padding:0;">
+            <button class="btn-lp btn-lp-ghost" data-lp-click="AuthConfig.loadLDAP" title="Refresh" style="width:44px; padding:0;">
               <i class="bi bi-arrow-clockwise"></i>
             </button>
           </div>

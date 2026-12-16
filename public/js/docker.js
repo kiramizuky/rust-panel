@@ -1250,7 +1250,10 @@ services:
       term.options.disableStdin = true;
       
       if (!socket) initSocket();
-      socket.emit('logs:attach', id);
+      if (window._dockerLogsTimer) { clearInterval(window._dockerLogsTimer); window._dockerLogsTimer = null; }
+      const _fetchLogs = async () => { try { const r = await LP.get('/docker/containers/' + encodeURIComponent(id) + '/logs'); if (r?.success && term && activeTerminalMode === 'logs') { term.clear(); (r.data?.logs || '[No logs available]').split(/\r?\n/).forEach(l => term.writeln(l)); } } catch (e) { if (term) term.writeln('\x1b[31m[Failed to load logs]\x1b[0m'); } };
+      _fetchLogs();
+      window._dockerLogsTimer = setInterval(_fetchLogs, 4000);
     }, 300);
   }
 
@@ -1287,15 +1290,16 @@ services:
       if (term._onDataHandler) term._onDataHandler.dispose();
       term._onDataHandler = term.onData((data) => {
         if (socket && activeTerminalMode === 'console') {
-          socket.emit('exec:input', data);
+          if (data === '\r') { const cmd = (window._dockerCmdBuf || '').trim(); window._dockerCmdBuf = ''; term.write('\r\n'); if (cmd) { LP.post('/docker/containers/' + encodeURIComponent(id) + '/exec', { cmd }).then(r => { (r?.data?.stdout || '').split(/\r?\n/).forEach(l => l && term.writeln(l)); (r?.data?.stderr || '').split(/\r?\n/).forEach(l => l && term.writeln('\x1b[31m' + l + '\x1b[0m')); term.write('$ '); }).catch(() => { term.writeln('\x1b[31m[Exec Error]\x1b[0m'); term.write('$ '); }); } else { term.write('$ '); } } else if (data === '\u007F') { if ((window._dockerCmdBuf || '').length > 0) { window._dockerCmdBuf = window._dockerCmdBuf.slice(0, -1); term.write('\b \b'); } } else if (data >= ' ') { window._dockerCmdBuf = (window._dockerCmdBuf || '') + data; term.write(data); }
         }
       });
 
-      socket.emit('exec:create', { containerId: id, shell: 'sh' });
+      term.writeln('\x1b[36mConnected to ' + name + '. Type command and press Enter.\x1b[0m'); term.write('$ '); window._dockerCmdBuf = '';
     }, 300);
   }
 
   function detachLogs() {
+    if (window._dockerLogsTimer) { clearInterval(window._dockerLogsTimer); window._dockerLogsTimer = null; }
     if (socket) {
       socket.emit('detach');
       socket.off('exec:data');
@@ -1628,6 +1632,9 @@ window.DockerPage = DockerPage;
 
 document.addEventListener('DOMContentLoaded', async () => {
   await LP.init();
+  document.querySelectorAll('[data-docker-click]').forEach(el => { el.addEventListener('click', (e) => { const fn = el.dataset.dockerClick; const arg = el.dataset.dockerArg; if (typeof DockerPage[fn] === 'function') { if (fn === 'filterAppStore') DockerPage.filterAppStore(arg, el); else if (arg !== undefined) DockerPage[fn](arg); else DockerPage[fn](e); } }); });
+  document.querySelectorAll('[data-docker-change]').forEach(el => { el.addEventListener('change', () => { const fn = el.dataset.dockerChange; if (typeof DockerPage[fn] === 'function') DockerPage[fn](el.value); }); });
+  document.querySelectorAll('[data-docker-submit]').forEach(el => { el.addEventListener('submit', (e) => { const fn = el.dataset.dockerSubmit; if (typeof DockerPage[fn] === 'function') DockerPage[fn](e); }); });
   DockerPage.loadData();
 });
 

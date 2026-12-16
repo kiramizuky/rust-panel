@@ -49,7 +49,7 @@
     <div class="lp-glass-card">
       <div class="lp-card-header" style="border-bottom:1px solid var(--glass-border);display:flex;justify-content:space-between;align-items:center;padding-bottom:15px;margin-bottom:15px;">
         <h3 class="lp-card-title m-0">User Management</h3>
-        <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="UsersPage.showCreateModal()"><i class="bi bi-person-plus"></i> Add User</button>
+        <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="UsersPage.showCreateModal"><i class="bi bi-person-plus"></i> Add User</button>
       </div>
       <div class="lp-card-body" style="padding:0;overflow-x:auto;">
         <table class="lp-table">
@@ -80,7 +80,7 @@
         <h5 class="modal-title font-mono" id="userModalTitle" style="font-size:14px; font-weight:600;"><i class="bi bi-person-fill-gear text-primary me-1"></i> Add User</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
-      <form id="userForm" onsubmit="UsersPage.saveUser(event)">
+      <form id="userForm" data-lp-submit="UsersPage.saveUser">
         <div class="modal-body" style="padding: 20px;">
           <input type="hidden" id="userId">
           <div class="lp-form-group mb-3">
@@ -94,13 +94,13 @@
           <div class="lp-form-group mb-3" id="passwordGroup">
             <div class="d-flex justify-content-between align-items-center mb-1">
               <label class="lp-label m-0" style="font-size:12px; font-weight:600;">Password</label>
-              <button type="button" class="btn btn-sm btn-link p-0 text-info text-decoration-none" style="font-size:11px" onclick="UsersPage.generatePassword()">
+              <button type="button" class="btn btn-sm btn-link p-0 text-info text-decoration-none" style="font-size:11px" data-lp-click="UsersPage.generatePassword">
                 <i class="bi bi-key-fill"></i> Generate Strong Password
               </button>
             </div>
             <div class="input-group">
               <input type="password" id="password" class="lp-input" style="border-top-right-radius:0;border-bottom-right-radius:0;" autocomplete="new-password">
-              <button class="btn btn-outline-secondary" type="button" id="togglePasswordBtn" onclick="UsersPage.togglePasswordVisibility()" style="border-color:rgba(255,255,255,0.15);color:#adb5bd;" title="Show/Hide Password">
+              <button class="btn btn-outline-secondary" type="button" id="togglePasswordBtn" data-lp-click="UsersPage.togglePasswordVisibility" style="border-color:rgba(255,255,255,0.15);color:#adb5bd;" title="Show/Hide Password">
                 <i class="bi bi-eye" id="passwordEyeIcon"></i>
               </button>
             </div>
@@ -141,8 +141,8 @@
         <div class="d-flex justify-content-between align-items-center mb-3">
           <p class="mb-0 text-muted" style="font-size:12px;">Review active login sessions and revoke suspicious devices immediately.</p>
           <div class="d-flex gap-2">
-            <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" onclick="UsersPage.refreshSessions()"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
-            <button class="btn-lp btn-lp-danger btn-lp-sm" id="btnRevokeAllSessions" onclick="UsersPage.revokeAllSessions()"><i class="bi bi-x-octagon me-1"></i> Revoke All Sessions</button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="UsersPage.refreshSessions"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
+            <button class="btn-lp btn-lp-danger btn-lp-sm" id="btnRevokeAllSessions" data-lp-click="UsersPage.revokeAllSessions"><i class="bi bi-x-octagon me-1"></i> Revoke All Sessions</button>
           </div>
         </div>
 

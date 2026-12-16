@@ -1231,3 +1231,36 @@ const LP = {
 document.addEventListener('DOMContentLoaded', () => LP.init());
 
 window.LP = LP;
+
+// Declarative CSP-safe event delegation for static templates
+(() => {
+  const dispatch = (el, attr, ev) => {
+    const fn = el.getAttribute(attr);
+    if (!fn) return;
+    if (el.hasAttribute('data-lp-pass-self')) return LP.call(fn, el);
+    if (el.hasAttribute('data-lp-arg')) return LP.call(fn, el.getAttribute('data-lp-arg'));
+    if (attr === 'data-lp-submit') return LP.call(fn, ev);
+    return LP.call(fn);
+  };
+  document.addEventListener('click', (e) => {
+    const trig = e.target.closest('[data-lp-trigger-click]');
+    if (trig) {
+      document.getElementById(trig.getAttribute('data-lp-trigger-click'))?.click();
+      return;
+    }
+    const el = e.target.closest('[data-lp-click]');
+    if (el) dispatch(el, 'data-lp-click', e);
+  });
+  document.addEventListener('change', (e) => {
+    const el = e.target.closest('[data-lp-change]');
+    if (el) dispatch(el, 'data-lp-change', e);
+  });
+  document.addEventListener('input', (e) => {
+    const el = e.target.closest('[data-lp-input]');
+    if (el) dispatch(el, 'data-lp-input', e);
+  });
+  document.addEventListener('submit', (e) => {
+    const el = e.target.closest('[data-lp-submit]');
+    if (el) dispatch(el, 'data-lp-submit', e);
+  });
+})();

@@ -90,12 +90,12 @@
           <i class="bi bi-list-task"></i> Audit Trail
         </h5>
         <div class="audit-table-filters">
-          <select id="logTypeFilter" class="audit-filter-select" onchange="AuditPage.filterLogs()">
+          <select id="logTypeFilter" class="audit-filter-select" data-lp-change="AuditPage.filterLogs">
             <option value="all">All Logs</option>
             <option value="system">System Logs</option>
             <option value="terminal">Terminal/CLI</option>
           </select>
-          <input type="text" id="logSearch" class="audit-filter-search" placeholder="Search logs..." oninput="AuditPage.filterLogs()">
+          <input type="text" id="logSearch" class="audit-filter-search" placeholder="Search logs..." data-lp-input="AuditPage.filterLogs">
         </div>
       </div>
 

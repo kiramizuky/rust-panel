@@ -854,10 +854,53 @@ pub async fn update_password_policy(
     .bind(&now)
     .execute(&ctx.db)
     .await?;
+
+    // Append to password_policy_history in SQLite settings
+    let hist_row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'password_policy_history'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let mut history: Vec<Value> = hist_row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    history.insert(
+        0,
+        json!({
+            "id": Uuid::new_v4().to_string(),
+            "changedBy": user.username,
+            "changedAt": now,
+            "policy": body,
+        }),
+    );
+    history.truncate(50);
+    let hist_id = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'password_policy_history', ?2, 'json', 'security', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&hist_id)
+    .bind(serde_json::to_string(&history).unwrap_or_else(|_| "[]".into()))
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
     Ok(ok(json!({ "saved": true }), "Password policy updated"))
 }
 
-pub async fn password_policy_history(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn password_policy_history(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
     user.require_permission("settings", "read")?;
-    Ok(ok(json!({ "history": [] }), "Password policy history retrieved"))
+    let hist_row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'password_policy_history'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let history: Vec<Value> = hist_row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    Ok(ok(json!({ "history": history }), "Password policy history retrieved"))
 }
