@@ -12,9 +12,13 @@ use crate::router::SecurityCtx;
 const CRITICAL_FILES: &[&str] = &[
     "/etc/passwd",
     "/etc/group",
+    "/etc/shadow",
     "/etc/sudoers",
+    "/etc/crontab",
+    "/etc/hosts",
     "/etc/ssh/sshd_config",
     "/etc/nginx/nginx.conf",
+    "/root/.ssh/authorized_keys",
 ];
 
 async fn hash_critical_files() -> HashMap<String, String> {
@@ -126,6 +130,78 @@ pub async fn scan_drift(
             "drifts": drifts,
         }),
         "Pemeriksaan drift FIM selesai",
+    ))
+}
+
+pub async fn get_events(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("fim", "read")?;
+
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'fim_baseline'")
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let baseline: HashMap<String, String> = row
+        .and_then(|(v,)| v)
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default();
+
+    let mut events = Vec::with_capacity(CRITICAL_FILES.len());
+    for path in CRITICAL_FILES {
+        let meta_res = tokio::fs::metadata(path).await;
+        let bytes_res = tokio::fs::read(path).await;
+
+        let exists = meta_res.is_ok();
+        let size_bytes = meta_res.as_ref().ok().map(|m| m.len());
+        let modified_at = meta_res
+            .as_ref()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .map(|st| chrono::DateTime::<chrono::Utc>::from(st).to_rfc3339());
+
+        #[cfg(unix)]
+        let mode_octal: Option<String> = meta_res.as_ref().ok().map(|m| {
+            use std::os::unix::fs::PermissionsExt;
+            format!("{:04o}", m.permissions().mode() & 0o7777)
+        });
+        #[cfg(not(unix))]
+        let mode_octal: Option<String> = None;
+
+        let actual_hash = bytes_res.ok().map(|b| {
+            let mut hasher = Sha256::new();
+            hasher.update(&b);
+            hex::encode(hasher.finalize())
+        });
+
+        let status = match (baseline.get(*path), actual_hash.as_ref()) {
+            (Some(_), None) => "missing",
+            (Some(exp), Some(act)) if act != exp => "modified",
+            (Some(_), Some(_)) => "ok",
+            (None, _) => "untracked",
+        };
+
+        events.push(json!({
+            "path": path,
+            "exists": exists,
+            "sha256": actual_hash,
+            "expectedSha256": baseline.get(*path),
+            "sizeBytes": size_bytes,
+            "modifiedAt": modified_at,
+            "modeOctal": mode_octal,
+            "status": status,
+        }));
+    }
+
+    Ok(ok(
+        json!({
+            "hasBaseline": !baseline.is_empty(),
+            "events": events,
+            "count": events.len(),
+        }),
+        "Event metadata integritas FIM berhasil diambil",
     ))
 }
 

@@ -147,7 +147,7 @@ pub async fn issue_certificate(
         .to_lowercase();
 
     let process_id = if provider == "selfsigned" {
-        drop(guard);
+        let _lock_guard = guard;
         let h = ctx.processes.create(
             format!("Issue Self-Signed SSL for {domain}"),
             "Generating local OpenSSL X.509 certificate",

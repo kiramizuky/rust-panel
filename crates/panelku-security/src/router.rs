@@ -9,7 +9,7 @@ use sqlx::SqlitePool;
 
 use panelku_core::{ProcessRunner, ResourceLocks, SecretVault};
 
-use crate::{agent, autoheal, cluster, fim, firewall, hardening, updater, vulnerabilities, waf};
+use crate::{agent, autoheal, cluster, fim, firewall, hardening, secops, updater, vulnerabilities, waf};
 
 #[derive(Clone)]
 pub struct SecurityCtx {
@@ -65,6 +65,20 @@ where
         // File Integrity Monitoring (FIM)
         .route("/api/fim/baseline", get(fim::get_baseline).post(fim::update_baseline))
         .route("/api/fim/scan", get(fim::scan_drift))
+        .route("/api/fim/events", get(fim::get_events))
+        // Blue Team SecOps (Telemetry, SIEM/Sigma, Malware/SBOM, Containment, Forensics)
+        .route("/api/secops/telemetry/auditd", get(secops::auditd_events))
+        .route("/api/secops/telemetry/falco", get(secops::falco_events))
+        .route("/api/secops/siem/search", get(secops::siem_search))
+        .route("/api/secops/sigma/rules", get(secops::list_sigma_rules))
+        .route("/api/secops/sigma/evaluate", post(secops::evaluate_sigma))
+        .route("/api/secops/scanners/status", get(secops::scanners_status))
+        .route("/api/secops/scan/malware", post(secops::scan_malware))
+        .route("/api/secops/scan/rootkit", post(secops::scan_rootkit))
+        .route("/api/secops/scan/sbom", post(secops::scan_sbom))
+        .route("/api/secops/contain", post(secops::execute_containment))
+        .route("/api/secops/forensics/bundle", post(secops::create_forensic_bundle))
+        .route("/api/secops/forensics/bundles", get(secops::list_forensic_bundles))
         // Firewall (UFW / nftables)
         .route("/api/firewall/status", get(firewall::get_status))
         .route("/api/firewall/toggle", post(firewall::toggle_firewall))

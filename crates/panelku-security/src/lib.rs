@@ -6,6 +6,7 @@ pub mod firewall;
 pub mod hardening;
 pub mod middleware;
 pub mod router;
+pub mod secops;
 pub mod updater;
 pub mod vulnerabilities;
 pub mod waf;

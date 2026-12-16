@@ -179,16 +179,27 @@ pub async fn uninstall_caddy(
 }
 
 pub async fn format_caddyfile(
+    State(ctx): State<InfraCtx>,
     user: AuthUser,
     axum::Json(body): axum::Json<SaveCaddyfileRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("websites", "read")?;
-    let tmp = "/tmp/panelku_caddyfile_fmt";
-    tokio::fs::write(tmp, body.content.as_bytes())
+    let tmp_dir = ctx.storage_dir.join("tmp");
+    tokio::fs::create_dir_all(&tmp_dir)
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?;
-    let out = run_safe_command("caddy", &["fmt", tmp], 5000).await;
-    let _ = tokio::fs::remove_file(tmp).await;
+    let tmp = tmp_dir.join(format!("caddyfile-{}.fmt", uuid::Uuid::new_v4()));
+    tokio::fs::write(&tmp, body.content.as_bytes())
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    let tmp_str = tmp.to_string_lossy().into_owned();
+    let out = run_safe_command("caddy", &["fmt", &tmp_str], 5000).await;
+    let _ = tokio::fs::remove_file(&tmp).await;
     Ok(ok(
         json!({ "formatted": if out.ok { out.stdout } else { body.content } }),
         "Caddyfile formatted",

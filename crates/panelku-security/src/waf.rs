@@ -342,6 +342,13 @@ async fn save_and_write_crs_config(
         fallback.to_string_lossy().into_owned()
     };
 
+    if written_path == "/etc/nginx/modsec/panelku-overrides.conf" {
+        let test = panelku_core::guard::run_safe_command("nginx", &["-t"], 5000).await;
+        if test.ok {
+            let _ = panelku_core::distro::service_control("nginx", "reload").await;
+        }
+    }
+
     Ok(written_path)
 }
 

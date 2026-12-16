@@ -39,12 +39,39 @@ impl AppConfig {
             }
         };
 
-        let vault_secret = match env::var("VAULT_SECRET") {
-            Ok(s) if s.trim().len() >= 16 => s,
-            _ if is_prod => {
-                panic!("FATAL: VAULT_SECRET must be set (>= 16 chars) when PANELKU_ENV=production");
+        let key_from_file = env::var("VAULT_KEY_FILE")
+            .ok()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .and_then(|p| {
+                #[cfg(unix)]
+                if let Ok(meta) = std::fs::metadata(&p) {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = meta.permissions().mode();
+                    if (mode & 0o077) != 0 {
+                        tracing::warn!(
+                            "VAULT_KEY_FILE {} has overly permissive permissions ({:o}); recommend chmod 0600",
+                            p,
+                            mode & 0o777
+                        );
+                    }
+                }
+                std::fs::read_to_string(&p)
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| s.len() >= 16)
+            });
+
+        let vault_secret = if let Some(k) = key_from_file {
+            k
+        } else {
+            match env::var("VAULT_SECRET") {
+                Ok(s) if s.trim().len() >= 16 => s,
+                _ if is_prod => {
+                    panic!("FATAL: VAULT_SECRET or readable VAULT_KEY_FILE must be set (>= 16 chars) when PANELKU_ENV=production");
+                }
+                _ => format!("{app_secret}:vault-key"),
             }
-            _ => format!("{app_secret}:vault-key"),
         };
 
         let storage_dir = PathBuf::from(env::var("STORAGE_DIR").unwrap_or_else(|_| "storage".into()));
