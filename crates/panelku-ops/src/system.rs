@@ -336,3 +336,188 @@ pub async fn delete_vault_secret(
         .await?;
     Ok(ok(json!({ "name": name, "deleted": true }), "Secret deleted from vault"))
 }
+
+#[derive(serde::Deserialize)]
+pub struct AutoUpdateBody {
+    pub enabled: bool,
+}
+
+pub async fn get_auto_update(
+    State(ctx): State<OpsCtx>,
+    user: AuthUser,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'system_auto_update'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let enabled = row.map(|(v,)| v == "true" || v == "1").unwrap_or(false);
+    Ok(ok(json!({ "enabled": enabled }), "Auto-update setting retrieved"))
+}
+
+pub async fn set_auto_update(
+    State(ctx): State<OpsCtx>,
+    user: AuthUser,
+    Json(body): Json<AutoUpdateBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let val = if body.enabled { "true" } else { "false" };
+
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'system_auto_update', ?2, 'boolean', 'system', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(val)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    let msg = if body.enabled {
+        "System auto-update enabled"
+    } else {
+        "System auto-update disabled"
+    };
+    Ok(ok(json!({ "enabled": body.enabled }), msg))
+}
+
+#[derive(serde::Deserialize)]
+pub struct PhpConfigQuery {
+    pub version: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct PhpConfigBody {
+    pub version: String,
+    pub max_children: u32,
+    pub start_servers: u32,
+    pub min_spare_servers: u32,
+    pub max_spare_servers: u32,
+}
+
+fn sanitize_php_version(v: &str) -> Result<String, AppError> {
+    let trimmed = v.trim();
+    if trimmed.is_empty()
+        || !trimmed.chars().all(|c| c.is_ascii_digit() || c == '.')
+        || trimmed.contains("..")
+    {
+        return Err(AppError::BadRequest("Invalid PHP version".into()));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub async fn get_php_config(
+    user: AuthUser,
+    axum::extract::Query(q): axum::extract::Query<PhpConfigQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let ver = sanitize_php_version(q.version.as_deref().unwrap_or("8.2"))?;
+    let path = format!("/etc/php/{ver}/fpm/pool.d/www.conf");
+    let content = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+
+    let mut max_children = 5u32;
+    let mut start_servers = 2u32;
+    let mut min_spare_servers = 1u32;
+    let mut max_spare_servers = 3u32;
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with(';') || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let val = v.trim().parse::<u32>().ok();
+            match (k.trim(), val) {
+                ("pm.max_children", Some(n)) => max_children = n,
+                ("pm.start_servers", Some(n)) => start_servers = n,
+                ("pm.min_spare_servers", Some(n)) => min_spare_servers = n,
+                ("pm.max_spare_servers", Some(n)) => max_spare_servers = n,
+                _ => {}
+            }
+        }
+    }
+
+    Ok(ok(
+        json!({
+            "version": ver,
+            "max_children": max_children,
+            "start_servers": start_servers,
+            "min_spare_servers": min_spare_servers,
+            "max_spare_servers": max_spare_servers,
+            "exists": !content.is_empty(),
+        }),
+        "PHP-FPM configuration retrieved",
+    ))
+}
+
+pub async fn save_php_config(
+    user: AuthUser,
+    Json(body): Json<PhpConfigBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let ver = sanitize_php_version(&body.version)?;
+    let path = format!("/etc/php/{ver}/fpm/pool.d/www.conf");
+    let content = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|_| AppError::NotFound(format!("PHP {ver}-FPM config not found at {path}")))?;
+
+    let mut seen = [false; 4];
+    let mut out_lines: Vec<String> = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with(';') && !trimmed.starts_with('#') {
+            if let Some((k, _)) = trimmed.split_once('=') {
+                match k.trim() {
+                    "pm.max_children" => {
+                        out_lines.push(format!("pm.max_children = {}", body.max_children));
+                        seen[0] = true;
+                        continue;
+                    }
+                    "pm.start_servers" => {
+                        out_lines.push(format!("pm.start_servers = {}", body.start_servers));
+                        seen[1] = true;
+                        continue;
+                    }
+                    "pm.min_spare_servers" => {
+                        out_lines.push(format!("pm.min_spare_servers = {}", body.min_spare_servers));
+                        seen[2] = true;
+                        continue;
+                    }
+                    "pm.max_spare_servers" => {
+                        out_lines.push(format!("pm.max_spare_servers = {}", body.max_spare_servers));
+                        seen[3] = true;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out_lines.push(line.to_string());
+    }
+    if !seen[0] {
+        out_lines.push(format!("pm.max_children = {}", body.max_children));
+    }
+    if !seen[1] {
+        out_lines.push(format!("pm.start_servers = {}", body.start_servers));
+    }
+    if !seen[2] {
+        out_lines.push(format!("pm.min_spare_servers = {}", body.min_spare_servers));
+    }
+    if !seen[3] {
+        out_lines.push(format!("pm.max_spare_servers = {}", body.max_spare_servers));
+    }
+
+    let mut final_content = out_lines.join("\n");
+    final_content.push('\n');
+    tokio::fs::write(&path, final_content)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to write {path}: {e}")))?;
+
+    let svc = format!("php{ver}-fpm");
+    let _ = run_safe_command("systemctl", &["reload", &svc], 5000).await;
+
+    Ok(ok(json!({ "version": ver, "saved": true }), "PHP-FPM configuration saved"))
+}

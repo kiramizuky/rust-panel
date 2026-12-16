@@ -12,15 +12,20 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CronEntry {
     pub id: usize,
+    pub name: String,
     pub schedule: String,
     pub command: String,
     pub enabled: bool,
+    pub status: &'static str,
+    pub last_run: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct CreateCronBody {
+    pub name: Option<String>,
     pub schedule: String,
     pub command: String,
 }
@@ -71,30 +76,52 @@ pub async fn list_crons(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     let lines = read_crontab_lines().await;
     let mut jobs = Vec::new();
 
+    let mut pending_name: Option<String> = None;
+
     for (idx, raw) in lines.iter().enumerate() {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
+            pending_name = None;
+            continue;
+        }
+        if let Some(n) = trimmed.strip_prefix("#PANELKU_NAME:") {
+            pending_name = Some(n.trim().to_string());
             continue;
         }
         let (enabled, body) = if let Some(rest) = trimmed.strip_prefix("#DISABLED# ") {
             (false, rest.trim())
         } else if trimmed.starts_with('#') {
+            pending_name = None;
             continue;
         } else {
             (true, trimmed)
         };
         let parts: Vec<&str> = body.splitn(6, char::is_whitespace).collect();
         if parts.len() == 6 {
+            let cmd = parts[5].to_string();
+            let fallback_name = cmd
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.rsplit('/').next())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("Cron #{idx}"));
+            let name = pending_name.take().unwrap_or(fallback_name);
             jobs.push(CronEntry {
                 id: idx,
+                name,
                 schedule: parts[..5].join(" "),
-                command: parts[5].to_string(),
+                command: cmd,
                 enabled,
+                status: if enabled { "active" } else { "paused" },
+                last_run: None,
             });
+        } else {
+            pending_name = None;
         }
     }
 
-    Ok(ok(json!({ "jobs": jobs }), "Cron jobs retrieved"))
+    Ok(ok(jobs, "Cron jobs retrieved"))
 }
 
 pub async fn create_cron(
@@ -109,6 +136,9 @@ pub async fn create_cron(
     }
 
     let mut lines = read_crontab_lines().await;
+    if let Some(name) = body.name.as_deref().map(str::trim).filter(|n| !n.is_empty() && !n.contains('\n')) {
+        lines.push(format!("#PANELKU_NAME: {name}"));
+    }
     lines.push(format!("{sched} {cmd}"));
     write_crontab_lines(&lines).await?;
 
@@ -125,6 +155,9 @@ pub async fn delete_cron(
         return Err(AppError::NotFound("Cron job not found".into()));
     }
     lines.remove(id);
+    if id > 0 && lines.get(id - 1).map(|l| l.trim_start().starts_with("#PANELKU_NAME:")).unwrap_or(false) {
+        lines.remove(id - 1);
+    }
     write_crontab_lines(&lines).await?;
     Ok(ok(json!({ "id": id, "deleted": true }), "Cron job deleted"))
 }

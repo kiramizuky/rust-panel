@@ -68,6 +68,14 @@ where
         .route("/api/system/panel/version", get(system::get_panel_version))
         .route("/api/system/panel/check-update", get(system::check_panel_update))
         .route(
+            "/api/system/auto-update",
+            get(system::get_auto_update).post(system::set_auto_update),
+        )
+        .route(
+            "/api/system/php-config",
+            get(system::get_php_config).post(system::save_php_config),
+        )
+        .route(
             "/api/system/panel/auto-update",
             get(system::panel_auto_update).post(system::panel_auto_update),
         )
