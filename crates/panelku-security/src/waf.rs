@@ -138,3 +138,14 @@ pub async fn list_honeypot_hits(
         "Log honeypot berhasil diambil",
     ))
 }
+
+pub async fn clear_honeypot_hits(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("waf", "manage")?;
+    sqlx::query("DELETE FROM honeypot_hits")
+        .execute(&ctx.db)
+        .await?;
+    Ok(ok(json!({ "cleared": true }), "Log honeypot berhasil dibersihkan"))
+}

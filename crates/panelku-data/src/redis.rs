@@ -180,3 +180,33 @@ pub async fn flush_db(
         format!("Redis {cmd} berhasil dijalankan"),
     ))
 }
+
+pub async fn bgsave(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("redis", "manage")?;
+    let out = run_safe_command("redis-cli", &["BGSAVE"], 5000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "result": out.stdout.trim() }), "Redis BGSAVE triggered"))
+}
+
+pub async fn save_sync(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("redis", "manage")?;
+    let out = run_safe_command("redis-cli", &["SAVE"], 10_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "result": out.stdout.trim() }), "Redis SAVE completed"))
+}
+
+pub async fn get_clients(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("redis", "read")?;
+    let out = run_safe_command("redis-cli", &["CLIENT", "LIST"], 5000).await;
+    Ok(ok(json!({ "clients": out.stdout }), "Redis clients retrieved"))
+}
+
+pub async fn get_slowlog(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("redis", "read")?;
+    let out = run_safe_command("redis-cli", &["SLOWLOG", "GET", "20"], 5000).await;
+    Ok(ok(json!({ "slowlog": out.stdout }), "Redis slowlog retrieved"))
+}

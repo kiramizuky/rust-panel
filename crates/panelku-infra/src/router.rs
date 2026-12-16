@@ -82,6 +82,10 @@ where
             get(websites::get_nginx_config).put(websites::save_nginx_config),
         )
         .route(
+            "/api/websites/{id}/nginx-config/reset",
+            post(websites::reset_nginx_config),
+        )
+        .route(
             "/api/websites/{id}/logs",
             get(websites::get_logs),
         )
@@ -93,13 +97,17 @@ where
         .route("/api/caddy/status", get(caddy::get_status))
         .route("/api/caddy/service", post(caddy::service_action))
         .route("/api/caddy/caddyfile", post(caddy::save_caddyfile))
+        .route("/api/caddy/validate", post(caddy::get_status))
         // Apache
         .route("/api/apache/status", get(apache::get_status))
         .route("/api/apache/service", post(apache::service_action))
         .route("/api/apache/test", post(apache::test_config))
+        .route("/api/apache/configtest", post(apache::test_config))
         // Runtimes (Node.js & Python)
         .route("/api/nodejs/status", get(runtimes::nodejs_status))
         .route("/api/nodejs/info", get(runtimes::nodejs_status))
+        .route("/api/nodejs/versions/local", get(runtimes::nodejs_status))
+        .route("/api/nodejs/pm2", get(runtimes::nodejs_status))
         .route(
             "/api/nodejs/install",
             post(runtimes::nodejs_install_version),
@@ -110,6 +118,7 @@ where
         )
         .route("/api/python/status", get(runtimes::python_status))
         .route("/api/python/info", get(runtimes::python_status))
+        .route("/api/python/versions/local", get(runtimes::python_status))
         .route(
             "/api/python/install",
             post(runtimes::python_install_version),

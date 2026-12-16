@@ -68,8 +68,25 @@ where
             get(parity::list_user_sessions).delete(parity::revoke_all_user_sessions),
         )
         .route("/api/users/{id}/sessions/{session_id}", delete(parity::revoke_user_session))
-        // Roles & Audit
+        // Roles & Audit & Password Policy
         .route("/api/roles", get(handlers::list_roles).post(handlers::create_role))
+        .route("/api/roles/resources", get(parity::list_role_resources))
+        .route(
+            "/api/roles/{id}",
+            get(parity::get_role)
+                .put(parity::update_role)
+                .delete(parity::delete_role),
+        )
         .route("/api/roles/{id}/permissions", put(handlers::update_role_permissions))
         .route("/api/system/audit", get(handlers::list_audit_logs))
+        .route("/api/system/audit/logs", get(handlers::list_audit_logs))
+        .route("/api/system/audit/stats", get(parity::audit_stats))
+        .route(
+            "/api/system/password-policy",
+            get(parity::get_password_policy).put(parity::update_password_policy),
+        )
+        .route(
+            "/api/system/password-policy/history",
+            get(parity::password_policy_history),
+        )
 }

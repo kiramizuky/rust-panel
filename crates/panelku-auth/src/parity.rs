@@ -681,3 +681,183 @@ pub async fn seed_default_admin(db: &sqlx::SqlitePool) {
         }
     }
 }
+
+pub async fn list_role_resources(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("roles", "read")?;
+    Ok(ok(
+        json!({
+            "resources": [
+                "dashboard", "monitor", "terminal", "filemanager", "docker", "websites",
+                "ssl", "database", "backup", "cron", "firewall", "system", "waf",
+                "alerts", "dns", "plugins", "cluster", "users", "roles", "vulnerabilities",
+                "hardening", "fim", "autoheal", "updater", "analytics", "settings"
+            ],
+            "actions": ["read", "create", "update", "delete", "execute"]
+        }),
+        "Role resources retrieved",
+    ))
+}
+
+pub async fn get_role(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("roles", "read")?;
+    let row: Option<(String, String, String, Option<String>, String, i64, i64, String)> =
+        sqlx::query_as(
+            "SELECT id, name, slug, description, permissions, is_system, is_active, color FROM roles WHERE id = ?1",
+        )
+        .bind(&id)
+        .fetch_optional(&ctx.db)
+        .await?;
+    let (rid, name, slug, desc, perms, is_sys, is_act, color) =
+        row.ok_or_else(|| AppError::NotFound("Role not found".into()))?;
+    Ok(ok(
+        json!({
+            "role": {
+                "id": rid, "name": name, "slug": slug, "description": desc,
+                "permissions": serde_json::from_str::<Value>(&perms).unwrap_or_else(|_| json!([])),
+                "isSystem": is_sys != 0, "isActive": is_act != 0, "color": color,
+            }
+        }),
+        "Role retrieved",
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateRoleBody {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub permissions: Option<Vec<String>>,
+    pub color: Option<String>,
+}
+
+pub async fn update_role(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateRoleBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("roles", "update")?;
+    let now = Utc::now().to_rfc3339();
+    if let Some(name) = &body.name {
+        sqlx::query("UPDATE roles SET name = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(name.trim())
+            .bind(&now)
+            .bind(&id)
+            .execute(&ctx.db)
+            .await?;
+    }
+    if let Some(desc) = &body.description {
+        sqlx::query("UPDATE roles SET description = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(desc)
+            .bind(&now)
+            .bind(&id)
+            .execute(&ctx.db)
+            .await?;
+    }
+    if let Some(perms) = &body.permissions {
+        let pjson = serde_json::to_string(perms).unwrap_or_else(|_| "[]".into());
+        sqlx::query("UPDATE roles SET permissions = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(&pjson)
+            .bind(&now)
+            .bind(&id)
+            .execute(&ctx.db)
+            .await?;
+    }
+    if let Some(color) = &body.color {
+        sqlx::query("UPDATE roles SET color = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(color)
+            .bind(&now)
+            .bind(&id)
+            .execute(&ctx.db)
+            .await?;
+    }
+    Ok(ok(json!({ "id": id, "updated": true }), "Role updated"))
+}
+
+pub async fn delete_role(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("roles", "delete")?;
+    let res = sqlx::query("DELETE FROM roles WHERE id = ?1 AND is_system = 0")
+        .bind(&id)
+        .execute(&ctx.db)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::BadRequest("Role not found or is a system role".into()));
+    }
+    Ok(ok(json!({ "id": id, "deleted": true }), "Role deleted"))
+}
+
+pub async fn audit_stats(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let total: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM audit_logs")
+        .fetch_one(&ctx.db)
+        .await
+        .unwrap_or((0,));
+    let failed: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM audit_logs WHERE status != 'success'")
+        .fetch_one(&ctx.db)
+        .await
+        .unwrap_or((0,));
+    Ok(ok(
+        json!({ "total": total.0, "failed": failed.0 }),
+        "Audit stats retrieved",
+    ))
+}
+
+pub async fn get_password_policy(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "read")?;
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'password_policy'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let policy: Value = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| {
+            json!({
+                "minLength": 8,
+                "requireUppercase": true,
+                "requireNumber": true,
+                "requireSpecial": false,
+                "maxAgeDays": 90
+            })
+        });
+    Ok(ok(json!({ "policy": policy }), "Password policy retrieved"))
+}
+
+pub async fn update_password_policy(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "manage")?;
+    let id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'password_policy', ?2, 'json', 'security', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(body.to_string())
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+    Ok(ok(json!({ "saved": true }), "Password policy updated"))
+}
+
+pub async fn password_policy_history(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "read")?;
+    Ok(ok(json!({ "history": [] }), "Password policy history retrieved"))
+}

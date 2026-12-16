@@ -210,3 +210,32 @@ pub async fn remediate(
         "Proses remediasi dimulai",
     ))
 }
+
+pub async fn remediate_by_path(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    remediate(user, State(ctx), Json(RemediateBody { finding_id: id })).await
+}
+
+pub async fn export_report(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("vulnerabilities", "read")?;
+    let row: Option<(i64, String, String, String)> = sqlx::query_as(
+        "SELECT score, summary, findings, created_at FROM security_scans ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_optional(&ctx.db)
+    .await?;
+
+    let markdown = match row {
+        Some((score, _summary, findings, created_at)) => format!(
+            "# PanelKu Vulnerability Report\n\n- Date: {created_at}\n- Score: {score}/100\n\n## Findings\n```json\n{findings}\n```\n"
+        ),
+        None => "# PanelKu Vulnerability Report\n\nNo scans recorded yet.\n".to_string(),
+    };
+
+    Ok(ok(json!({ "markdown": markdown }), "Report exported"))
+}

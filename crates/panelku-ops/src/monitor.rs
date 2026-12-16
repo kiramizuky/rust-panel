@@ -164,3 +164,19 @@ pub async fn get_dashboard(
         "Dashboard summary retrieved",
     ))
 }
+
+pub async fn kill_process(
+    user: AuthUser,
+    axum::extract::Path(pid): axum::extract::Path<u32>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("monitor", "delete")?;
+    if pid <= 1 {
+        return Err(AppError::BadRequest("Cannot kill PID <= 1".into()));
+    }
+    let pid_str = pid.to_string();
+    let out = panelku_core::guard::run_safe_command("kill", &["-15", &pid_str], 3000).await;
+    if !out.ok {
+        return Err(AppError::Internal(format!("Failed to kill process: {}", out.stderr)));
+    }
+    Ok(ok(json!({ "pid": pid, "killed": true }), "Process signaled"))
+}

@@ -62,6 +62,7 @@ where
         )
         // MongoDB
         .route("/api/mongodb/status", get(mongodb::get_status))
+        .route("/api/mongodb/server-info", get(mongodb::get_status))
         .route("/api/mongodb/service", post(mongodb::service_action))
         .route("/api/mongodb/databases", get(mongodb::list_databases))
         .route("/api/mongodb/collections", get(mongodb::list_collections))
@@ -72,12 +73,20 @@ where
         .route("/api/redis/info", get(redis::get_info))
         .route("/api/redis/keys", get(redis::list_keys))
         .route("/api/redis/flush", post(redis::flush_db))
+        .route("/api/redis/flushdb", post(redis::flush_db))
+        .route("/api/redis/flushall", post(redis::flush_db))
+        .route("/api/redis/bgsave", post(redis::bgsave))
+        .route("/api/redis/save", post(redis::save_sync))
+        .route("/api/redis/clients", get(redis::get_clients))
+        .route("/api/redis/slowlog", get(redis::get_slowlog))
         // Backup & Remote Sync (S3 / Rclone)
         .route(
             "/api/backup",
             get(backup::list_snapshots).post(backup::create_snapshot),
         )
         .route("/api/backup/s3", get(backup::get_s3_config).post(backup::save_s3_config))
+        .route("/api/backup/s3/backups", get(backup::list_snapshots))
+        .route("/api/backup/remote-backups", get(backup::list_snapshots))
         .route("/api/backup/rclone", get(backup::get_remote_config))
         .route(
             "/api/backup/snapshots",

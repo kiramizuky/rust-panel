@@ -133,3 +133,112 @@ pub async fn check_install(
     };
     Ok(ok(json!({ "package": pkg, "installed": installed }), "Package status checked"))
 }
+
+#[derive(serde::Deserialize)]
+pub struct PackageBody {
+    pub package: String,
+}
+
+pub async fn install_package(
+    State(ctx): State<OpsCtx>,
+    user: AuthUser,
+    axum::Json(body): axum::Json<PackageBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let pkg = body.package.trim();
+    if pkg.is_empty() || !pkg.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(AppError::BadRequest("Invalid package name".into()));
+    }
+    let guard = ctx
+        .locks
+        .try_acquire_owned(&format!("apt:install:{pkg}"))
+        .map_err(AppError::Conflict)?;
+    let process_id = ctx
+        .processes
+        .spawn_command(
+            format!("Install {pkg}"),
+            "apt-get",
+            vec!["install".into(), "-y".into(), pkg.to_string()],
+            Some(guard),
+        )
+        .await;
+    Ok(ok(json!({ "processId": process_id, "package": pkg }), "Package installation started"))
+}
+
+pub async fn package_manager_info(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let apt = run_safe_command("which", &["apt-get"], 2000).await.ok;
+    let dnf = run_safe_command("which", &["dnf"], 2000).await.ok;
+    Ok(ok(
+        json!({ "manager": if apt { "apt" } else if dnf { "dnf" } else { "unknown" } }),
+        "Package manager info retrieved",
+    ))
+}
+
+pub async fn package_manager_action(
+    State(ctx): State<OpsCtx>,
+    user: AuthUser,
+    axum::extract::Path(action): axum::extract::Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    if !matches!(action.as_str(), "update" | "upgrade") {
+        return Err(AppError::BadRequest("Invalid package manager action".into()));
+    }
+    let guard = ctx
+        .locks
+        .try_acquire_owned("apt:system")
+        .map_err(AppError::Conflict)?;
+    let cmd_str = if action == "update" {
+        "DEBIAN_FRONTEND=noninteractive apt-get update"
+    } else {
+        "DEBIAN_FRONTEND=noninteractive apt-get upgrade -y"
+    };
+    let process_id = ctx
+        .processes
+        .spawn_command(
+            format!("System {action}"),
+            "bash",
+            vec!["-c".into(), cmd_str.into()],
+            Some(guard),
+        )
+        .await;
+    Ok(ok(json!({ "processId": process_id }), "System package operation started"))
+}
+
+pub async fn list_ssh_keys(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let path = "/root/.ssh/authorized_keys";
+    let content = tokio::fs::read_to_string(path).await.unwrap_or_default();
+    let keys: Vec<_> = content
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty() && !l.trim().starts_with('#'))
+        .map(|(idx, line)| json!({ "index": idx, "key": line.trim() }))
+        .collect();
+    Ok(ok(json!({ "keys": keys }), "SSH keys retrieved"))
+}
+
+pub async fn get_ssh_config(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let content = tokio::fs::read_to_string("/etc/ssh/sshd_config").await.unwrap_or_default();
+    Ok(ok(json!({ "config": content }), "SSH config retrieved"))
+}
+
+pub async fn panel_auto_update(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    Ok(ok(json!({ "enabled": false }), "Panel auto-update status"))
+}
+
+pub async fn panel_restart(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    tokio::spawn(async {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let _ = run_safe_command("systemctl", &["restart", "panelku-rust"], 5000).await;
+    });
+    Ok(ok(json!({ "restarting": true }), "Panel restart scheduled"))
+}
+
+pub async fn optional_service_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    Ok(ok(json!({ "installed": false, "running": false }), "Service status retrieved"))
+}

@@ -498,6 +498,31 @@ pub async fn unzip_archive(
     Ok(ok(json!({ "extracted": true }), "Archive extracted"))
 }
 
+#[derive(Deserialize)]
+pub struct ChmodRequest {
+    pub path: String,
+    pub mode: String,
+}
+
+pub async fn chmod_path(
+    State(ctx): State<OpsCtx>,
+    user: AuthUser,
+    axum::Json(body): axum::Json<ChmodRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("filemanager", "write")?;
+    let mode = body.mode.trim();
+    if mode.len() < 3 || mode.len() > 4 || !mode.chars().all(|c| matches!(c, '0'..='7')) {
+        return Err(AppError::BadRequest("Invalid octal mode".into()));
+    }
+    let target = resolve_safe_path(&ctx.fs_root, &body.path)?;
+    let t_str = target.to_string_lossy().to_string();
+    let out = panelku_core::guard::run_safe_command("chmod", &[mode, &t_str], 5000).await;
+    if !out.ok {
+        return Err(AppError::Internal(format!("chmod failed: {}", out.stderr)));
+    }
+    Ok(ok(json!({ "path": body.path, "mode": mode }), "Permissions updated"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

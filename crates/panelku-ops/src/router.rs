@@ -40,6 +40,7 @@ where
         .route("/api/filemanager/copy", post(filemanager::copy_path))
         .route("/api/filemanager/zip", post(filemanager::zip_paths))
         .route("/api/filemanager/unzip", post(filemanager::unzip_archive))
+        .route("/api/filemanager/chmod", post(filemanager::chmod_path))
         .route("/api/filemanager/delete", delete(filemanager::delete_path))
         .route("/api/filemanager/upload", post(filemanager::upload))
         // Dashboard & Monitor
@@ -56,6 +57,7 @@ where
         .route("/api/monitor/network", get(monitor::get_stats))
         .route("/api/monitor/history", get(monitor::get_history))
         .route("/api/monitor/processes", get(monitor::get_processes))
+        .route("/api/monitor/processes/{pid}/kill", post(monitor::kill_process))
         // System Services
         .route("/api/system/services", get(system::get_services_status).post(system::manage_service))
         .route("/api/system/services/status", get(system::get_services_status))
@@ -64,7 +66,21 @@ where
         .route("/api/system/sysctl", get(system::get_sysctl))
         .route("/api/system/panel/version", get(system::get_panel_version))
         .route("/api/system/panel/check-update", get(system::check_panel_update))
+        .route(
+            "/api/system/panel/auto-update",
+            get(system::panel_auto_update).post(system::panel_auto_update),
+        )
+        .route("/api/system/panel/restart", post(system::panel_restart))
+        .route("/api/system/panel/update", post(system::panel_restart))
         .route("/api/system/check-install", get(system::check_install))
+        .route("/api/system/install", post(system::install_package))
+        .route("/api/system/package-manager/info", get(system::package_manager_info))
+        .route("/api/system/package-manager/{action}", post(system::package_manager_action))
+        .route("/api/system/ssh/keys", get(system::list_ssh_keys))
+        .route("/api/system/ssh/config", get(system::get_ssh_config))
+        .route("/api/system/cloudflare", get(system::optional_service_status))
+        .route("/api/system/n8n", get(system::optional_service_status))
+        .route("/api/system/tailscale/status", get(system::optional_service_status))
         .route("/api/system/locale", get(system::get_locale))
         // Terminal PTY
         .route(

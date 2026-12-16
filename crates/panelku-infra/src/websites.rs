@@ -308,3 +308,27 @@ pub async fn clear_logs(
     let _ = tokio::fs::write(format!("/var/log/nginx/{domain}.error.log"), b"").await;
     Ok(ok(json!({ "cleared": true }), "Website logs cleared"))
 }
+
+pub async fn reset_nginx_config(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "manage")?;
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT domain, root_directory FROM websites WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (domain, root_dir) = row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+    let default_conf = format!(
+        "server {{\n    listen 80;\n    server_name {domain};\n    root {root_dir};\n    index index.html index.htm;\n    location / {{ try_files $uri $uri/ =404; }}\n}}\n"
+    );
+    let conf_path = format!("/etc/nginx/sites-available/{domain}.conf");
+    tokio::fs::write(&conf_path, default_conf.as_bytes())
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let _ = run_safe_command("nginx", &["-t"], 5000).await;
+    let _ = run_safe_command("systemctl", &["reload", "nginx"], 5000).await;
+    Ok(ok(json!({ "reset": true }), "Nginx configuration reset to default"))
+}
