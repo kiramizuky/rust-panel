@@ -85,8 +85,16 @@ where
         .route("/api/system/install", post(system::install_package))
         .route("/api/system/package-manager/info", get(system::package_manager_info))
         .route("/api/system/package-manager/{action}", post(system::package_manager_action))
-        .route("/api/system/ssh/keys", get(system::list_ssh_keys))
-        .route("/api/system/ssh/config", get(system::get_ssh_config))
+        .route(
+            "/api/system/ssh/keys",
+            get(system::list_ssh_keys).post(system::add_ssh_key),
+        )
+        .route("/api/system/ssh/keys/delete", post(system::delete_ssh_key))
+        .route(
+            "/api/system/ssh/config",
+            get(system::get_ssh_config).post(system::save_ssh_config),
+        )
+        .route("/api/system/reboot", post(system::system_reboot))
         .route("/api/system/cloudflare", get(system::optional_service_status))
         .route("/api/system/n8n", get(system::optional_service_status))
         .route("/api/system/tailscale/status", get(system::optional_service_status))

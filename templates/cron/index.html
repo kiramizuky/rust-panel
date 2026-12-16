@@ -9,7 +9,7 @@
     </div>
   </div>
   <div style="display:flex;gap:10px">
-    <button class="btn-lp btn-lp-primary" onclick="CronPage.showCreateModal()"><i class="bi bi-clock-history"></i> Add Cron Job</button>
+    <button id="btnAddCronJob" class="btn-lp btn-lp-primary"><i class="bi bi-clock-history"></i> Add Cron Job</button>
   </div>
 </div>
 
@@ -40,7 +40,7 @@
         <h5 class="modal-title font-mono" style="font-size:14px">Add Cron Job</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
-      <form id="createCronForm" onsubmit="CronPage.createTask(event)">
+      <form id="createCronForm">
         <div class="modal-body">
           <div class="lp-form-group">
             <label class="lp-label">Task Name</label>
@@ -48,7 +48,7 @@
           </div>
           <div class="lp-form-group">
             <label class="lp-label">Tipe Cron</label>
-            <select id="cronType" class="lp-input" onchange="CronPage.toggleCronType()">
+            <select id="cronType" class="lp-input">
               <option value="tiap_jam">Tiap Jam (Every Hour)</option>
               <option value="n_jam">Setiap N Jam</option>
               <option value="harian" selected>Harian (Tiap Hari)</option>

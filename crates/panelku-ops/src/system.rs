@@ -86,8 +86,26 @@ pub async fn get_service_logs(
 
 pub async fn get_sysctl(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
-    let out = run_safe_command("sysctl", &["-a"], 5000).await;
-    Ok(ok(json!({ "output": out.stdout }), "Sysctl parameters retrieved"))
+    let keys = [
+        "vm.swappiness",
+        "net.ipv4.ip_forward",
+        "net.ipv4.tcp_syncookies",
+        "net.core.somaxconn",
+        "fs.file-max",
+        "kernel.randomize_va_space",
+        "fs.suid_dumpable",
+    ];
+    let mut map = serde_json::Map::new();
+    for k in keys {
+        let out = run_safe_command("sysctl", &["-n", k], 2000).await;
+        if out.ok {
+            let val = out.stdout.trim();
+            if !val.is_empty() {
+                map.insert(k.to_string(), json!(val));
+            }
+        }
+    }
+    Ok(ok(map, "Sysctl parameters retrieved"))
 }
 
 pub async fn get_panel_version(user: AuthUser) -> Result<impl IntoResponse, AppError> {
@@ -170,8 +188,20 @@ pub async fn package_manager_info(user: AuthUser) -> Result<impl IntoResponse, A
     user.require_permission("system", "read")?;
     let apt = run_safe_command("which", &["apt-get"], 2000).await.ok;
     let dnf = run_safe_command("which", &["dnf"], 2000).await.ok;
+    let (manager, name, update_name, upgrade_name) = if apt {
+        ("apt", "APT", "Update Lists (apt update)", "Upgrade Packages (apt upgrade)")
+    } else if dnf {
+        ("dnf", "DNF", "Check Updates (dnf check-update)", "Upgrade Packages (dnf upgrade)")
+    } else {
+        ("unknown", "Package Manager", "Update Lists", "Upgrade Packages")
+    };
     Ok(ok(
-        json!({ "manager": if apt { "apt" } else if dnf { "dnf" } else { "unknown" } }),
+        json!({
+            "manager": manager,
+            "name": name,
+            "updateName": update_name,
+            "upgradeName": upgrade_name,
+        }),
         "Package manager info retrieved",
     ))
 }
@@ -203,7 +233,13 @@ pub async fn package_manager_action(
             Some(guard),
         )
         .await;
-    Ok(ok(json!({ "processId": process_id }), "System package operation started"))
+    Ok(ok(
+        json!({
+            "processId": process_id,
+            "log": format!("Operation 'apt-get {action}' started in background (Process ID: {process_id})."),
+        }),
+        "System package operation started",
+    ))
 }
 
 pub async fn list_ssh_keys(user: AuthUser) -> Result<impl IntoResponse, AppError> {
@@ -214,15 +250,192 @@ pub async fn list_ssh_keys(user: AuthUser) -> Result<impl IntoResponse, AppError
         .lines()
         .enumerate()
         .filter(|(_, l)| !l.trim().is_empty() && !l.trim().starts_with('#'))
-        .map(|(idx, line)| json!({ "index": idx, "key": line.trim() }))
+        .map(|(idx, line)| {
+            let trimmed = line.trim();
+            let mut parts = trimmed.splitn(3, char::is_whitespace);
+            let key_type = parts.next().unwrap_or("ssh-rsa");
+            let key_body = parts.next().unwrap_or(trimmed);
+            let comment = parts.next().unwrap_or("authorized-key");
+            json!({
+                "id": idx,
+                "index": idx,
+                "type": key_type,
+                "key": key_body,
+                "comment": comment,
+            })
+        })
         .collect();
-    Ok(ok(json!({ "keys": keys }), "SSH keys retrieved"))
+    Ok(ok(keys, "SSH keys retrieved"))
+}
+
+#[derive(serde::Deserialize)]
+pub struct AddSshKeyBody {
+    pub key: String,
+}
+
+pub async fn add_ssh_key(
+    user: AuthUser,
+    Json(body): Json<AddSshKeyBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let key = body.key.trim();
+    if key.is_empty() || key.contains('\n') || key.contains('\r') {
+        return Err(AppError::BadRequest("Invalid SSH public key".into()));
+    }
+    let dir = std::path::Path::new("/root/.ssh");
+    let _ = tokio::fs::create_dir_all(dir).await;
+    let path = "/root/.ssh/authorized_keys";
+    let mut existing = tokio::fs::read_to_string(path).await.unwrap_or_default();
+    if !existing.is_empty() && !existing.ends_with('\n') {
+        existing.push('\n');
+    }
+    existing.push_str(key);
+    existing.push('\n');
+    tokio::fs::write(path, existing)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to write authorized_keys: {e}")))?;
+    Ok(ok(json!({ "added": true }), "SSH public key added"))
+}
+
+#[derive(serde::Deserialize)]
+pub struct DeleteSshKeyBody {
+    pub id: usize,
+}
+
+pub async fn delete_ssh_key(
+    user: AuthUser,
+    Json(body): Json<DeleteSshKeyBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let path = "/root/.ssh/authorized_keys";
+    let content = tokio::fs::read_to_string(path)
+        .await
+        .map_err(|_| AppError::NotFound("authorized_keys not found".into()))?;
+    let mut lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
+    if body.id >= lines.len() {
+        return Err(AppError::NotFound("SSH key not found".into()));
+    }
+    lines.remove(body.id);
+    let mut updated = lines.join("\n");
+    if !updated.is_empty() {
+        updated.push('\n');
+    }
+    tokio::fs::write(path, updated)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to write authorized_keys: {e}")))?;
+    Ok(ok(json!({ "deleted": true }), "SSH key deleted"))
 }
 
 pub async fn get_ssh_config(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
     let content = tokio::fs::read_to_string("/etc/ssh/sshd_config").await.unwrap_or_default();
-    Ok(ok(json!({ "config": content }), "SSH config retrieved"))
+    let mut port: u16 = 22;
+    let mut password_auth = true;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
+            if k.eq_ignore_ascii_case("Port") {
+                if let Ok(p) = v.parse::<u16>() {
+                    port = p;
+                }
+            } else if k.eq_ignore_ascii_case("PasswordAuthentication") {
+                password_auth = !v.eq_ignore_ascii_case("no");
+            }
+        }
+    }
+    Ok(ok(
+        json!({
+            "port": port,
+            "passwordAuth": password_auth,
+            "config": content,
+        }),
+        "SSH config retrieved",
+    ))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveSshConfigBody {
+    pub port: u16,
+    pub password_auth: bool,
+}
+
+pub async fn save_ssh_config(
+    user: AuthUser,
+    Json(body): Json<SaveSshConfigBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    if body.port == 0 {
+        return Err(AppError::BadRequest("Invalid SSH port".into()));
+    }
+    let path = "/etc/ssh/sshd_config";
+    let content = tokio::fs::read_to_string(path).await.unwrap_or_default();
+    let mut saw_port = false;
+    let mut saw_pw = false;
+    let mut out_lines: Vec<String> = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with('#') {
+            let first = trimmed.split_whitespace().next().unwrap_or("");
+            if first.eq_ignore_ascii_case("Port") {
+                out_lines.push(format!("Port {}", body.port));
+                saw_port = true;
+                continue;
+            }
+            if first.eq_ignore_ascii_case("PasswordAuthentication") {
+                out_lines.push(format!(
+                    "PasswordAuthentication {}",
+                    if body.password_auth { "yes" } else { "no" }
+                ));
+                saw_pw = true;
+                continue;
+            }
+        }
+        out_lines.push(line.to_string());
+    }
+    if !saw_port {
+        out_lines.push(format!("Port {}", body.port));
+    }
+    if !saw_pw {
+        out_lines.push(format!(
+            "PasswordAuthentication {}",
+            if body.password_auth { "yes" } else { "no" }
+        ));
+    }
+    let mut final_content = out_lines.join("\n");
+    final_content.push('\n');
+    tokio::fs::write(path, final_content)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to write sshd_config: {e}")))?;
+
+    let test = run_safe_command("sshd", &["-t"], 5000).await;
+    if !test.ok {
+        return Err(AppError::BadRequest(format!(
+            "Invalid sshd_config: {}",
+            test.stderr
+        )));
+    }
+    let reload = run_safe_command("systemctl", &["restart", "ssh"], 5000).await;
+    if !reload.ok {
+        let _ = run_safe_command("systemctl", &["restart", "sshd"], 5000).await;
+    }
+    Ok(ok(
+        json!({ "port": body.port, "passwordAuth": body.password_auth, "saved": true }),
+        "SSH configuration saved and restarted",
+    ))
+}
+
+pub async fn system_reboot(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    tokio::spawn(async {
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        let _ = run_safe_command("systemctl", &["reboot"], 5000).await;
+    });
+    Ok(ok(json!({ "rebooting": true }), "System reboot initiated"))
 }
 
 pub async fn panel_auto_update(user: AuthUser) -> Result<impl IntoResponse, AppError> {

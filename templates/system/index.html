@@ -40,7 +40,7 @@
     <div class="lp-glass-card system-ssh-card">
       <div class="system-card-header">
         <h5 class="system-card-title"><i class="bi bi-key me-2 text-warning"></i>SSH Key Manager</h5>
-        <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="SystemPage.showAddSshKeyModal()"><i class="bi bi-plus-lg"></i> Add SSH Key</button>
+        <button id="btnAddSshKeyModal" class="btn-lp btn-lp-primary btn-lp-sm"><i class="bi bi-plus-lg"></i> Add SSH Key</button>
       </div>
 
       <div class="system-ssh-grid">
@@ -57,7 +57,7 @@
               <input class="form-check-input" type="checkbox" id="sshPasswordAuth">
             </div>
           </div>
-          <button class="btn-lp btn-lp-primary w-100" onclick="SystemPage.saveSshConfig()">Save Config & Restart</button>
+          <button id="btnSaveSshConfig" class="btn-lp btn-lp-primary w-100">Save Config & Restart</button>
         </div>
 
         <!-- SSH Keys List -->
@@ -86,7 +86,7 @@
       <div class="system-card-header d-flex justify-content-between align-items-center">
         <h5 class="system-card-title m-0"><i class="bi bi-gear-wide-connected me-2 text-primary"></i>PHP-FPM Pool Manager</h5>
         <div style="width:130px;">
-          <select id="systemPhpVersion" class="lp-input py-1" style="font-size:12px;" onchange="SystemPage.loadPHPConfig()">
+          <select id="systemPhpVersion" class="lp-input py-1" style="font-size:12px;">
             <option value="7.2">PHP 7.2</option>
             <option value="7.3">PHP 7.3</option>
             <option value="7.4">PHP 7.4</option>
@@ -117,7 +117,7 @@
           <input type="number" id="phpMaxSpare" class="lp-input">
         </div>
       </div>
-      <button class="btn-lp btn-lp-primary mt-3 w-100" onclick="SystemPage.savePHPConfig()">Save PHP-FPM Config & Reload</button>
+      <button id="btnSavePhpConfig" class="btn-lp btn-lp-primary mt-3 w-100">Save PHP-FPM Config & Reload</button>
     </div>
 
     <!-- Sysctl / Kernel Info -->
@@ -142,14 +142,14 @@
       <div class="system-toggle-row mb-3">
         <span>Auto-Update System</span>
         <div class="form-check form-switch m-0">
-          <input class="form-check-input" type="checkbox" id="autoUpdateToggle" onchange="SystemPage.toggleAutoUpdate()">
+          <input class="form-check-input" type="checkbox" id="autoUpdateToggle">
         </div>
       </div>
 
-      <button class="btn-lp btn-lp-primary w-100 mb-2" id="btnUpdate" onclick="SystemPage.runPM('update')">
+      <button class="btn-lp btn-lp-primary w-100 mb-2" id="btnUpdate">
         <i class="bi bi-arrow-repeat"></i> Run Update
       </button>
-      <button class="btn-lp w-100" id="btnUpgrade" onclick="SystemPage.runPM('upgrade')" style="background:var(--accent-info);color:#fff;">
+      <button class="btn-lp w-100" id="btnUpgrade" style="background:var(--accent-info);color:#fff;">
         <i class="bi bi-download"></i> Run Upgrade
       </button>
     </div>
@@ -161,10 +161,10 @@
         <p class="system-card-desc">Manage server power state or restart the panel application.</p>
       </div>
       <div class="system-power-actions">
-        <button class="btn-lp system-btn-restart" onclick="SystemPage.restartPanel()">
+        <button id="btnRestartPanel" class="btn-lp system-btn-restart">
           <i class="bi bi-arrow-clockwise"></i> Restart Panel
         </button>
-        <button class="btn-lp system-btn-reboot" onclick="SystemPage.reboot()">
+        <button id="btnRebootSystem" class="btn-lp system-btn-reboot">
           <i class="bi bi-power"></i> Reboot Server
         </button>
       </div>
@@ -203,7 +203,7 @@
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn-lp btn-lp-primary" onclick="SystemPage.addSshKey()">Add Key</button>
+        <button id="btnAddSshKey" type="button" class="btn-lp btn-lp-primary">Add Key</button>
       </div>
     </div>
   </div>
@@ -216,7 +216,7 @@
       <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.1);">
         <h5 class="modal-title font-mono text-white" style="font-size:15px;" id="serviceLogModalTitle">Service Logs</h5>
         <div class="d-flex align-items-center gap-2">
-          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" onclick="SystemPage.refreshServiceLog()" title="Refresh Logs">
+          <button id="btnRefreshServiceLog" type="button" class="btn-lp btn-lp-ghost btn-lp-sm" title="Refresh Logs">
             <i class="bi bi-arrow-clockwise"></i>
           </button>
           <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>

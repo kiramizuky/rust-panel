@@ -9,7 +9,30 @@ const AnalyticsPage = {
   async init() {
     await LP.init();
     if (!LP.state.accessToken) return;
+    this._bindEvents();
     this.refresh();
+  },
+
+  _bindEvents() {
+    document.querySelectorAll('.anl-tab[data-tab]').forEach(btn => {
+      btn.addEventListener('click', () => this.switchTab(btn.dataset.tab));
+    });
+    document.querySelectorAll('[data-export-format]').forEach(el => {
+      el.addEventListener('click', (e) => {
+        e.preventDefault();
+        this.exportData(el.dataset.exportFormat);
+      });
+    });
+    document.getElementById('anlTimeRange')?.addEventListener('change', () => this.refresh());
+    document.getElementById('anlRefreshBtn')?.addEventListener('click', () => this.refresh());
+    document.getElementById('logSource')?.addEventListener('change', () => this.toggleLogSource());
+    document.getElementById('btnRefreshLogs')?.addEventListener('click', () => this.loadLogs());
+    document.getElementById('btnAutoTail')?.addEventListener('click', () => this.toggleAutoTail());
+    document.querySelectorAll('#logLevelFilters button[data-level]').forEach(btn => {
+      btn.addEventListener('click', () => this.filterLogs(btn.dataset.level, btn));
+    });
+    document.getElementById('sortCpuBtn')?.addEventListener('click', () => this.loadProcesses('cpu'));
+    document.getElementById('sortMemBtn')?.addEventListener('click', () => this.loadProcesses('mem'));
   },
 
   async refresh() {

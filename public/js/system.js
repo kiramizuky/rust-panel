@@ -1,5 +1,6 @@
 const SystemPage = {
   async init() {
+    this._bindEvents();
     await this.loadServices();
     await this.loadAutoUpdate();
     await this.loadPMInfo();
@@ -7,6 +8,20 @@ const SystemPage = {
     await this.loadSshConfig();
     await this.loadPHPConfig();
     await this.loadSysctlInfo();
+  },
+
+  _bindEvents() {
+    document.getElementById('btnAddSshKeyModal')?.addEventListener('click', () => this.showAddSshKeyModal());
+    document.getElementById('btnAddSshKey')?.addEventListener('click', () => this.addSshKey());
+    document.getElementById('btnSaveSshConfig')?.addEventListener('click', () => this.saveSshConfig());
+    document.getElementById('systemPhpVersion')?.addEventListener('change', () => this.loadPHPConfig());
+    document.getElementById('btnSavePhpConfig')?.addEventListener('click', () => this.savePHPConfig());
+    document.getElementById('autoUpdateToggle')?.addEventListener('change', () => this.toggleAutoUpdate());
+    document.getElementById('btnUpdate')?.addEventListener('click', () => this.runPM('update'));
+    document.getElementById('btnUpgrade')?.addEventListener('click', () => this.runPM('upgrade'));
+    document.getElementById('btnRestartPanel')?.addEventListener('click', () => this.restartPanel());
+    document.getElementById('btnRebootSystem')?.addEventListener('click', () => this.reboot());
+    document.getElementById('btnRefreshServiceLog')?.addEventListener('click', () => this.refreshServiceLog());
   },
 
   async loadAutoUpdate() {
@@ -87,12 +102,15 @@ const SystemPage = {
       return;
     }
 
-    tbody.innerHTML = services.map(svc => `
+    tbody.innerHTML = services.map(svc => {
+      const val = this._allServices[svc];
+      const isRunning = typeof val === 'boolean' ? val : !!val?.active;
+      return `
       <tr>
         <td style="font-weight:500;">${LP.escHtml(svc)}</td>
         <td>
-          <span class="lp-badge ${this._allServices[svc] ? 'lp-badge-success' : 'lp-badge-danger'}">
-            ${this._allServices[svc] ? 'Running' : 'Stopped'}
+          <span class="lp-badge ${isRunning ? 'lp-badge-success' : 'lp-badge-danger'}">
+            ${isRunning ? 'Running' : 'Stopped'}
           </span>
         </td>
         <td style="text-align:right; white-space:nowrap;">
@@ -104,7 +122,7 @@ const SystemPage = {
     })}" style="color:var(--accent-info)">
             <i class="bi bi-arrow-repeat"></i> Restart
           </button>
-          ${this._allServices[svc] ? `
+          ${isRunning ? `
           <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('SystemPage.manageService', (LP.encJsArg(svc)), (LP.encJsArg('stop')))
     })}" style="color:var(--accent-danger)">
             <i class="bi bi-stop-circle"></i> Stop
@@ -115,7 +133,8 @@ const SystemPage = {
           </button>`}
         </td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
   },
 
   async showServiceLog(svc) {

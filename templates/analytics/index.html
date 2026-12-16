@@ -47,11 +47,11 @@
         <i class="bi bi-download"></i> Export Data
       </button>
       <ul class="dropdown-menu dropdown-menu-dark" style="font-size: 13px; background-color: var(--glass-bg); border-color: var(--glass-border);">
-        <li><a class="dropdown-item" href="#" onclick="AnalyticsPage.exportData('csv')"><i class="bi bi-filetype-csv me-2 text-info"></i>Export CSV</a></li>
-        <li><a class="dropdown-item" href="#" onclick="AnalyticsPage.exportData('json')"><i class="bi bi-filetype-json me-2 text-warning"></i>Export JSON</a></li>
+        <li><a class="dropdown-item" href="#" data-export-format="csv"><i class="bi bi-filetype-csv me-2 text-info"></i>Export CSV</a></li>
+        <li><a class="dropdown-item" href="#" data-export-format="json"><i class="bi bi-filetype-json me-2 text-warning"></i>Export JSON</a></li>
       </ul>
     </div>
-    <select id="anlTimeRange" class="lp-input" style="width:130px;display:inline-block;" onchange="AnalyticsPage.refresh()">
+    <select id="anlTimeRange" class="lp-input" style="width:130px;display:inline-block;">
       <option value="1">Last 1 hour</option>
       <option value="6">Last 6 hours</option>
       <option value="24" selected>Last 24 hours</option>
@@ -59,7 +59,7 @@
       <option value="168">Last 7 days</option>
       <option value="720">Last 30 days</option>
     </select>
-    <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="AnalyticsPage.refresh()" title="Refresh">
+    <button id="anlRefreshBtn" class="btn-lp btn-lp-ghost btn-lp-sm" title="Refresh">
       <i class="bi bi-arrow-clockwise"></i> Refresh
     </button>
   </div>
@@ -68,22 +68,22 @@
 <!-- Tabs -->
 <div class="lp-glass-card mb-4" style="padding:0;overflow:hidden;">
   <div style="display:flex;border-bottom:1px solid var(--glass-border);overflow-x:auto;background:rgba(0,0,0,0.1);">
-    <button class="anl-tab active" data-tab="overview" onclick="AnalyticsPage.switchTab('overview')">
+    <button class="anl-tab active" data-tab="overview">
       <i class="bi bi-speedometer2 me-1"></i> Overview
     </button>
-    <button class="anl-tab" data-tab="metrics" onclick="AnalyticsPage.switchTab('metrics')">
+    <button class="anl-tab" data-tab="metrics">
       <i class="bi bi-graph-up me-1"></i> Metrics
     </button>
-    <button class="anl-tab" data-tab="logs" onclick="AnalyticsPage.switchTab('logs')">
+    <button class="anl-tab" data-tab="logs">
       <i class="bi bi-journal-text me-1"></i> Logs
     </button>
-    <button class="anl-tab" data-tab="services" onclick="AnalyticsPage.switchTab('services')">
+    <button class="anl-tab" data-tab="services">
       <i class="bi bi-hdd-rack me-1"></i> Services
     </button>
-    <button class="anl-tab" data-tab="processes" onclick="AnalyticsPage.switchTab('processes')">
+    <button class="anl-tab" data-tab="processes">
       <i class="bi bi-cpu me-1"></i> Processes
     </button>
-    <button class="anl-tab" data-tab="network" onclick="AnalyticsPage.switchTab('network')">
+    <button class="anl-tab" data-tab="network">
       <i class="bi bi-diagram-3 me-1"></i> Network
     </button>
   </div>
@@ -199,7 +199,7 @@
         <i class="bi bi-journal-text text-primary me-1"></i> Log Viewer
       </h5>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <select id="logSource" class="lp-input" style="width:140px;" onchange="AnalyticsPage.toggleLogSource()">
+        <select id="logSource" class="lp-input" style="width:140px;">
           <option value="syslog">System (syslog)</option>
           <option value="auth">Authentication</option>
           <option value="kern">Kernel</option>
@@ -208,17 +208,17 @@
           <option value="web-apache-access">Apache Access</option>
           <option value="web-apache-error">Apache Error</option>
         </select>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="AnalyticsPage.loadLogs()" title="Refresh Logs">
+        <button id="btnRefreshLogs" class="btn-lp btn-lp-ghost btn-lp-sm" title="Refresh Logs">
           <i class="bi bi-arrow-clockwise"></i>
         </button>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" id="btnAutoTail" onclick="AnalyticsPage.toggleAutoTail()" title="Auto-tail live logs">
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" id="btnAutoTail" title="Auto-tail live logs">
           <i class="bi bi-play-circle" id="iconAutoTail"></i> <span id="textAutoTail">Auto-Tail</span>
         </button>
         <div class="btn-group btn-group-sm" id="logLevelFilters">
-          <button class="btn btn-outline-light active" style="font-size: 10px;" onclick="AnalyticsPage.filterLogs('ALL', this)">ALL</button>
-          <button class="btn btn-outline-danger" style="font-size: 10px;" onclick="AnalyticsPage.filterLogs('ERROR', this)">ERROR</button>
-          <button class="btn btn-outline-warning" style="font-size: 10px;" onclick="AnalyticsPage.filterLogs('WARN', this)">WARN</button>
-          <button class="btn btn-outline-info" style="font-size: 10px;" onclick="AnalyticsPage.filterLogs('INFO', this)">INFO</button>
+          <button class="btn btn-outline-light active" style="font-size: 10px;" data-level="ALL">ALL</button>
+          <button class="btn btn-outline-danger" style="font-size: 10px;" data-level="ERROR">ERROR</button>
+          <button class="btn btn-outline-warning" style="font-size: 10px;" data-level="WARN">WARN</button>
+          <button class="btn btn-outline-info" style="font-size: 10px;" data-level="INFO">INFO</button>
         </div>
       </div>
     </div>
@@ -271,10 +271,10 @@
         <i class="bi bi-cpu text-primary me-1"></i> Top Processes
       </h5>
       <div class="btn-group btn-group-sm">
-        <button class="btn-lp btn-lp-ghost btn-lp-sm active" id="sortCpuBtn" onclick="AnalyticsPage.loadProcesses('cpu')">
+        <button class="btn-lp btn-lp-ghost btn-lp-sm active" id="sortCpuBtn">
           <i class="bi bi-sort-down me-1"></i> CPU
         </button>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" id="sortMemBtn" onclick="AnalyticsPage.loadProcesses('mem')">
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" id="sortMemBtn">
           <i class="bi bi-sort-down me-1"></i> RAM
         </button>
       </div>

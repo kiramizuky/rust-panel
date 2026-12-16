@@ -201,6 +201,9 @@ const CronPage = (() => {
   // Initialize
   document.addEventListener('DOMContentLoaded', async () => {
     await LP.init();
+    document.getElementById('btnAddCronJob')?.addEventListener('click', showCreateModal);
+    document.getElementById('createCronForm')?.addEventListener('submit', createTask);
+    document.getElementById('cronType')?.addEventListener('change', toggleCronType);
     loadData();
   });
 
