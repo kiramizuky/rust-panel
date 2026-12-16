@@ -860,14 +860,13 @@ pub async fn restore_database_file(
 
     panelku_core::record_audit(
         &ctx.db,
-        Some(&user.id),
-        Some(&user.username),
+        &user.id,
+        &user.username,
         "database.restore",
         "database",
-        Some(&body.database),
-        Some(&source_path.to_string_lossy()),
-    )
-    .await;
+        Some(body.database.clone()),
+        Some(source_path.to_string_lossy().to_string()),
+    );
 
     Ok(ok(
         json!({ "restored": true, "engine": engine, "database": body.database }),
