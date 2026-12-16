@@ -44,7 +44,8 @@ Usage:
 
 Commands:
   install            Install PanelKu Rust from GitHub SSH (default)
-  update             Backup, conflict-free git pull, rebuild & restart
+  update             Backup, conflict-free git pull, rebuild & restart (--upgrade also upgrades OS packages)
+  upgrade            Upgrade OS packages, Rust toolchain, & PanelKu Rust
   backup             Create backup archive (.env, SQLite DB, storage, binary)
   restore [file]     Restore from backup archive (latest if file omitted)
   reset              Reset admin password & restart (--hard wipes DB + .env)
@@ -67,7 +68,7 @@ EOF
 # Parse command + flags
 if [ $# -gt 0 ]; then
   case "$1" in
-    install|update|backup|restore|reset|status|logs)
+    install|update|upgrade|backup|restore|reset|status|logs)
       COMMAND="$1"
       shift
       ;;
@@ -135,6 +136,36 @@ detect_pm() {
   elif command -v apk >/dev/null 2>&1; then PM="apk"
   elif command -v zypper >/dev/null 2>&1; then PM="zypper"
   else PM="unknown"
+  fi
+}
+
+upgrade_packages() {
+  detect_pm
+  info "Mengupgrade paket sistem ($PM)..."
+  case "$PM" in
+    apt)
+      DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
+      DEBIAN_FRONTEND=noninteractive apt-get upgrade -y || true
+      ;;
+    dnf|yum)
+      $PM upgrade -y || true
+      ;;
+    pacman)
+      pacman -Syu --noconfirm || true
+      ;;
+    apk)
+      apk upgrade || true
+      ;;
+    zypper)
+      zypper update -y || true
+      ;;
+    *)
+      warn "Package manager tidak dikenal; melewati upgrade paket OS."
+      ;;
+  esac
+  if command -v rustup >/dev/null 2>&1; then
+    info "Memperbarui Rust toolchain..."
+    rustup update || true
   fi
 }
 
@@ -330,6 +361,9 @@ cmd_restore() {
 
 cmd_update() {
   [ -d "$PANEL_DIR" ] || error "PanelKu Rust belum terinstal di $PANEL_DIR. Jalankan 'install' terlebih dahulu."
+  if [ "${UPGRADE_PACKAGES:-0}" = "1" ]; then
+    upgrade_packages
+  fi
   cmd_backup
   local latest_bk
   latest_bk="$(ls -1t "${BACKUP_DIR}"/panelku-backup-*.tar.gz 2>/dev/null | head -1 || true)"
@@ -404,6 +438,7 @@ configure_git_ssh
 case "$COMMAND" in
   install) cmd_install ;;
   update)  cmd_update ;;
+  upgrade) UPGRADE_PACKAGES=1; cmd_update ;;
   backup)  cmd_backup ;;
   restore) cmd_restore ;;
   reset)   cmd_reset ;;

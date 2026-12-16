@@ -98,6 +98,73 @@ pub async fn run_scan(
         }));
     }
 
+    // 4. Fail2Ban intrusion prevention check
+    let f2b = run_safe_command("systemctl", &["is-active", "fail2ban"], 3000).await;
+    if !(f2b.ok && f2b.stdout.trim() == "active") {
+        score -= 10;
+        findings.push(json!({
+            "id": "fail2ban_inactive",
+            "title": "Fail2Ban Intrusion Prevention Inactive",
+            "severity": "medium",
+            "cvss": 5.9,
+            "component": "Fail2Ban",
+            "remediable": true,
+            "description": "Layanan fail2ban tidak aktif untuk memblokir brute-force SSH/HTTP.",
+        }));
+    }
+
+    // 5. Kernel core dump hardening (fs.suid_dumpable)
+    let suid_dump = run_safe_command("sysctl", &["-n", "fs.suid_dumpable"], 2000).await;
+    if suid_dump.ok && suid_dump.stdout.trim() != "0" {
+        score -= 5;
+        findings.push(json!({
+            "id": "kernel_suid_dumpable",
+            "title": "SUID Core Dumps Enabled (fs.suid_dumpable != 0)",
+            "severity": "low",
+            "cvss": 3.3,
+            "component": "Linux Kernel sysctl",
+            "remediable": true,
+            "description": "fs.suid_dumpable bernilai non-nol; disarankan disetel ke 0.",
+        }));
+    }
+
+    // 6. Virus & Malware Scan (ClamAV if installed + /tmp & /dev/shm executable check)
+    let has_clam = run_safe_command("which", &["clamscan"], 2000).await.ok;
+    if has_clam {
+        let clam = run_safe_command("clamscan", &["-r", "--infected", "--no-summary", "/tmp", "/dev/shm"], 15_000).await;
+        if !clam.stdout.trim().is_empty() {
+            score -= 30;
+            findings.push(json!({
+                "id": "malware_detected_clamav",
+                "title": "Malware / Virus Detected by ClamAV",
+                "severity": "critical",
+                "cvss": 9.8,
+                "component": "ClamAV Antivirus",
+                "remediable": false,
+                "description": clam.stdout.trim(),
+            }));
+        }
+    }
+    let tmp_exec = run_safe_command(
+        "find",
+        &["/tmp", "/dev/shm", "-maxdepth", "2", "-type", "f", "-executable"],
+        4000,
+    )
+    .await;
+    if tmp_exec.ok && !tmp_exec.stdout.trim().is_empty() {
+        let sample: Vec<&str> = tmp_exec.stdout.lines().take(5).collect();
+        score -= 10;
+        findings.push(json!({
+            "id": "suspicious_tmp_executables",
+            "title": "Executable Files Found in /tmp or /dev/shm",
+            "severity": "medium",
+            "cvss": 6.1,
+            "component": "Malware / File Scanner",
+            "remediable": false,
+            "description": format!("File executable terdeteksi di direktori sementara: {}", sample.join(", ")),
+        }));
+    }
+
     let final_score = score.max(0);
     let summary = json!({
         "totalFindings": findings.len(),
@@ -186,6 +253,14 @@ pub async fn remediate(
         "enable_firewall" => (
             "Aktivasi UFW Firewall",
             "ufw allow 22/tcp && ufw --force enable",
+        ),
+        "fail2ban_inactive" => (
+            "Aktivasi Fail2Ban",
+            "systemctl enable --now fail2ban || (apt-get update && apt-get install -y fail2ban && systemctl enable --now fail2ban)",
+        ),
+        "kernel_suid_dumpable" => (
+            "Hardening fs.suid_dumpable=0",
+            "sysctl -w fs.suid_dumpable=0 && (grep -q '^fs.suid_dumpable' /etc/sysctl.conf && sed -i 's/^fs.suid_dumpable.*/fs.suid_dumpable = 0/' /etc/sysctl.conf || echo 'fs.suid_dumpable = 0' >> /etc/sysctl.conf)",
         ),
         _ => return Err(AppError::BadRequest("ID temuan remediasi tidak dikenal".into())),
     };

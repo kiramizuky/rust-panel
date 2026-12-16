@@ -489,7 +489,26 @@ pub async fn panel_restart(user: AuthUser) -> Result<impl IntoResponse, AppError
 
 pub async fn optional_service_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
-    Ok(ok(json!({ "installed": false, "running": false }), "Service status retrieved"))
+    let ts_installed = run_safe_command("which", &["tailscale"], 2000).await.ok;
+    let ts_status = if ts_installed {
+        run_safe_command("tailscale", &["status", "--json"], 3000).await
+    } else {
+        panelku_core::guard::CommandOutput { ok: false, stdout: String::new(), stderr: String::new(), exit_code: 1 }
+    };
+    let ts_json: serde_json::Value = if ts_status.ok {
+        serde_json::from_str(&ts_status.stdout).unwrap_or_else(|_| json!({}))
+    } else {
+        json!({})
+    };
+    let running = ts_json["BackendState"].as_str() == Some("Running");
+    Ok(ok(
+        json!({
+            "installed": ts_installed,
+            "running": running,
+            "status": ts_json,
+        }),
+        "Service status retrieved",
+    ))
 }
 
 #[derive(serde::Deserialize)]

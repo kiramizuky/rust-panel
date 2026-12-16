@@ -47,10 +47,10 @@
     </div>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
-    <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="AutoHealPage.refresh()"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
-    <button class="btn-lp btn-lp-warning btn-lp-sm" onclick="AutoHealPage.runCheck()"><i class="bi bi-play-fill me-1"></i> Run Check Now</button>
-    <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="AutoHealPage.healAll()"><i class="bi bi-magic me-1"></i> Heal All Modules</button>
-    <button class="btn-lp btn-lp-danger btn-lp-sm" onclick="AutoHealPage.emergencyClean()"><i class="bi bi-trash3 me-1"></i> Disk Clean</button>
+    <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="AutoHealPage.refresh"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
+    <button class="btn-lp btn-lp-warning btn-lp-sm" data-lp-click="AutoHealPage.runCheck"><i class="bi bi-play-fill me-1"></i> Run Check Now</button>
+    <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="AutoHealPage.healAll"><i class="bi bi-magic me-1"></i> Heal All Modules</button>
+    <button class="btn-lp btn-lp-danger btn-lp-sm" data-lp-click="AutoHealPage.emergencyClean"><i class="bi bi-trash3 me-1"></i> Disk Clean</button>
   </div>
 </div>
 
@@ -85,19 +85,19 @@
 <!-- Tabs -->
 <div class="lp-glass-card mb-4" style="padding:0;overflow:hidden;">
   <div style="display:flex;border-bottom:1px solid var(--glass-border);overflow-x:auto;background:rgba(0,0,0,0.1);">
-    <button class="ah-tab active" data-tab="modules" onclick="AutoHealPage.switchTab('modules')">
+    <button class="ah-tab active" data-tab="modules" data-lp-click="AutoHealPage.switchTab" data-lp-arg="modules">
       <i class="bi bi-grid-3x3-gap-fill me-1"></i> All Modules
     </button>
-    <button class="ah-tab" data-tab="dashboard" onclick="AutoHealPage.switchTab('dashboard')">
+    <button class="ah-tab" data-tab="dashboard" data-lp-click="AutoHealPage.switchTab" data-lp-arg="dashboard">
       <i class="bi bi-speedometer2 me-1"></i> Core Services
     </button>
-    <button class="ah-tab" data-tab="config" onclick="AutoHealPage.switchTab('config')">
+    <button class="ah-tab" data-tab="config" data-lp-click="AutoHealPage.switchTab" data-lp-arg="config">
       <i class="bi bi-sliders me-1"></i> Configuration
     </button>
-    <button class="ah-tab" data-tab="services" onclick="AutoHealPage.switchTab('services')">
+    <button class="ah-tab" data-tab="services" data-lp-click="AutoHealPage.switchTab" data-lp-arg="services">
       <i class="bi bi-hdd-rack me-1"></i> Service Manager
     </button>
-    <button class="ah-tab" data-tab="incidents" onclick="AutoHealPage.switchTab('incidents')">
+    <button class="ah-tab" data-tab="incidents" data-lp-click="AutoHealPage.switchTab" data-lp-arg="incidents">
       <i class="bi bi-journal-text me-1"></i> Incidents
     </button>
   </div>
@@ -111,7 +111,7 @@
         </h6>
         <div style="font-size:11px;color:var(--text-muted);">Self-healing coverage across all web servers, databases, containers, security, runtimes &amp; storage</div>
       </div>
-      <button class="btn-lp btn-lp-primary btn-lp-sm" onclick="AutoHealPage.loadModulesDiagnosis()">
+      <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="AutoHealPage.loadModulesDiagnosis">
         <i class="bi bi-arrow-repeat me-1"></i> Re-scan Matrix
       </button>
     </div>
@@ -139,7 +139,7 @@
             <i class="bi bi-gear me-1"></i> Engine Settings
           </h6>
           <div class="form-check form-switch mb-3">
-            <input class="form-check-input" type="checkbox" id="ahEnabled" onchange="AutoHealPage.toggleEngine()">
+            <input class="form-check-input" type="checkbox" id="ahEnabled" data-lp-change="AutoHealPage.toggleEngine">
             <label class="form-check-label text-white" for="ahEnabled" style="margin-left:8px;">Enable Auto-Healing Engine</label>
           </div>
           <div class="lp-form-group mb-2">
@@ -194,7 +194,7 @@
             <label class="form-check-label text-white" for="ahModRuntime" style="margin-left:8px;font-size:12px;">⚙️ Runtimes, Port Conflicts &amp; App Services</label>
           </div>
           <div style="margin-top:15px;">
-            <button class="btn-lp btn-lp-primary w-100" onclick="AutoHealPage.saveConfig()">
+            <button class="btn-lp btn-lp-primary w-100" data-lp-click="AutoHealPage.saveConfig">
               <i class="bi bi-floppy me-1"></i> Save Configuration
             </button>
           </div>
@@ -221,7 +221,7 @@
       <h6 style="font-size:13px;font-weight:600;color:var(--text-muted);margin:0;">
         <i class="bi bi-clock-history me-1"></i> Incident History
       </h6>
-      <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="AutoHealPage.loadIncidents()"><i class="bi bi-arrow-clockwise"></i></button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="AutoHealPage.loadIncidents"><i class="bi bi-arrow-clockwise"></i></button>
     </div>
     <div id="ahIncidentList" style="font-size:13px;">
       <div style="padding:20px;text-align:center;color:var(--text-muted);">Loading...</div>

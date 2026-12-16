@@ -1238,6 +1238,7 @@ window.LP = LP;
     const fn = el.getAttribute(attr);
     if (!fn) return;
     if (el.hasAttribute('data-lp-pass-self')) return LP.call(fn, el);
+    if (el.hasAttribute('data-lp-pass-value')) return LP.call(fn, el.value);
     if (el.hasAttribute('data-lp-arg')) return LP.call(fn, el.getAttribute('data-lp-arg'));
     if (attr === 'data-lp-submit') return LP.call(fn, ev);
     return LP.call(fn);

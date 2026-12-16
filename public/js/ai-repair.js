@@ -22,6 +22,13 @@ const AIRepairPage = {
     if (btn) btn.classList.add('active');
     const content = document.getElementById(`tab-${tabId}`);
     if (content) content.classList.add('active');
+    if (tabId === 'diagnostic') this.runDiagnostic();
+    if (tabId === 'trends') this.loadTrends();
+  },
+
+  closeAnalysis() {
+    const el = document.getElementById('analysisResult');
+    if (el) el.style.display = 'none';
   },
 
   // ── Config ───────────────────────────────────────────

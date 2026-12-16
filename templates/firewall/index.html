@@ -10,10 +10,10 @@
   </div>
   <div style="display:flex;gap:10px;align-items:center;">
     <div class="form-check form-switch" style="margin:0;padding-right:15px;border-right:1px solid var(--glass-border);">
-      <input class="form-check-input" type="checkbox" id="firewallToggle" onchange="FirewallPage.toggleFirewall(this)" style="cursor:pointer;width:40px;height:20px;">
+      <input class="form-check-input" type="checkbox" id="firewallToggle" data-lp-change="FirewallPage.toggleFirewall" data-lp-pass-self="true" style="cursor:pointer;width:40px;height:20px;">
       <label class="form-check-label" for="firewallToggle" id="firewallStatusText" style="margin-left:10px;color:var(--text-muted);">Disabled</label>
     </div>
-    <button class="btn-lp btn-lp-primary" onclick="FirewallPage.showAddModal()"><i class="bi bi-plus-lg"></i> Add Rule</button>
+    <button class="btn-lp btn-lp-primary" data-lp-click="FirewallPage.showAddModal"><i class="bi bi-plus-lg"></i> Add Rule</button>
   </div>
 </div>
 
@@ -21,7 +21,7 @@
   <div style="padding:15px; border-bottom:1px solid var(--glass-border); display:flex; justify-content:flex-end;">
     <div style="position:relative; width: 100%; max-width: 300px;">
       <i class="bi bi-search" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--text-muted)"></i>
-      <input type="text" id="firewallSearch" class="lp-input" placeholder="Search port, action, or IP..." style="padding-left:35px; width:100%" oninput="FirewallPage.filterRules(this.value)">
+      <input type="text" id="firewallSearch" class="lp-input" placeholder="Search port, action, or IP..." style="padding-left:35px; width:100%" data-lp-input="FirewallPage.filterRules" data-lp-pass-value="true">
     </div>
   </div>
   <table class="lp-table">
@@ -49,7 +49,7 @@
         <h5 class="modal-title font-mono" style="font-size:14px">Add Firewall Rule</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
-      <form id="addRuleForm" onsubmit="FirewallPage.addRule(event)">
+      <form id="addRuleForm" data-lp-submit="FirewallPage.addRule">
         <div class="modal-body">
           <div class="lp-form-group">
             <label class="lp-label">Port</label>

@@ -71,19 +71,19 @@
 <!-- Tabs -->
 <div class="lp-glass-card" style="padding:0;overflow:hidden;">
   <div style="display:flex;border-bottom:1px solid var(--glass-border);overflow-x:auto;background:rgba(0,0,0,0.1);">
-    <button class="air-tab active" data-tab="diagnostic" onclick="AIRepairPage.switchTab('diagnostic');AIRepairPage.runDiagnostic()">
+    <button class="air-tab active" data-tab="diagnostic" data-lp-click="AIRepairPage.switchTab" data-lp-arg="diagnostic">
       <i class="bi bi-stethoscope me-1"></i> Diagnostics
     </button>
-    <button class="air-tab" data-tab="analyze" onclick="AIRepairPage.switchTab('analyze')">
+    <button class="air-tab" data-tab="analyze" data-lp-click="AIRepairPage.switchTab" data-lp-arg="analyze">
       <i class="bi bi-file-text me-1"></i> Log Analysis
     </button>
-    <button class="air-tab" data-tab="autofix" onclick="AIRepairPage.switchTab('autofix')">
+    <button class="air-tab" data-tab="autofix" data-lp-click="AIRepairPage.switchTab" data-lp-arg="autofix">
       <i class="bi bi-wrench me-1"></i> Auto-Fix
     </button>
-    <button class="air-tab" data-tab="trends" onclick="AIRepairPage.switchTab('trends');AIRepairPage.loadTrends()">
+    <button class="air-tab" data-tab="trends" data-lp-click="AIRepairPage.switchTab" data-lp-arg="trends">
       <i class="bi bi-graph-up-arrow me-1"></i> Predictive Alerts
     </button>
-    <button class="air-tab" data-tab="config" onclick="AIRepairPage.switchTab('config')">
+    <button class="air-tab" data-tab="config" data-lp-click="AIRepairPage.switchTab" data-lp-arg="config">
       <i class="bi bi-gear me-1"></i> AI Config
     </button>
   </div>
@@ -106,13 +106,13 @@
           <textarea id="logInput" class="lp-input font-mono" rows="6" placeholder="Paste your log content here...&#10;e.g. systemctl status output, error logs, Docker logs" style="font-size:12px;resize:vertical;"></textarea>
         </div>
         <div class="d-flex gap-2 flex-wrap">
-          <button class="btn-lp btn-lp-primary" onclick="AIRepairPage.analyzeLog()">
+          <button class="btn-lp btn-lp-primary" data-lp-click="AIRepairPage.analyzeLog">
             <i class="bi bi-search me-1"></i> Analyze with AI
           </button>
-          <button class="btn-lp btn-lp-ghost" onclick="AIRepairPage.suggestFix()">
+          <button class="btn-lp btn-lp-ghost" data-lp-click="AIRepairPage.suggestFix">
             <i class="bi bi-wrench me-1"></i> Suggest Fix
           </button>
-          <button class="btn-lp btn-lp-ghost" onclick="AIRepairPage.loadNginxTest()">
+          <button class="btn-lp btn-lp-ghost" data-lp-click="AIRepairPage.loadNginxTest">
             <i class="bi bi-server me-1"></i> Test Nginx Config
           </button>
         </div>
@@ -121,7 +121,7 @@
         <div class="lp-glass-card" style="background:rgba(0,0,0,0.08);">
           <div class="d-flex justify-content-between align-items-center mb-2">
             <h6 style="font-size:13px;font-weight:600;margin:0;"><i class="bi bi-file-text text-primary me-1"></i> Analysis Result</h6>
-            <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="document.getElementById('analysisResult').style.display='none'"><i class="bi bi-x-lg"></i></button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="AIRepairPage.closeAnalysis"><i class="bi bi-x-lg"></i></button>
           </div>
           <div id="analysisOutput" style="font-family:monospace;font-size:12px;line-height:1.6;white-space:pre-wrap;color:var(--text-secondary);"></div>
         </div>
@@ -154,14 +154,14 @@
         <i class="bi bi-graph-up-arrow text-danger me-1"></i> Resource Trend Analysis
       </h5>
       <div class="d-flex gap-2 align-items-center">
-        <select id="trendPeriod" class="lp-input" style="width:130px;font-size:12px;" onchange="AIRepairPage.loadTrends()">
+        <select id="trendPeriod" class="lp-input" style="width:130px;font-size:12px;" data-lp-change="AIRepairPage.loadTrends">
           <option value="1">Last hour</option>
           <option value="6">Last 6 hours</option>
           <option value="24" selected>Last 24 hours</option>
           <option value="72">Last 3 days</option>
           <option value="168">Last 7 days</option>
         </select>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" onclick="AIRepairPage.loadTrends()"><i class="bi bi-arrow-clockwise"></i></button>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="AIRepairPage.loadTrends"><i class="bi bi-arrow-clockwise"></i></button>
       </div>
     </div>
     <div id="trendsContent">
@@ -209,7 +209,7 @@
               <label class="form-check-label" for="airNotifyFix" style="font-size:13px;">Notify on applied fixes</label>
             </div>
           </div>
-          <button class="btn-lp btn-lp-primary w-100" onclick="AIRepairPage.saveConfig()">
+          <button class="btn-lp btn-lp-primary w-100" data-lp-click="AIRepairPage.saveConfig">
             <i class="bi bi-floppy me-1"></i> Save Configuration
           </button>
         </div>
