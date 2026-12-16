@@ -30,7 +30,7 @@ if [ ! -f "${INSTALL_DIR}/.env" ]; then
   cat > "${INSTALL_DIR}/.env" <<EOF
 PANELKU_ENV=production
 HOST=0.0.0.0
-PORT=8443
+PORT=54321
 DB_PATH=${INSTALL_DIR}/storage/panelku.db
 STORAGE_DIR=${INSTALL_DIR}/storage
 STATIC_DIR=${INSTALL_DIR}/public
@@ -46,4 +46,4 @@ cp -f panelku-rust.service "/etc/systemd/system/${SERVICE_NAME}.service"
 systemctl daemon-reload
 systemctl enable --now "${SERVICE_NAME}"
 
-echo "==> Selesai! PanelKu Rust Engine berjalan di port 8443."
+echo "==> Selesai! PanelKu Rust Engine berjalan di port 54321."

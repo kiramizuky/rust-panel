@@ -40,8 +40,8 @@ Engine backend & UI modern berbasis **Rust (Axum + SQLx + Tokio + MiniJinja + So
 Gunakan `install.sh` yang menarik source dari GitHub via SSH (`git@github.com:kiramizuky/rust-panel.git`) secara anti-konflik (menjaga `.env`, `storage/`, dan `target/`):
 
 ```bash
-# 1. Instalasi awal (default port 8443)
-sudo bash install.sh install --port 8443 --branch main
+# 1. Instalasi awal (default port 54321)
+sudo bash install.sh install --port 54321 --branch main
 
 # 2. Update tanpa konflik git (otomatis backup sebelum update & rollback jika gagal)
 sudo bash install.sh update
@@ -67,7 +67,7 @@ sudo bash install.sh logs
 |---|---|---|
 | `PANELKU_ENV` | Mode aplikasi (`production` mewajibkan secret >= 16 karakter) | — |
 | `HOST` | Alamat bind server | `0.0.0.0` |
-| `PORT` | Port HTTP server | `3000` (`8443` di `install.sh`) |
+| `PORT` | Port HTTP server | `54321` |
 | `DB_PATH` | Path database SQLite (juga mendukung `DATABASE_URL`) | `storage/panelku.db` |
 | `STORAGE_DIR` | Direktori penyimpanan backup, cert, dan stack | `storage` |
 | `STATIC_DIR` | Direktori aset statis | `public` |

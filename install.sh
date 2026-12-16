@@ -17,7 +17,7 @@ NC='\033[0m'
 COMMAND="install"
 PANEL_DIR="${PANELKU_INSTALL_DIR:-/opt/panelku-rust}"
 BACKUP_DIR="${PANELKU_BACKUP_DIR:-/var/backups/panelku-rust}"
-PANEL_PORT="${PANELKU_PORT:-8443}"
+PANEL_PORT="${PANELKU_PORT:-54321}"
 REPO_URL="${PANELKU_REPO_URL:-git@github.com:kiramizuky/rust-panel.git}"
 REPO_BRANCH="${PANELKU_BRANCH:-main}"
 SERVICE_NAME="panelku-rust"
@@ -51,7 +51,7 @@ Commands:
   logs               Show recent journald logs
 
 Options:
-  --port, -p <port>    Listen port (default: 8443)
+  --port, -p <port>    Listen port (default: 54321)
   --dir, -d <path>     Install directory (default: /opt/panelku-rust)
   --branch, -b <br>    Git branch (default: main)
   --repo, -r <url>     Git SSH URL (default: git@github.com:kiramizuky/rust-panel.git)

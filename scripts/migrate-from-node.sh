@@ -23,7 +23,7 @@ if [ -f "${NODE_DIR}/.env" ] && [ ! -f "${RUST_DIR}/.env" ]; then
   cat > "${RUST_DIR}/.env" <<EOF
 PANELKU_ENV=production
 HOST=0.0.0.0
-PORT=8443
+PORT=54321
 DB_PATH=${RUST_DIR}/storage/panelku.db
 STORAGE_DIR=${RUST_DIR}/storage
 STATIC_DIR=${RUST_DIR}/public

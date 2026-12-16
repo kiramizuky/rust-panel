@@ -25,7 +25,7 @@ impl AppConfig {
         let port = env::var("PORT")
             .ok()
             .and_then(|v| v.parse::<u16>().ok())
-            .unwrap_or(3000);
+            .unwrap_or(54321);
         let host = env::var("HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
 
         let app_secret = match env::var("APP_SECRET") {
