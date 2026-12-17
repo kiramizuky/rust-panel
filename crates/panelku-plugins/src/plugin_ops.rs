@@ -712,7 +712,8 @@ pub async fn run_plugin_op(
             let env_str = body.params["envVars"]
                 .as_str()
                 .or_else(|| cfg["envVars"].as_str())
-                .unwrap_or("");
+                .unwrap_or("")
+                .to_string();
             for line in env_str.lines() {
                 let t = line.trim();
                 if let Some((k, v)) = t.split_once('=') {
