@@ -11,13 +11,20 @@
           <h1 class="lp-page-title" id="plTitle" style="margin:0;">{{ plugin.name | default(pluginId) }}</h1>
           <span class="lp-badge lp-badge-ghost" id="plVersionBadge">v{{ plugin.version | default('1.0.0') }}</span>
           <span class="lp-badge lp-badge-ghost" id="plCategoryBadge" style="text-transform:uppercase;font-size:10px;">plugin</span>
+          <span id="plRuntimeBadge"><span class="lp-badge lp-badge-ghost"><span class="lp-badge-dot"></span>Checking...</span></span>
         </div>
         <p class="lp-page-subtitle" id="plDesc">{{ plugin.description | default('Plugin runtime workspace & configuration') }}</p>
       </div>
     </div>
-    <div style="display:flex;gap:8px;align-items:center;">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
       <a href="/plugins" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;">
         <i class="bi bi-arrow-left me-1"></i> All Plugins
+      </a>
+      <a href="#" id="btnOpenProxyUi" target="_blank" rel="noopener noreferrer" class="btn-lp btn-lp-primary btn-lp-sm d-none" style="text-decoration:none;">
+        <i class="bi bi-box-arrow-up-right me-1"></i> Open Web UI
+      </a>
+      <a href="#" id="btnOpenNativeUi" class="btn-lp btn-lp-primary btn-lp-sm d-none" style="text-decoration:none;">
+        <i class="bi bi-window me-1"></i> Open Module
       </a>
       <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="btnRefreshPlugin">
         <i class="bi bi-arrow-clockwise me-1"></i> Refresh
@@ -25,99 +32,129 @@
     </div>
   </div>
 
-  <div class="row g-3 mb-4">
-    <!-- Runtime Status & Controls -->
-    <div class="col-12 col-lg-5">
-      <div class="lp-glass-card h-100" style="padding:20px;">
-        <h5 style="font-size:14px;font-weight:600;margin-bottom:14px;">
-          <i class="bi bi-cpu text-info me-1"></i> Runtime &amp; Service Control
-        </h5>
+  <!-- Navigation Tabs -->
+  <div class="lp-glass-card mb-3" style="padding:6px;">
+    <div class="d-flex gap-2 flex-wrap" id="plTabBar">
+      <button type="button" class="btn-lp btn-lp-primary btn-lp-sm pl-detail-tab" data-tab="workspace">
+        <i class="bi bi-grid-1x2 me-1"></i> Workspace &amp; Management
+      </button>
+      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm pl-detail-tab" data-tab="config">
+        <i class="bi bi-sliders me-1"></i> Configuration &amp; File
+      </button>
+      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm pl-detail-tab" data-tab="runtime">
+        <i class="bi bi-terminal me-1"></i> Service Control &amp; Logs
+      </button>
+    </div>
+  </div>
 
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:10px;background:rgba(0,0,0,0.18);margin-bottom:14px;">
-          <div>
-            <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;">Status</div>
-            <div id="plRuntimeBadge" style="margin-top:4px;">
-              <span class="lp-badge lp-badge-ghost"><span class="lp-badge-dot"></span>Checking...</span>
+  <!-- TAB 1: Interactive Workspace -->
+  <div id="plTab-workspace" class="pl-tab-panel">
+    <div id="plWorkspaceContainer" class="lp-glass-card" style="padding:20px;">
+      <div class="text-center py-4 text-muted">
+        <div class="spinner-border spinner-border-sm text-primary me-2"></div> Loading plugin workspace...
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: Configuration & Config File -->
+  <div id="plTab-config" class="pl-tab-panel d-none">
+    <div class="row g-3">
+      <div class="col-12 col-lg-5">
+        <div class="lp-glass-card h-100" style="padding:20px;">
+          <h5 style="font-size:14px;font-weight:600;margin-bottom:14px;">
+            <i class="bi bi-link-45deg text-primary me-1"></i> Proxy &amp; Update Policy
+          </h5>
+          <div class="mb-3">
+            <label class="lp-label" for="plProxyInput">External / Reverse Proxy URL (Optional)</label>
+            <div style="display:flex;gap:8px;">
+              <input type="url" id="plProxyInput" class="form-control lp-input" placeholder="e.g. http://192.168.1.234:3000">
+              <button type="button" class="btn-lp btn-lp-primary" id="btnSaveProxy">
+                <i class="bi bi-check2 me-1"></i> Save
+              </button>
             </div>
+            <small style="color:var(--text-muted);font-size:11px;display:block;margin-top:6px;">
+              If set, "Open Web UI" opens this URL in a new tab.
+            </small>
           </div>
-          <div style="text-align:right;">
+          <div class="form-check form-switch mb-3" style="font-size:13px;color:var(--text-secondary);">
+            <input class="form-check-input" type="checkbox" id="plAutoUpdateSwitch">
+            <label class="form-check-label" for="plAutoUpdateSwitch">Enable automatic updates for this plugin</label>
+          </div>
+          <hr style="border-color:var(--glass-border);">
+          <div id="plMetaDetails" style="font-size:12px;color:var(--text-secondary);line-height:1.8;"></div>
+        </div>
+      </div>
+
+      <div class="col-12 col-lg-7">
+        <div class="lp-glass-card h-100" style="padding:20px;">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+            <h5 style="font-size:14px;font-weight:600;margin:0;">
+              <i class="bi bi-file-earmark-code text-warning me-1"></i> Configuration File Editor
+            </h5>
+            <code id="plConfigFilePathLabel" style="font-size:11px;color:var(--accent-info);">-</code>
+          </div>
+          <textarea id="plConfigFileEditor" class="form-control lp-input font-mono mb-3" rows="13" style="font-size:12px;line-height:1.45;" placeholder="No direct file configuration for this plugin (use Workspace tab instead)."></textarea>
+          <div class="d-flex gap-2 justify-content-end flex-wrap">
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="btnSaveConfigOnly">
+              <i class="bi bi-save me-1"></i> Save File Only
+            </button>
+            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="btnSaveConfigReload">
+              <i class="bi bi-arrow-repeat me-1"></i> Save &amp; Reload Service
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 3: Service Control & Runtime Logs -->
+  <div id="plTab-runtime" class="pl-tab-panel d-none">
+    <div class="row g-3">
+      <div class="col-12 col-lg-4">
+        <div class="lp-glass-card h-100" style="padding:20px;">
+          <h5 style="font-size:14px;font-weight:600;margin-bottom:14px;">
+            <i class="bi bi-cpu text-info me-1"></i> Lifecycle Controls
+          </h5>
+          <div class="mb-3" style="padding:12px 14px;border-radius:10px;background:rgba(0,0,0,0.18);">
             <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;">Install State</div>
-            <div id="plInstallState" style="font-size:13px;font-weight:600;color:var(--text-primary);margin-top:4px;">-</div>
+            <div id="plInstallState" style="font-size:14px;font-weight:600;color:var(--text-primary);margin-top:4px;">-</div>
           </div>
-        </div>
-
-        <div id="plMetaDetails" style="font-size:12px;color:var(--text-secondary);margin-bottom:16px;line-height:1.7;"></div>
-
-        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px;">
-          <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="btnDeployPlugin">
-            <i class="bi bi-rocket-takeoff me-1"></i> Deploy / Install
-          </button>
-          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-success" id="btnStartPlugin">
-            <i class="bi bi-play-circle me-1"></i> Start
-          </button>
-          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-warning" id="btnRestartPlugin">
-            <i class="bi bi-arrow-repeat me-1"></i> Restart
-          </button>
-          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-danger" id="btnStopPlugin">
-            <i class="bi bi-stop-circle me-1"></i> Stop
-          </button>
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:8px;">
-          <a href="#" id="btnOpenProxyUi" target="_blank" rel="noopener noreferrer" class="btn-lp btn-lp-primary w-100 d-none" style="text-decoration:none;text-align:center;">
-            <i class="bi bi-box-arrow-up-right me-1"></i> Open External / Proxy UI
-          </a>
-          <a href="#" id="btnOpenNativeUi" class="btn-lp btn-lp-ghost w-100 d-none" style="text-decoration:none;text-align:center;">
-            <i class="bi bi-window me-1"></i> Open Dedicated Panel Module
-          </a>
+          <div class="mb-3" id="plDeployPortRow" style="display:none;">
+            <label class="lp-label" for="plPortInput">Default Host Port</label>
+            <input type="number" id="plPortInput" class="form-control lp-input" min="1" max="65535" placeholder="3000">
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px;">
+            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="btnDeployPlugin">
+              <i class="bi bi-rocket-takeoff me-1"></i> Deploy / Install
+            </button>
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-success" id="btnStartPlugin">
+              <i class="bi bi-play-circle me-1"></i> Start
+            </button>
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-warning" id="btnRestartPlugin">
+              <i class="bi bi-arrow-repeat me-1"></i> Restart
+            </button>
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-danger" id="btnStopPlugin">
+              <i class="bi bi-stop-circle me-1"></i> Stop
+            </button>
+          </div>
           <button type="button" class="btn-lp btn-lp-ghost text-danger w-100 btn-lp-sm" id="btnUninstallPlugin">
             <i class="bi bi-trash me-1"></i> Uninstall / Disable Plugin
           </button>
         </div>
       </div>
-    </div>
 
-    <!-- Configuration -->
-    <div class="col-12 col-lg-7">
-      <div class="lp-glass-card h-100" style="padding:20px;">
-        <h5 style="font-size:14px;font-weight:600;margin-bottom:14px;">
-          <i class="bi bi-sliders text-primary me-1"></i> Plugin Configuration &amp; Reverse Proxy
-        </h5>
-
-        <div class="mb-3">
-          <label class="lp-label" for="plProxyInput">Proxy / External Web UI URL (Optional)</label>
-          <div style="display:flex;gap:8px;">
-            <input type="url" id="plProxyInput" class="form-control lp-input" placeholder="e.g. http://192.168.1.234:3000">
-            <button type="button" class="btn-lp btn-lp-primary" id="btnSaveProxy">
-              <i class="bi bi-check2 me-1"></i> Save
+      <div class="col-12 col-lg-8">
+        <div class="lp-glass-card h-100" style="padding:20px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <h5 style="font-size:14px;font-weight:600;margin:0;">
+              <i class="bi bi-terminal text-warning me-1"></i> Runtime Logs
+            </h5>
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="btnFetchLogs">
+              <i class="bi bi-journal-text me-1"></i> Reload Logs
             </button>
           </div>
-          <small style="color:var(--text-muted);font-size:11px;display:block;margin-top:6px;">
-            When set, clicking Open on the plugins page will launch this Web UI URL in a new tab.
-          </small>
+          <pre id="plLogsOutput" style="background:rgba(0,0,0,0.32);border:1px solid var(--glass-border);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;line-height:1.5;height:320px;overflow:auto;color:var(--text-secondary);margin:0;">Loading logs...</pre>
         </div>
-
-        <div class="mb-3" id="plDeployPortRow" style="display:none;">
-          <label class="lp-label" for="plPortInput">Container Host Port</label>
-          <input type="number" id="plPortInput" class="form-control lp-input" min="1" max="65535" placeholder="3000" style="max-width:180px;">
-        </div>
-
-        <div class="form-check form-switch mb-3" style="font-size:13px;color:var(--text-secondary);">
-          <input class="form-check-input" type="checkbox" id="plAutoUpdateSwitch">
-          <label class="form-check-label" for="plAutoUpdateSwitch">Enable automatic updates for this plugin</label>
-        </div>
-
-        <hr style="border-color:var(--glass-border);">
-
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-          <h6 style="font-size:13px;font-weight:600;margin:0;color:var(--text-primary);">
-            <i class="bi bi-terminal text-warning me-1"></i> Runtime Output &amp; Logs
-          </h6>
-          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="btnFetchLogs">
-            <i class="bi bi-journal-text me-1"></i> Reload Logs
-          </button>
-        </div>
-        <pre id="plLogsOutput" style="background:rgba(0,0,0,0.28);border:1px solid var(--glass-border);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;line-height:1.5;max-height:240px;overflow:auto;color:var(--text-secondary);margin:0;">Loading plugin details...</pre>
       </div>
     </div>
   </div>
@@ -128,16 +165,522 @@
     const rootEl = document.getElementById('pluginDetailRoot');
     const pluginId = (rootEl?.dataset.pluginId || '').trim() || window.location.pathname.split('/').filter(Boolean).pop() || '';
     let currentPlugin = null;
+    let currentWorkspace = null;
 
     function badgeForStatus(st) {
       const s = String(st || '').toLowerCase();
-      if (s === 'running' || s === 'ready' || s === 'installed') {
+      if (s === 'running' || s === 'ready' || s === 'installed' || s === 'active') {
         return `<span class="lp-badge lp-badge-success"><span class="lp-badge-dot"></span>${LP.escHtml(st)}</span>`;
       }
       if (s === 'exited' || s === 'stopped') {
         return `<span class="lp-badge lp-badge-danger"><span class="lp-badge-dot"></span>${LP.escHtml(st)}</span>`;
       }
       return `<span class="lp-badge lp-badge-ghost"><span class="lp-badge-dot"></span>${LP.escHtml(st || 'available')}</span>`;
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll('.pl-detail-tab').forEach(b => {
+        const active = b.dataset.tab === tab;
+        b.classList.toggle('btn-lp-primary', active);
+        b.classList.toggle('btn-lp-ghost', !active);
+      });
+      document.querySelectorAll('.pl-tab-panel').forEach(p => {
+        p.classList.toggle('d-none', p.id !== `plTab-${tab}`);
+      });
+    }
+
+    async function callOp(op, params = {}, toastMsg = null) {
+      try {
+        const res = await LP.post(`/plugins/${encodeURIComponent(pluginId)}/op`, { op, params });
+        if (!res?.success) {
+          LP.toast(res?.message || `Operation ${op} failed`, 'error');
+          return null;
+        }
+        if (res.data?.processId && LP.ProcessModal) {
+          LP.ProcessModal.open(res.data.processId, {
+            title: `${currentPlugin?.name || pluginId} (${op})`,
+            onComplete: () => loadAll()
+          });
+        } else {
+          LP.toast(toastMsg || res.message || 'Done', 'success');
+          await loadWorkspace();
+        }
+        return res;
+      } catch (err) {
+        LP.toast(err?.message || `Error executing ${op}`, 'error');
+        return null;
+      }
+    }
+
+    async function saveConfigPayload(configObj, configFileContent = null, applyReload = false) {
+      try {
+        const payload = { config: configObj || {}, applyReload };
+        if (configFileContent !== null) payload.configFileContent = configFileContent;
+        const res = await LP.post(`/plugins/${encodeURIComponent(pluginId)}/config`, payload);
+        if (res?.success) {
+          LP.toast(res.message || 'Configuration saved', 'success');
+          await loadAll();
+        } else {
+          LP.toast(res?.message || 'Failed saving configuration', 'error');
+        }
+      } catch (err) {
+        LP.toast(err?.message || 'Error saving configuration', 'error');
+      }
+    }
+
+    function renderWorkspace(ws) {
+      currentWorkspace = ws;
+      const box = document.getElementById('plWorkspaceContainer');
+      if (!box || !ws) return;
+
+      const d = ws.data || {};
+      const cfg = ws.config || {};
+      const mode = ws.mode || 'generic';
+
+      // Populate Config File Editor
+      const pathLbl = document.getElementById('plConfigFilePathLabel');
+      const editor = document.getElementById('plConfigFileEditor');
+      if (pathLbl) pathLbl.textContent = ws.configFilePath || 'Stored in panel database (no flat config file)';
+      if (editor) editor.value = ws.configFileContent || '';
+
+      if (mode === 'adguard') {
+        const upstreams = LP.asArray(d.upstreamDns).join('\n') || '1.1.1.1\n8.8.8.8\nhttps://dns.cloudflare.com/dns-query';
+        const protOn = d.protectionEnabled !== false;
+        box.innerHTML = `
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <div>
+              <h5 style="font-size:15px;font-weight:700;margin:0;color:var(--text-primary);">
+                <i class="bi bi-shield-fill-check text-success me-1"></i> AdGuard Home DNS &amp; Filtering Control
+              </h5>
+              <small class="text-muted">Manage DNS ports, upstream resolvers, protection state, and live Web API credentials.</small>
+            </div>
+            <div class="d-flex gap-2">
+              <button type="button" class="btn-lp btn-lp-sm ${protOn ? 'btn-lp-ghost text-warning' : 'btn-lp-primary'}" id="agToggleProtBtn">
+                <i class="bi bi-shield-${protOn ? 'slash' : 'check'} me-1"></i> ${protOn ? 'Pause Protection' : 'Enable Protection'}
+              </button>
+              <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-danger" id="agResetStatsBtn">
+                <i class="bi bi-eraser me-1"></i> Reset Stats
+              </button>
+            </div>
+          </div>
+
+          <div class="row g-2 mb-4">
+            <div class="col-6 col-md-3">
+              <div class="p-3 rounded" style="background:rgba(0,0,0,0.22);border:1px solid var(--glass-border);">
+                <div style="font-size:11px;color:var(--text-muted);">DNS Queries</div>
+                <div style="font-size:20px;font-weight:700;color:#38bdf8;">${Number(d.dnsQueries || 0).toLocaleString()}</div>
+              </div>
+            </div>
+            <div class="col-6 col-md-3">
+              <div class="p-3 rounded" style="background:rgba(0,0,0,0.22);border:1px solid var(--glass-border);">
+                <div style="font-size:11px;color:var(--text-muted);">Blocked Ads/Trackers</div>
+                <div style="font-size:20px;font-weight:700;color:#ef4444;">${Number(d.blockedFiltering || 0).toLocaleString()}</div>
+              </div>
+            </div>
+            <div class="col-6 col-md-3">
+              <div class="p-3 rounded" style="background:rgba(0,0,0,0.22);border:1px solid var(--glass-border);">
+                <div style="font-size:11px;color:var(--text-muted);">Avg Latency</div>
+                <div style="font-size:20px;font-weight:700;color:#10b981;">${d.avgProcessingMs || 0} ms</div>
+              </div>
+            </div>
+            <div class="col-6 col-md-3">
+              <div class="p-3 rounded" style="background:rgba(0,0,0,0.22);border:1px solid var(--glass-border);">
+                <div style="font-size:11px;color:var(--text-muted);">API Connection</div>
+                <div style="font-size:14px;font-weight:700;margin-top:4px;color:${d.apiReachable ? '#10b981' : (d.needsAuth ? '#f59e0b' : '#94a3b8')};">
+                  ${d.apiReachable ? 'Connected Live' : (d.needsAuth ? 'Set Admin Auth' : (d.docker?.running ? 'Setup Port Ready' : 'Not Running'))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="row g-3">
+            <div class="col-12 col-lg-6">
+              <div class="p-3 rounded h-100" style="background:rgba(0,0,0,0.18);border:1px solid var(--glass-border);">
+                <h6 style="font-size:13px;font-weight:600;margin-bottom:12px;">Container Ports &amp; Live API Credentials</h6>
+                <div class="row g-2 mb-2">
+                  <div class="col-4">
+                    <label class="lp-label">Setup/Web Port</label>
+                    <input type="number" id="agWebPort" class="form-control lp-input" value="${d.webPort || 3000}">
+                  </div>
+                  <div class="col-4">
+                    <label class="lp-label">HTTP UI Port</label>
+                    <input type="number" id="agHttpPort" class="form-control lp-input" value="${d.httpPort || 8085}">
+                  </div>
+                  <div class="col-4">
+                    <label class="lp-label">DNS Port</label>
+                    <input type="number" id="agDnsPort" class="form-control lp-input" value="${d.dnsPort || 53}">
+                  </div>
+                </div>
+                <div class="row g-2 mb-3">
+                  <div class="col-6">
+                    <label class="lp-label">AdGuard Admin User</label>
+                    <input type="text" id="agAdminUser" class="form-control lp-input" value="${LP.escHtml(cfg.adminUser || '')}" placeholder="admin">
+                  </div>
+                  <div class="col-6">
+                    <label class="lp-label">AdGuard Password ${cfg.hasAdminPassword ? '(Saved)' : ''}</label>
+                    <input type="password" id="agAdminPass" class="form-control lp-input" placeholder="${cfg.hasAdminPassword ? 'Leave blank to keep' : 'Password'}">
+                  </div>
+                </div>
+                <div class="d-flex gap-2 flex-wrap">
+                  <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="agSaveCredsBtn">
+                    <i class="bi bi-save me-1"></i> Save Settings
+                  </button>
+                  <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="agDeployBtn">
+                    <i class="bi bi-rocket-takeoff me-1"></i> Deploy with Persistent Volumes
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="col-12 col-lg-6">
+              <div class="p-3 rounded h-100" style="background:rgba(0,0,0,0.18);border:1px solid var(--glass-border);">
+                <h6 style="font-size:13px;font-weight:600;margin-bottom:8px;">Upstream DNS Resolvers (Live Sync)</h6>
+                <textarea id="agUpstreamInput" class="form-control lp-input font-mono mb-2" rows="5" style="font-size:12px;">${LP.escHtml(upstreams)}</textarea>
+                <div class="d-flex justify-content-between align-items-center">
+                  <small class="text-muted">One DNS resolver per line (UDP/DoH/DoT)</small>
+                  <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="agSaveDnsBtn">
+                    <i class="bi bi-check2-circle me-1"></i> Apply Upstream DNS
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>`;
+
+        document.getElementById('agToggleProtBtn')?.addEventListener('click', () => {
+          callOp('toggle_protection', { enabled: !protOn });
+        });
+        document.getElementById('agResetStatsBtn')?.addEventListener('click', () => callOp('reset_stats', {}));
+        document.getElementById('agSaveCredsBtn')?.addEventListener('click', () => {
+          saveConfigPayload({
+            webPort: Number(document.getElementById('agWebPort').value || 3000),
+            httpPort: Number(document.getElementById('agHttpPort').value || 8085),
+            dnsPort: Number(document.getElementById('agDnsPort').value || 53),
+            adminUser: document.getElementById('agAdminUser').value.trim(),
+            adminPassword: document.getElementById('agAdminPass').value,
+          });
+        });
+        document.getElementById('agDeployBtn')?.addEventListener('click', () => {
+          callOp('deploy_configured', {
+            webPort: Number(document.getElementById('agWebPort').value || 3000),
+            httpPort: Number(document.getElementById('agHttpPort').value || 8085),
+            dnsPort: Number(document.getElementById('agDnsPort').value || 53),
+          });
+        });
+        document.getElementById('agSaveDnsBtn')?.addEventListener('click', () => {
+          const upstreams = document.getElementById('agUpstreamInput').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+          callOp('update_upstream_dns', { upstreams });
+        });
+        return;
+      }
+
+      if (mode === 'docker_app') {
+        const dk = d.docker || {};
+        box.innerHTML = `
+          <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <div>
+              <h5 style="font-size:15px;font-weight:700;margin:0;">Container Configuration (${LP.escHtml(d.container || pluginId)})</h5>
+              <small class="text-muted">Persistent Data Directory: <code>${LP.escHtml(d.dataDir || '')}</code> · Status: <strong>${LP.escHtml(dk.status || 'not created')}</strong></small>
+            </div>
+          </div>
+          <div class="row g-3">
+            <div class="col-12 col-md-4">
+              <label class="lp-label">Host Port Mapping</label>
+              <input type="number" id="dkHostPort" class="form-control lp-input" value="${d.defaultPort || 8080}">
+            </div>
+            <div class="col-12 col-md-8">
+              <label class="lp-label">Environment Variables (KEY=VALUE, one per line)</label>
+              <textarea id="dkEnvVars" class="form-control lp-input font-mono" rows="5" style="font-size:12px;" placeholder="MINIO_ROOT_USER=admin&#10;MINIO_ROOT_PASSWORD=StrongPassword123">${LP.escHtml(d.envVars || '')}</textarea>
+            </div>
+          </div>
+          <div class="d-flex gap-2 mt-3">
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="dkSaveBtn"><i class="bi bi-save me-1"></i> Save Settings</button>
+            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="dkDeployBtn"><i class="bi bi-rocket-takeoff me-1"></i> Deploy / Recreate Container</button>
+          </div>`;
+        document.getElementById('dkSaveBtn')?.addEventListener('click', () => {
+          saveConfigPayload({
+            port: Number(document.getElementById('dkHostPort').value || 8080),
+            envVars: document.getElementById('dkEnvVars').value,
+          });
+        });
+        document.getElementById('dkDeployBtn')?.addEventListener('click', () => {
+          callOp('deploy_configured', {
+            port: Number(document.getElementById('dkHostPort').value || 8080),
+            envVars: document.getElementById('dkEnvVars').value,
+          });
+        });
+        return;
+      }
+
+      if (mode === 'fail2ban') {
+        const jails = LP.asArray(d.jails);
+        box.innerHTML = `
+          <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <h5 style="font-size:15px;font-weight:700;margin:0;"><i class="bi bi-shield-lock text-danger me-1"></i> Fail2ban Jails &amp; IP Ban Control</h5>
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="f2bReloadBtn"><i class="bi bi-arrow-repeat me-1"></i> Reload Fail2ban</button>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-12 col-md-4"><input type="text" id="f2bJailInput" class="form-control lp-input" value="sshd" placeholder="Jail (e.g. sshd)"></div>
+            <div class="col-12 col-md-5"><input type="text" id="f2bIpInput" class="form-control lp-input" placeholder="IP Address to ban/unban"></div>
+            <div class="col-12 col-md-3 d-flex gap-2">
+              <button type="button" class="btn-lp btn-lp-primary btn-lp-sm flex-grow-1" id="f2bBanBtn">Ban IP</button>
+              <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm flex-grow-1" id="f2bUnbanBtn">Unban</button>
+            </div>
+          </div>
+          <div class="row g-2">
+            ${jails.length === 0 ? '<div class="col-12 text-muted small">No active Fail2ban jails detected.</div>' : jails.map(j => `
+              <div class="col-12 col-md-6">
+                <div class="p-3 rounded" style="background:rgba(0,0,0,0.2);border:1px solid var(--glass-border);">
+                  <div class="d-flex justify-content-between mb-2">
+                    <strong>${LP.escHtml(j.jail)}</strong>
+                    <span class="lp-badge lp-badge-danger">${j.currentlyBanned || 0} banned (${j.totalBanned || 0} total)</span>
+                  </div>
+                  <div class="d-flex flex-wrap gap-1">
+                    ${LP.asArray(j.bannedIps).length === 0 ? '<span class="text-muted small">No IPs currently banned</span>' : LP.asArray(j.bannedIps).map(ip => `
+                      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm f2b-unban-chip" data-jail="${LP.escHtml(j.jail)}" data-ip="${LP.escHtml(ip)}" style="font-size:11px;">
+                        ${LP.escHtml(ip)} <i class="bi bi-x text-danger ms-1"></i>
+                      </button>`).join('')}
+                  </div>
+                </div>
+              </div>`).join('')}
+          </div>`;
+        document.getElementById('f2bReloadBtn')?.addEventListener('click', () => callOp('reload', {}));
+        document.getElementById('f2bBanBtn')?.addEventListener('click', () => callOp('ban_ip', { jail: document.getElementById('f2bJailInput').value, ip: document.getElementById('f2bIpInput').value }));
+        document.getElementById('f2bUnbanBtn')?.addEventListener('click', () => callOp('unban_ip', { jail: document.getElementById('f2bJailInput').value, ip: document.getElementById('f2bIpInput').value }));
+        box.querySelectorAll('.f2b-unban-chip').forEach(btn => {
+          btn.addEventListener('click', () => callOp('unban_ip', { jail: btn.dataset.jail, ip: btn.dataset.ip }));
+        });
+        return;
+      }
+
+      if (mode === 'wireguard') {
+        box.innerHTML = `
+          <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <h5 style="font-size:15px;font-weight:700;margin:0;"><i class="bi bi-shield-shaded text-danger me-1"></i> WireGuard VPN Peers &amp; Keys</h5>
+            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="wgGenKeysBtn"><i class="bi bi-key me-1"></i> Generate Keypair</button>
+          </div>
+          <div id="wgKeyResult" class="mb-3 d-none p-2 rounded font-mono" style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.25);font-size:11.5px;"></div>
+          <div class="row g-2 mb-3">
+            <div class="col-12 col-md-5"><input type="text" id="wgPeerPub" class="form-control lp-input font-mono" placeholder="Peer PublicKey"></div>
+            <div class="col-12 col-md-3"><input type="text" id="wgPeerIps" class="form-control lp-input font-mono" value="10.0.0.2/32" placeholder="AllowedIPs"></div>
+            <div class="col-12 col-md-2"><input type="text" id="wgPeerEp" class="form-control lp-input font-mono" placeholder="Endpoint (opt)"></div>
+            <div class="col-12 col-md-2"><button type="button" class="btn-lp btn-lp-primary btn-lp-sm w-100" id="wgAddPeerBtn">Add Peer</button></div>
+          </div>
+          <pre style="background:rgba(0,0,0,0.28);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;max-height:240px;overflow:auto;">${LP.escHtml((d.show || '').trim() || 'WireGuard interface inactive or wg not installed.')}</pre>`;
+        document.getElementById('wgGenKeysBtn')?.addEventListener('click', async () => {
+          const r = await LP.post(`/plugins/${encodeURIComponent(pluginId)}/op`, { op: 'gen_keys', params: {} });
+          if (r?.success && r.data) {
+            const el = document.getElementById('wgKeyResult');
+            el.classList.remove('d-none');
+            el.innerHTML = `<div><strong>PrivateKey:</strong> ${LP.escHtml(r.data.privateKey)}</div><div><strong>PublicKey:</strong> ${LP.escHtml(r.data.publicKey)}</div>`;
+          } else LP.toast(r?.message || 'Failed generating keys', 'error');
+        });
+        document.getElementById('wgAddPeerBtn')?.addEventListener('click', () => {
+          callOp('add_peer', {
+            publicKey: document.getElementById('wgPeerPub').value,
+            allowedIps: document.getElementById('wgPeerIps').value,
+            endpoint: document.getElementById('wgPeerEp').value,
+          });
+        });
+        return;
+      }
+
+      if (mode === 'php') {
+        const exts = LP.asArray(d.extensions);
+        box.innerHTML = `
+          <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <div>
+              <h5 style="font-size:15px;font-weight:700;margin:0;"><i class="bi bi-filetype-php text-info me-1"></i> PHP &amp; Extensions Manager</h5>
+              <small class="text-muted">${LP.escHtml(d.version || 'PHP not detected')}</small>
+            </div>
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="phpRestartFpmBtn"><i class="bi bi-arrow-repeat me-1"></i> Restart PHP-FPM</button>
+          </div>
+          <div class="d-flex gap-2 mb-3">
+            <input type="text" id="phpExtInput" class="form-control lp-input" style="max-width:260px;" placeholder="Extension (e.g. intl, imagick, gd)">
+            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="phpInstallExtBtn">Install Extension</button>
+          </div>
+          <div class="d-flex flex-wrap gap-1">
+            ${exts.map(e => `<span class="lp-badge lp-badge-ghost font-mono">${LP.escHtml(e)}</span>`).join('') || '<span class="text-muted small">No extensions listed.</span>'}
+          </div>`;
+        document.getElementById('phpInstallExtBtn')?.addEventListener('click', () => callOp('install_ext', { extension: document.getElementById('phpExtInput').value }));
+        document.getElementById('phpRestartFpmBtn')?.addEventListener('click', () => callOp('restart_fpm', {}));
+        return;
+      }
+
+      if (mode === 'pm2') {
+        const procs = LP.asArray(d.processes);
+        box.innerHTML = `
+          <h5 style="font-size:15px;font-weight:700;margin-bottom:12px;"><i class="bi bi-activity text-success me-1"></i> PM2 Process Manager</h5>
+          <div class="row g-2 mb-3">
+            <div class="col-12 col-md-5"><input type="text" id="pm2Script" class="form-control lp-input" placeholder="/var/www/app/server.js"></div>
+            <div class="col-12 col-md-4"><input type="text" id="pm2Name" class="form-control lp-input" placeholder="App Name"></div>
+            <div class="col-12 col-md-3"><button type="button" class="btn-lp btn-lp-primary btn-lp-sm w-100" id="pm2StartBtn">Start Process</button></div>
+          </div>
+          <div class="table-responsive">
+            <table class="lp-table" style="font-size:12px;">
+              <thead><tr><th>Name</th><th>PID</th><th>Status</th><th>CPU</th><th>Mem</th><th>Actions</th></tr></thead>
+              <tbody>
+                ${procs.length === 0 ? '<tr><td colspan="6" class="text-center text-muted py-3">No PM2 processes running.</td></tr>' : procs.map(p => `
+                  <tr>
+                    <td><strong>${LP.escHtml(p.name)}</strong></td>
+                    <td class="font-mono">${p.pid || '-'}</td>
+                    <td>${badgeForStatus(p.status)}</td>
+                    <td>${p.cpu || 0}%</td>
+                    <td>${p.memoryMb || 0} MB</td>
+                    <td>
+                      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm pm2-op" data-op="restart_app" data-name="${LP.escHtml(p.name)}">Restart</button>
+                      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-warning pm2-op" data-op="stop_app" data-name="${LP.escHtml(p.name)}">Stop</button>
+                      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-danger pm2-op" data-op="delete_app" data-name="${LP.escHtml(p.name)}">Delete</button>
+                    </td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>`;
+        document.getElementById('pm2StartBtn')?.addEventListener('click', () => callOp('start_app', { script: document.getElementById('pm2Script').value, name: document.getElementById('pm2Name').value }));
+        box.querySelectorAll('.pm2-op').forEach(b => b.addEventListener('click', () => callOp(b.dataset.op, { name: b.dataset.name })));
+        return;
+      }
+
+      if (mode === 'lvm') {
+        box.innerHTML = `
+          <h5 style="font-size:15px;font-weight:700;margin-bottom:12px;"><i class="bi bi-hdd-stack text-primary me-1"></i> LVM &amp; Block Storage</h5>
+          <div class="row g-2 mb-3">
+            <div class="col-12 col-md-5"><input type="text" id="lvmLvPath" class="form-control lp-input font-mono" placeholder="/dev/vg0/lv_root"></div>
+            <div class="col-12 col-md-3"><input type="number" id="lvmAddGb" class="form-control lp-input" placeholder="+GB (e.g. 10)"></div>
+            <div class="col-12 col-md-4"><button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="lvmExtendBtn">Extend LV + Resize FS</button></div>
+          </div>
+          <pre style="background:rgba(0,0,0,0.28);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;max-height:280px;overflow:auto;">LVs:\n${LP.escHtml(d.lvs || 'None')}\n\nVGs:\n${LP.escHtml(d.vgs || 'None')}\n\nBlock Devices:\n${LP.escHtml(d.lsblk || '')}</pre>`;
+        document.getElementById('lvmExtendBtn')?.addEventListener('click', () => callOp('extend_lv', { lvPath: document.getElementById('lvmLvPath').value, addGb: Number(document.getElementById('lvmAddGb').value) }));
+        return;
+      }
+
+      if (mode === 'rclone') {
+        const remotes = LP.asArray(d.remotes);
+        box.innerHTML = `
+          <h5 style="font-size:15px;font-weight:700;margin-bottom:12px;"><i class="bi bi-cloud-upload text-info me-1"></i> Rclone Remotes &amp; Cloud Sync</h5>
+          <div class="mb-3 d-flex flex-wrap gap-2">
+            ${remotes.length === 0 ? '<span class="text-muted small">No remotes configured yet. Add remotes in Configuration &rarr; rclone.conf.</span>' : remotes.map(r => `<span class="lp-badge lp-badge-primary font-mono">${LP.escHtml(r)}</span>`).join('')}
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-12 col-md-4"><input type="text" id="rcSrc" class="form-control lp-input font-mono" placeholder="Source (e.g. /var/backups)"></div>
+            <div class="col-12 col-md-4"><input type="text" id="rcDst" class="form-control lp-input font-mono" placeholder="Destination (e.g. gdrive:backups)"></div>
+            <div class="col-12 col-md-4 d-flex gap-2">
+              <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="rcSyncBtn">Sync Now</button>
+              <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="rcListBtn">Browse Dst</button>
+            </div>
+          </div>
+          <pre id="rcBrowseOut" class="d-none" style="background:rgba(0,0,0,0.28);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;max-height:220px;overflow:auto;"></pre>`;
+        document.getElementById('rcSyncBtn')?.addEventListener('click', () => callOp('sync_now', { source: document.getElementById('rcSrc').value, destination: document.getElementById('rcDst').value }));
+        document.getElementById('rcListBtn')?.addEventListener('click', async () => {
+          const r = await LP.post(`/plugins/${encodeURIComponent(pluginId)}/op`, { op: 'list_path', params: { remote: document.getElementById('rcDst').value } });
+          if (r?.success) {
+            const el = document.getElementById('rcBrowseOut');
+            el.classList.remove('d-none');
+            el.textContent = JSON.stringify(r.data?.items || [], null, 2);
+          } else LP.toast(r?.message || 'Browse failed', 'error');
+        });
+        return;
+      }
+
+      if (mode === 'git_deployer') {
+        const repos = LP.asArray(d.repos);
+        box.innerHTML = `
+          <h5 style="font-size:15px;font-weight:700;margin-bottom:12px;"><i class="bi bi-git text-warning me-1"></i> Git Auto-Deploy Repositories</h5>
+          <div class="row g-2 mb-3">
+            <div class="col-12 col-md-3"><input type="text" id="gitName" class="form-control lp-input" placeholder="App Name"></div>
+            <div class="col-12 col-md-5"><input type="text" id="gitPath" class="form-control lp-input font-mono" placeholder="/var/www/myapp"></div>
+            <div class="col-12 col-md-2"><input type="text" id="gitBranch" class="form-control lp-input font-mono" value="main"></div>
+            <div class="col-12 col-md-2"><button type="button" class="btn-lp btn-lp-primary btn-lp-sm w-100" id="gitAddBtn">Add Repo</button></div>
+          </div>
+          <div class="table-responsive">
+            <table class="lp-table" style="font-size:12px;">
+              <thead><tr><th>Name</th><th>Path</th><th>Branch</th><th>Last Commit</th><th>Action</th></tr></thead>
+              <tbody>
+                ${repos.length === 0 ? '<tr><td colspan="5" class="text-center text-muted py-3">No repositories tracked yet.</td></tr>' : repos.map(r => `
+                  <tr>
+                    <td><strong>${LP.escHtml(r.name)}</strong></td>
+                    <td class="font-mono">${LP.escHtml(r.path)}</td>
+                    <td class="font-mono">${LP.escHtml(r.currentBranch || r.branch)}</td>
+                    <td class="text-muted">${LP.escHtml(r.lastCommit || '-')}</td>
+                    <td>
+                      <button type="button" class="btn-lp btn-lp-primary btn-lp-sm git-pull" data-path="${LP.escHtml(r.path)}" data-branch="${LP.escHtml(r.branch || 'main')}">Pull</button>
+                      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-danger git-del" data-path="${LP.escHtml(r.path)}">Delete</button>
+                    </td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>`;
+        document.getElementById('gitAddBtn')?.addEventListener('click', () => callOp('add_repo', { name: document.getElementById('gitName').value, path: document.getElementById('gitPath').value, branch: document.getElementById('gitBranch').value }));
+        box.querySelectorAll('.git-pull').forEach(b => b.addEventListener('click', () => callOp('deploy_repo', { path: b.dataset.path, branch: b.dataset.branch })));
+        box.querySelectorAll('.git-del').forEach(b => b.addEventListener('click', () => callOp('delete_repo', { path: b.dataset.path })));
+        return;
+      }
+
+      if (mode === 'log_analyzer') {
+        box.innerHTML = `
+          <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <h5 style="font-size:15px;font-weight:700;margin:0;"><i class="bi bi-file-text text-info me-1"></i> System Journal Log Analyzer</h5>
+            <div class="d-flex gap-2">
+              <span class="lp-badge lp-badge-danger">${d.errorCount || 0} errors</span>
+              <span class="lp-badge lp-badge-warning">${d.warnCount || 0} warnings</span>
+            </div>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-12 col-md-4"><input type="text" id="laUnit" class="form-control lp-input font-mono" placeholder="Unit (e.g. nginx, ssh)"></div>
+            <div class="col-12 col-md-4"><input type="text" id="laGrep" class="form-control lp-input" placeholder="Filter keyword"></div>
+            <div class="col-12 col-md-2"><input type="number" id="laLines" class="form-control lp-input" value="150"></div>
+            <div class="col-12 col-md-2"><button type="button" class="btn-lp btn-lp-primary btn-lp-sm w-100" id="laQueryBtn">Filter</button></div>
+          </div>
+          <pre id="laLogsOut" style="background:rgba(0,0,0,0.3);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;max-height:300px;overflow:auto;">${LP.escHtml(d.logs || '')}</pre>`;
+        document.getElementById('laQueryBtn')?.addEventListener('click', async () => {
+          const r = await LP.post(`/plugins/${encodeURIComponent(pluginId)}/op`, {
+            op: 'query_logs',
+            params: { unit: document.getElementById('laUnit').value, grep: document.getElementById('laGrep').value, lines: Number(document.getElementById('laLines').value || 150) }
+          });
+          if (r?.success) document.getElementById('laLogsOut').textContent = r.data?.logs || '';
+        });
+        return;
+      }
+
+      if (mode === 'openclaw') {
+        box.innerHTML = `
+          <h5 style="font-size:15px;font-weight:700;margin-bottom:12px;"><i class="bi bi-robot text-info me-1"></i> OpenClaw AI Gateway</h5>
+          <div class="row g-2 mb-3">
+            <div class="col-12 col-md-8"><input type="url" id="ocUrl" class="form-control lp-input" value="${LP.escHtml(d.gatewayUrl || 'http://127.0.0.1:18789')}"></div>
+            <div class="col-12 col-md-4 d-flex gap-2">
+              <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="ocSaveBtn">Save URL</button>
+              <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="ocTestBtn">Test Connection</button>
+            </div>
+          </div>
+          <div class="small text-muted">Status: <strong style="color:${d.reachable ? '#10b981' : '#f59e0b'};">${d.reachable ? 'Reachable' : 'Unreachable'}</strong></div>`;
+        document.getElementById('ocSaveBtn')?.addEventListener('click', () => saveConfigPayload({ gatewayUrl: document.getElementById('ocUrl').value.trim() }));
+        document.getElementById('ocTestBtn')?.addEventListener('click', () => callOp('test_gateway', { gatewayUrl: document.getElementById('ocUrl').value.trim() }));
+        return;
+      }
+
+      if (mode === 'native' && d.nativeRoute) {
+        box.innerHTML = `
+          <div class="text-center py-4">
+            <i class="bi bi-window-sidebar text-primary" style="font-size:40px;display:block;margin-bottom:10px;"></i>
+            <h5 style="font-weight:700;">Full Native Module Workspace Available</h5>
+            <p class="text-muted small mb-3">This module includes a dedicated full-screen management console at <code>${LP.escHtml(d.nativeRoute)}</code>.</p>
+            <a href="${LP.escHtml(d.nativeRoute)}" class="btn-lp btn-lp-primary" style="text-decoration:none;">
+              <i class="bi bi-box-arrow-in-right me-1"></i> Open ${LP.escHtml(currentPlugin?.name || pluginId)} Console
+            </a>
+          </div>`;
+        return;
+      }
+
+      box.innerHTML = `<div class="text-muted small">Use the Configuration &amp; File or Service Control tabs to manage this plugin.</div>`;
+    }
+
+    async function loadWorkspace() {
+      try {
+        const res = await LP.get(`/plugins/${encodeURIComponent(pluginId)}/workspace`);
+        if (res?.success && res.data) renderWorkspace(res.data);
+      } catch (err) {
+        const box = document.getElementById('plWorkspaceContainer');
+        if (box) box.innerHTML = `<div class="text-danger small">Failed loading workspace: ${LP.escHtml(err?.message || '')}</div>`;
+      }
     }
 
     async function loadDetail() {
@@ -185,7 +728,8 @@
           proxyBtn.href = p.proxyUrl;
           proxyBtn.classList.remove('d-none');
         } else if (p.defaultPort && p.runtimeStatus === 'running') {
-          proxyBtn.href = `${window.location.protocol}//${window.location.hostname}:${p.defaultPort}`;
+          const uiPort = currentWorkspace?.data?.webPort || p.defaultPort;
+          proxyBtn.href = `${window.location.protocol}//${window.location.hostname}:${uiPort}`;
           proxyBtn.classList.remove('d-none');
         } else {
           proxyBtn.classList.add('d-none');
@@ -206,6 +750,11 @@
       }
     }
 
+    async function loadAll() {
+      await loadWorkspace();
+      await loadDetail();
+    }
+
     async function runAction(action) {
       const portVal = Number(document.getElementById('plPortInput')?.value || 0);
       const body = { action };
@@ -216,14 +765,12 @@
           if (res.data?.processId && LP.ProcessModal) {
             LP.ProcessModal.open(res.data.processId, {
               title: `${currentPlugin?.name || pluginId} (${action})`,
-              onComplete: () => loadDetail()
+              onComplete: () => loadAll()
             });
           } else {
             LP.toast(res.message || `Action ${action} completed`, 'success');
-            if (res.data?.output) {
-              document.getElementById('plLogsOutput').textContent = res.data.output;
-            }
-            await loadDetail();
+            if (res.data?.output) document.getElementById('plLogsOutput').textContent = res.data.output;
+            await loadAll();
           }
         } else {
           LP.toast(res?.message || `Action ${action} failed`, 'error');
@@ -239,7 +786,7 @@
         const res = await LP.post('/plugins/proxy', { id: pluginId, proxyUrl });
         if (res?.success) {
           LP.toast(res.message || 'Proxy saved', 'success');
-          await loadDetail();
+          await loadAll();
         } else {
           LP.toast(res?.message || 'Failed saving proxy', 'error');
         }
@@ -276,7 +823,10 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
-      document.getElementById('btnRefreshPlugin')?.addEventListener('click', loadDetail);
+      document.querySelectorAll('.pl-detail-tab').forEach(btn => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+      document.getElementById('btnRefreshPlugin')?.addEventListener('click', loadAll);
       document.getElementById('btnDeployPlugin')?.addEventListener('click', () => runAction('deploy'));
       document.getElementById('btnStartPlugin')?.addEventListener('click', () => runAction('start'));
       document.getElementById('btnRestartPlugin')?.addEventListener('click', () => runAction('restart'));
@@ -284,13 +834,19 @@
       document.getElementById('btnFetchLogs')?.addEventListener('click', () => runAction('logs'));
       document.getElementById('btnSaveProxy')?.addEventListener('click', saveProxy);
       document.getElementById('btnUninstallPlugin')?.addEventListener('click', uninstallPlugin);
+      document.getElementById('btnSaveConfigOnly')?.addEventListener('click', () => {
+        saveConfigPayload({}, document.getElementById('plConfigFileEditor').value, false);
+      });
+      document.getElementById('btnSaveConfigReload')?.addEventListener('click', () => {
+        saveConfigPayload({}, document.getElementById('plConfigFileEditor').value, true);
+      });
       document.getElementById('plAutoUpdateSwitch')?.addEventListener('change', (e) => {
         toggleAutoUpdate(e.target.checked);
       });
-      loadDetail();
+      loadAll();
     });
 
-    return { loadDetail };
+    return { loadDetail, loadWorkspace };
   })();
 </script>
 {% endblock %}

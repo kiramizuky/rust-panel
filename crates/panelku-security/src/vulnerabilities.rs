@@ -36,6 +36,147 @@ async fn check_nginx_server_tokens_off() -> bool {
     false
 }
 
+fn enrich_finding(mut f: Value) -> Value {
+    let id = f["id"].as_str().unwrap_or("").to_string();
+    let remediable = f["remediable"].as_bool().unwrap_or(false);
+    let remediation = f["remediation"].as_str().unwrap_or("").to_string();
+
+    let (category, impact, manual_steps, auto_fix_cmd, auto_fix_safe) = match id.as_str() {
+        "nginx_server_tokens" => (
+            "web",
+            "Server header exposes exact Nginx & OS build versions to attackers.",
+            "sudo sed -i '/http {/a \\    server_tokens off;' /etc/nginx/nginx.conf\nsudo nginx -t && sudo systemctl reload nginx",
+            Some("sed -i '/http {/a \\    server_tokens off;' /etc/nginx/nginx.conf && nginx -t && systemctl reload nginx"),
+            true,
+        ),
+        "ssh_disable_root" => (
+            "ssh",
+            "Direct root login over SSH allows brute-force targeting the superuser account.",
+            "sudo sed -i 's/^#\\?PermitRootLogin.*/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config\nsudo sshd -t && sudo systemctl reload ssh || sudo systemctl reload sshd",
+            Some("sed -i 's/^PermitRootLogin.*/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config && sshd -t && systemctl reload ssh"),
+            false,
+        ),
+        "ssh_password_auth" => (
+            "ssh",
+            "Password-based SSH logins are vulnerable to dictionary and credential-stuffing attacks.",
+            "# Ensure your SSH public key is installed in ~/.ssh/authorized_keys first!\nsudo sed -i 's/^#\\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config\nsudo sshd -t && sudo systemctl reload ssh || sudo systemctl reload sshd",
+            Some("sed -i 's/^PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config && sshd -t && systemctl reload ssh"),
+            false,
+        ),
+        "enable_firewall" => (
+            "network",
+            "Without an active host firewall, all listening TCP/UDP services are exposed to the network.",
+            "sudo ufw allow 22/tcp\nsudo ufw allow 54321/tcp\nsudo ufw --force enable\nsudo ufw status verbose",
+            Some("ufw allow 22/tcp && ufw --force enable"),
+            false,
+        ),
+        "fail2ban_inactive" => (
+            "security",
+            "Repeated failed authentication attempts on SSH and web endpoints are not automatically banned.",
+            "sudo apt-get install -y fail2ban || sudo dnf install -y fail2ban\nsudo systemctl enable --now fail2ban\nsudo fail2ban-client status",
+            Some("systemctl enable --now fail2ban"),
+            true,
+        ),
+        "kernel_suid_dumpable" => (
+            "kernel",
+            "SetUID binaries may write core dumps containing sensitive in-memory secrets or credentials.",
+            "sudo sysctl -w fs.suid_dumpable=0\necho 'fs.suid_dumpable = 0' | sudo tee -a /etc/sysctl.d/99-hardening.conf",
+            Some("sysctl -w fs.suid_dumpable=0"),
+            true,
+        ),
+        "malware_detected_clamav" => (
+            "malware",
+            "ClamAV flagged active malware signatures on disk that may lead to full host compromise.",
+            "sudo clamscan -r --infected /tmp /dev/shm /var/www\n# Quarantine or remove confirmed malicious files after verifying hashes",
+            None,
+            false,
+        ),
+        "suspicious_tmp_executables" => (
+            "malware",
+            "World-writable directories (/tmp, /dev/shm) are commonly used to stage unauthorized binaries.",
+            "find /tmp /dev/shm -maxdepth 2 -type f -executable -ls\n# Inspect file type (`file <path>`) and remove unauthorized binaries",
+            None,
+            false,
+        ),
+        "kernel_syncookies" => (
+            "kernel",
+            "TCP stack is less resilient against SYN flood denial-of-service attacks.",
+            "sudo sysctl -w net.ipv4.tcp_syncookies=1\necho 'net.ipv4.tcp_syncookies = 1' | sudo tee -a /etc/sysctl.d/99-hardening.conf",
+            Some("sysctl -w net.ipv4.tcp_syncookies=1"),
+            true,
+        ),
+        "kernel_aslr" => (
+            "kernel",
+            "Disabled or partial ASLR makes memory-corruption exploits significantly more reliable.",
+            "sudo sysctl -w kernel.randomize_va_space=2\necho 'kernel.randomize_va_space = 2' | sudo tee -a /etc/sysctl.d/99-hardening.conf",
+            Some("sysctl -w kernel.randomize_va_space=2"),
+            true,
+        ),
+        "auto_updates_disabled" => (
+            "packages",
+            "Critical security patches may remain unapplied until manually triggered.",
+            "sudo apt-get install -y unattended-upgrades\nsudo dpkg-reconfigure -f noninteractive unattended-upgrades",
+            Some("printf 'APT::Periodic::Update-Package-Lists \"1\";\\nAPT::Periodic::Unattended-Upgrade \"1\";\\n' > /etc/apt/apt.conf.d/20auto-upgrades"),
+            true,
+        ),
+        "os_packages_outdated" => (
+            "packages",
+            "Outdated system packages may contain known CVEs.",
+            "sudo apt-get update && sudo apt-get upgrade -y  # or dnf upgrade -y / pacman -Syu",
+            Some("DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y"),
+            true,
+        ),
+        other if other.starts_with("exposed_port_") => (
+            "network",
+            "Database or internal cache port bound to 0.0.0.0 / :: is reachable from untrusted networks.",
+            "",
+            None,
+            false,
+        ),
+        _ => (
+            "security",
+            "Potential security misconfiguration or exposure detected.",
+            "",
+            None,
+            false,
+        ),
+    };
+
+    if let Some(obj) = f.as_object_mut() {
+        if obj.get("category").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+            obj.insert("category".into(), json!(category));
+        }
+        if obj.get("impact").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+            obj.insert("impact".into(), json!(impact));
+        }
+        if obj.get("status").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+            obj.insert("status".into(), json!("open"));
+        }
+        if obj.get("manual_steps").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+            let steps = if !manual_steps.is_empty() {
+                manual_steps.to_string()
+            } else if id.starts_with("exposed_port_") {
+                let port = id.trim_start_matches("exposed_port_");
+                format!(
+                    "# Verify service bind-address (prefer 127.0.0.1) and deny public traffic:\nsudo ss -tulnp | grep ':{port}'\nsudo ufw deny {port}/tcp && sudo ufw reload"
+                )
+            } else if !remediation.is_empty() {
+                format!("# {remediation}")
+            } else {
+                "# Inspect the affected service configuration and restrict access".to_string()
+            };
+            obj.insert("manual_steps".into(), json!(steps));
+        }
+        if remediable && obj.get("auto_fix_command").is_none() {
+            if let Some(cmd) = auto_fix_cmd {
+                obj.insert("auto_fix_command".into(), json!(cmd));
+                obj.insert("auto_fix_safe".into(), json!(auto_fix_safe));
+            }
+        }
+    }
+    f
+}
+
 pub async fn run_scan(
     user: AuthUser,
     State(ctx): State<SecurityCtx>,
@@ -277,6 +418,7 @@ pub async fn run_scan(
         }));
     }
 
+    let findings: Vec<Value> = findings.into_iter().map(enrich_finding).collect();
     let final_score = score.max(0);
     let summary = json!({
         "totalFindings": findings.len(),
@@ -428,7 +570,11 @@ pub async fn get_findings(
     let (score, mut findings) = match row {
         Some((s, f_str)) => (
             s,
-            serde_json::from_str::<Vec<Value>>(&f_str).unwrap_or_default(),
+            serde_json::from_str::<Vec<Value>>(&f_str)
+                .unwrap_or_default()
+                .into_iter()
+                .map(enrich_finding)
+                .collect(),
         ),
         None => (100, Vec::new()),
     };

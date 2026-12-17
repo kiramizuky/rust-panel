@@ -403,17 +403,21 @@ const VulnerabilitiesPage = {
         ` : ''}
 
         <!-- Manual Remediation Command Box -->
+        ${(() => {
+          const manualSteps = f.manual_steps || f.remediation || f.auto_fix_command || '# Inspect affected component and apply security configuration.';
+          return `
         <div style="margin-bottom: 14px;">
           <div class="d-flex justify-content-between align-items-center mb-1">
             <span style="font-size: 11px; text-transform: uppercase; font-weight: 600; color: var(--text-muted); letter-spacing: 0.5px;">
               <i class="bi bi-terminal me-1"></i>Manual Remediation Steps (Terminal)
             </span>
-            <button class="btn-lp btn-lp-sm btn-lp-ghost btn-copy-command d-flex align-items-center gap-1" data-cmd="${this.escapeHtml(f.manual_steps)}" style="font-size: 11px; padding: 2px 8px;">
+            <button class="btn-lp btn-lp-sm btn-lp-ghost btn-copy-command d-flex align-items-center gap-1" data-cmd="${this.escapeHtml(manualSteps)}" style="font-size: 11px; padding: 2px 8px;">
               <i class="bi bi-clipboard"></i> Copy Command
             </button>
           </div>
-          <pre class="code-pre-block">${this.escapeHtml(f.manual_steps)}</pre>
-        </div>
+          <pre class="code-pre-block">${this.escapeHtml(manualSteps)}</pre>
+        </div>`;
+        })()}
 
         <!-- Action Bar -->
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 pt-2" style="border-top: 1px solid rgba(255, 255, 255, 0.06);">

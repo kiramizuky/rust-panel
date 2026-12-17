@@ -9,7 +9,7 @@ use sqlx::SqlitePool;
 
 use panelku_core::{ProcessRunner, ResourceLocks, SecretVault};
 
-use crate::{advanced, alerts, loader, modules_extra, notifications, plugins, settings};
+use crate::{advanced, alerts, loader, modules_extra, notifications, plugin_ops, plugins, settings};
 
 #[derive(Clone)]
 pub struct PluginsCtx {
@@ -47,6 +47,9 @@ where
         )
         .route("/api/plugins/auto-update", post(plugins::set_auto_update))
         .route("/api/plugins/{id}/detail", get(plugins::get_plugin_detail))
+        .route("/api/plugins/{id}/workspace", get(plugin_ops::get_plugin_workspace))
+        .route("/api/plugins/{id}/config", post(plugin_ops::save_plugin_config))
+        .route("/api/plugins/{id}/op", post(plugin_ops::run_plugin_op))
         .route("/api/plugins/{id}/action", post(plugins::plugin_action))
         .route("/api/plugins/{id}/toggle", post(loader::toggle_plugin))
         .route(
