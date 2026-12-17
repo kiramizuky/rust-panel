@@ -5,11 +5,27 @@ use panelku_core::AppError;
 use serde_json::json;
 use sysinfo::{Disks, Networks, System};
 
+static MONITOR_NET_PREV: std::sync::OnceLock<
+    std::sync::Mutex<(std::time::Instant, std::collections::HashMap<String, (u64, u64)>)>,
+> = std::sync::OnceLock::new();
+
 pub async fn get_stats(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("monitor", "read")?;
     let data = tokio::task::spawn_blocking(|| {
         let mut sys = System::new_all();
-        sys.refresh_all();
+        let mut nets = Networks::new_with_refreshed_list();
+        let has_prev = MONITOR_NET_PREV
+            .get()
+            .and_then(|m| m.lock().ok())
+            .map(|g| !g.1.is_empty() && g.0.elapsed().as_secs_f64() < 60.0)
+            .unwrap_or(false);
+
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        sys.refresh_cpu_all();
+        sys.refresh_memory();
+        if !has_prev {
+            nets.refresh(true);
+        }
 
         let total_mem = sys.total_memory();
         let used_mem = sys.used_memory();
@@ -43,16 +59,51 @@ pub async fn get_stats(user: AuthUser) -> Result<impl IntoResponse, AppError> {
             })
             .collect();
 
-        let nets = Networks::new_with_refreshed_list();
+        let now = std::time::Instant::now();
+        let mut cur_map = std::collections::HashMap::new();
+        let lock = MONITOR_NET_PREV.get_or_init(|| {
+            std::sync::Mutex::new((now, std::collections::HashMap::new()))
+        });
+        let mut guard = lock.lock().ok();
+        let dt = guard
+            .as_ref()
+            .map(|g| g.0.elapsed().as_secs_f64())
+            .unwrap_or(0.0);
+
         let mut rx_bytes: u64 = 0;
         let mut tx_bytes: u64 = 0;
+        let mut rx_sec_total: u64 = 0;
+        let mut tx_sec_total: u64 = 0;
         let mut networks_list = Vec::new();
         for (name, net) in nets.list() {
-            rx_bytes += net.total_received();
-            tx_bytes += net.total_transmitted();
+            let tr = net.total_received();
+            let tt = net.total_transmitted();
+            rx_bytes += tr;
+            tx_bytes += tt;
             if name == "lo" {
                 continue;
             }
+            cur_map.insert(name.clone(), (tr, tt));
+            let (rx_sec, tx_sec) = if !has_prev {
+                (
+                    ((net.received() as f64) / 0.25).round() as u64,
+                    ((net.transmitted() as f64) / 0.25).round() as u64,
+                )
+            } else if dt >= 0.05 {
+                let (pr, pt) = guard
+                    .as_ref()
+                    .and_then(|g| g.1.get(name).copied())
+                    .unwrap_or((tr, tt));
+                (
+                    ((tr.saturating_sub(pr) as f64) / dt).round() as u64,
+                    ((tt.saturating_sub(pt) as f64) / dt).round() as u64,
+                )
+            } else {
+                (0, 0)
+            };
+            rx_sec_total += rx_sec;
+            tx_sec_total += tx_sec;
+
             let ip4 = net
                 .ip_networks()
                 .iter()
@@ -60,17 +111,23 @@ pub async fn get_stats(user: AuthUser) -> Result<impl IntoResponse, AppError> {
                 .map(|ip| ip.addr.to_string())
                 .unwrap_or_default();
             let mac = net.mac_address().to_string();
-            let is_up = !ip4.is_empty() || net.total_received() > 0 || net.total_transmitted() > 0;
+            let is_up = !ip4.is_empty() || tr > 0 || tt > 0;
             networks_list.push(json!({
                 "iface": name,
                 "operstate": if is_up { "up" } else { "down" },
                 "ip4": if ip4.is_empty() { "No IP".to_string() } else { ip4 },
                 "mac": mac,
-                "rxSec": net.received(),
-                "txSec": net.transmitted(),
-                "rxBytes": net.total_received(),
-                "txBytes": net.total_transmitted(),
+                "rxSec": rx_sec,
+                "txSec": tx_sec,
+                "rx_sec": rx_sec,
+                "tx_sec": tx_sec,
+                "rxBytes": tr,
+                "txBytes": tt,
             }));
+        }
+        if let Some(ref mut g) = guard {
+            g.0 = now;
+            g.1 = cur_map;
         }
 
         let cores = sys.cpus().len();
@@ -123,7 +180,7 @@ pub async fn get_stats(user: AuthUser) -> Result<impl IntoResponse, AppError> {
             "disk": disks,
             "disks": disks,
             "networks": networks_list,
-            "network": { "rxBytes": rx_bytes, "txBytes": tx_bytes }
+            "network": { "rxBytes": rx_bytes, "txBytes": tx_bytes, "rxSec": rx_sec_total, "txSec": tx_sec_total }
         })
     })
     .await
@@ -136,24 +193,41 @@ pub async fn get_processes(user: AuthUser) -> Result<impl IntoResponse, AppError
     user.require_permission("monitor", "read")?;
     let list = tokio::task::spawn_blocking(|| {
         let mut sys = System::new_all();
+        std::thread::sleep(std::time::Duration::from_millis(250));
         sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        sys.refresh_memory();
+        let total_mem = sys.total_memory().max(1) as f64;
         let mut procs: Vec<_> = sys
             .processes()
             .values()
             .map(|p| {
+                let cpu = ((p.cpu_usage() as f64) * 10.0).round() / 10.0;
+                let mem_pct = ((p.memory() as f64 / total_mem) * 100.0 * 10.0).round() / 10.0;
+                let state = match p.status() {
+                    sysinfo::ProcessStatus::Run => "running",
+                    sysinfo::ProcessStatus::Sleep | sysinfo::ProcessStatus::Idle => "sleeping",
+                    sysinfo::ProcessStatus::Stop => "stopped",
+                    sysinfo::ProcessStatus::Zombie => "zombie",
+                    _ => "sleeping",
+                };
                 json!({
                     "pid": p.pid().as_u32(),
                     "name": p.name().to_string_lossy(),
-                    "cpuPercent": p.cpu_usage(),
+                    "cpu": cpu,
+                    "cpuPercent": cpu,
+                    "mem": mem_pct,
+                    "memRss": p.memory() / 1024,
                     "memoryBytes": p.memory(),
+                    "user": p.user_id().map(|u| u.to_string()).unwrap_or_else(|| "root".to_string()),
+                    "state": state,
                 })
             })
             .collect();
         procs.sort_by(|a, b| {
-            b["cpuPercent"]
+            b["cpu"]
                 .as_f64()
                 .unwrap_or(0.0)
-                .partial_cmp(&a["cpuPercent"].as_f64().unwrap_or(0.0))
+                .partial_cmp(&a["cpu"].as_f64().unwrap_or(0.0))
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         procs.truncate(50);

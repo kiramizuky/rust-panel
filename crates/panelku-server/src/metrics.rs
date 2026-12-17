@@ -20,6 +20,7 @@ pub async fn prometheus_metrics(State(state): State<AppState>) -> Response {
 
     let (cpu, mem_used, mem_total, uptime, hostname) = tokio::task::spawn_blocking(|| {
         let mut sys = System::new_all();
+        std::thread::sleep(std::time::Duration::from_millis(200));
         sys.refresh_cpu_all();
         sys.refresh_memory();
         let host = System::host_name().unwrap_or_else(|| "localhost".into());

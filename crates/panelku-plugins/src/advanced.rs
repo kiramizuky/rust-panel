@@ -99,12 +99,24 @@ pub async fn analytics_overview(
     if series.is_empty() {
         let live = tokio::task::spawn_blocking(|| {
             let mut sys = sysinfo::System::new_all();
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            let mut nets = sysinfo::Networks::new_with_refreshed_list();
+            std::thread::sleep(std::time::Duration::from_millis(250));
             sys.refresh_cpu_all();
             sys.refresh_memory();
+            nets.refresh(true);
             let cpu = sys.global_cpu_usage() as f64;
             let mem_total = sys.total_memory().max(1) as f64;
             let mem_pct = (sys.used_memory() as f64 / mem_total) * 100.0;
+            let (rx, tx) = nets
+                .list()
+                .iter()
+                .filter(|(n, _)| n.as_str() != "lo")
+                .fold((0u64, 0u64), |(ar, at), (_, net)| {
+                    (
+                        ar + ((net.received() as f64) / 0.25).round() as u64,
+                        at + ((net.transmitted() as f64) / 0.25).round() as u64,
+                    )
+                });
             let disks = sysinfo::Disks::new_with_refreshed_list();
             let disk_pct = disks
                 .list()
@@ -120,8 +132,8 @@ pub async fn analytics_overview(
                 "cpu": (cpu * 10.0).round() / 10.0,
                 "ramPercent": (mem_pct * 10.0).round() / 10.0,
                 "diskPercent": (disk_pct * 10.0).round() / 10.0,
-                "networkRx": 0.0,
-                "networkTx": 0.0,
+                "networkRx": rx,
+                "networkTx": tx,
             })
         })
         .await
@@ -158,8 +170,48 @@ pub async fn analytics_overview(
     ))
 }
 
+fn service_match_names(svc: &str) -> &'static [&'static str] {
+    match svc {
+        "nginx" => &["nginx"],
+        "caddy" => &["caddy"],
+        "apache" => &["apache2", "httpd"],
+        "mariadb" => &["mariadbd", "mysqld", "mariadb"],
+        "postgresql" => &["postgres", "postmaster"],
+        "redis" => &["redis-server", "valkey-server"],
+        "docker" => &["dockerd", "containerd", "docker-proxy"],
+        "ssh" => &["sshd"],
+        _ => &[],
+    }
+}
+
 pub async fn analytics_services(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("analytics", "read")?;
+    let proc_snapshot = tokio::task::spawn_blocking(|| {
+        let mut sys = sysinfo::System::new_all();
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        sys.refresh_memory();
+        let total_mem = sys.total_memory().max(1) as f64;
+        let entries: Vec<(String, String, f32, u64)> = sys
+            .processes()
+            .values()
+            .map(|p| {
+                let name = p.name().to_string_lossy().to_lowercase();
+                let cmd = p
+                    .cmd()
+                    .iter()
+                    .map(|s| s.to_string_lossy().to_lowercase())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                (name, cmd, p.cpu_usage(), p.memory())
+            })
+            .collect();
+        (total_mem, entries)
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?;
+    let (total_mem, proc_entries) = proc_snapshot;
+
     let mut services = Vec::new();
     let mut running = 0usize;
     let mut failed = 0usize;
@@ -174,16 +226,41 @@ pub async fn analytics_services(user: AuthUser) -> Result<impl IntoResponse, App
         } else {
             "inactive"
         };
+        let patterns = service_match_names(svc);
+        let mut cpu_sum = 0.0f64;
+        let mut mem_bytes = 0u64;
+        for (pname, pcmd, pcpu, pmem) in &proc_entries {
+            if patterns
+                .iter()
+                .any(|pat| pname == *pat || pname.starts_with(pat) || pcmd.contains(pat))
+            {
+                cpu_sum += *pcpu as f64;
+                mem_bytes += *pmem;
+            }
+        }
+        let cpu_pct = (cpu_sum * 10.0).round() / 10.0;
+        let mem_pct = ((mem_bytes as f64 / total_mem) * 100.0 * 10.0).round() / 10.0;
         services.push(json!({
             "name": unit,
             "active": state,
             "sub": if state == "active" { "running" } else { status.as_str() },
             "status": status,
-            "cpu": 0,
-            "mem": 0,
+            "cpu": cpu_pct,
+            "mem": mem_pct,
             "uptimeSla": if state == "active" { "99.9%" } else { "—" },
         }));
     }
+    services.sort_by(|a, b| {
+        let aa = a["active"].as_str() == Some("active");
+        let ba = b["active"].as_str() == Some("active");
+        ba.cmp(&aa).then_with(|| {
+            b["cpu"]
+                .as_f64()
+                .unwrap_or(0.0)
+                .partial_cmp(&a["cpu"].as_f64().unwrap_or(0.0))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+    });
     Ok(ok(
         json!({
             "services": services,
@@ -212,7 +289,9 @@ pub async fn analytics_processes(
     let limit = q.limit.unwrap_or(30).min(100);
     let procs = tokio::task::spawn_blocking(move || {
         let mut sys = sysinfo::System::new_all();
+        std::thread::sleep(std::time::Duration::from_millis(250));
         sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        sys.refresh_memory();
         let total_mem = sys.total_memory().max(1) as f64;
         let mut list: Vec<Value> = sys
             .processes()
@@ -263,15 +342,40 @@ pub async fn analytics_processes(
     Ok(ok(procs, "Analytics processes retrieved"))
 }
 
+static ANALYTICS_NET_PREV: std::sync::OnceLock<
+    std::sync::Mutex<(std::time::Instant, std::collections::HashMap<String, (u64, u64)>)>,
+> = std::sync::OnceLock::new();
+
 pub async fn analytics_network(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("analytics", "read")?;
     let (ifaces, traffic) = tokio::task::spawn_blocking(|| {
-        let nets = sysinfo::Networks::new_with_refreshed_list();
+        let mut nets = sysinfo::Networks::new_with_refreshed_list();
+        let has_prev = ANALYTICS_NET_PREV
+            .get()
+            .and_then(|m| m.lock().ok())
+            .map(|g| !g.1.is_empty() && g.0.elapsed().as_secs_f64() < 120.0)
+            .unwrap_or(false);
+        if !has_prev {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            nets.refresh(true);
+        }
+        let now = std::time::Instant::now();
+        let mut cur_map = std::collections::HashMap::new();
         let mut ifaces = Vec::new();
-        let mut rx_sec = 0u64;
-        let mut tx_sec = 0u64;
+        let mut rx_sec_total = 0u64;
+        let mut tx_sec_total = 0u64;
         let mut rx_total = 0u64;
         let mut tx_total = 0u64;
+
+        let lock = ANALYTICS_NET_PREV.get_or_init(|| {
+            std::sync::Mutex::new((now, std::collections::HashMap::new()))
+        });
+        let mut guard = lock.lock().ok();
+        let dt = guard
+            .as_ref()
+            .map(|g| g.0.elapsed().as_secs_f64())
+            .unwrap_or(0.0);
+
         for (name, net) in nets.list() {
             if name == "lo" {
                 continue;
@@ -282,23 +386,51 @@ pub async fn analytics_network(user: AuthUser) -> Result<impl IntoResponse, AppE
                 .find(|ip| ip.addr.is_ipv4())
                 .map(|ip| ip.addr.to_string())
                 .unwrap_or_default();
-            rx_sec += net.received();
-            tx_sec += net.transmitted();
-            rx_total += net.total_received();
-            tx_total += net.total_transmitted();
+            let tr = net.total_received();
+            let tt = net.total_transmitted();
+            cur_map.insert(name.clone(), (tr, tt));
+
+            let (iface_rx_sec, iface_tx_sec) = if !has_prev {
+                (
+                    ((net.received() as f64) / 0.25).round() as u64,
+                    ((net.transmitted() as f64) / 0.25).round() as u64,
+                )
+            } else if dt >= 0.05 {
+                let (pr, pt) = guard
+                    .as_ref()
+                    .and_then(|g| g.1.get(name).copied())
+                    .unwrap_or((tr, tt));
+                (
+                    ((tr.saturating_sub(pr) as f64) / dt).round() as u64,
+                    ((tt.saturating_sub(pt) as f64) / dt).round() as u64,
+                )
+            } else {
+                (0, 0)
+            };
+
+            rx_sec_total += iface_rx_sec;
+            tx_sec_total += iface_tx_sec;
+            rx_total += tr;
+            tx_total += tt;
             ifaces.push(json!({
                 "name": name,
                 "interface": name,
                 "ip4": ip4,
                 "type": if name.starts_with("wl") { "wireless" } else { "wired" },
                 "speed": null,
-                "rxBytes": net.total_received(),
-                "txBytes": net.total_transmitted(),
+                "rxSec": iface_rx_sec,
+                "txSec": iface_tx_sec,
+                "rxBytes": tr,
+                "txBytes": tt,
             }));
         }
+        if let Some(ref mut g) = guard {
+            g.0 = now;
+            g.1 = cur_map;
+        }
         let traffic = vec![json!({
-            "rxSec": rx_sec,
-            "txSec": tx_sec,
+            "rxSec": rx_sec_total,
+            "txSec": tx_sec_total,
             "rxTotal": rx_total,
             "txTotal": tx_total,
         })];

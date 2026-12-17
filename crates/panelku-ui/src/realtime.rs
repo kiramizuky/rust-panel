@@ -47,6 +47,107 @@ fn validate_socket_jwt(socket: &SocketRef, auth: Option<&Value>, app_secret: &st
         .unwrap_or(false)
 }
 
+fn sample_realtime_payload(
+    sys: &mut System,
+    nets: &mut sysinfo::Networks,
+    dt: f64,
+) -> Value {
+    sys.refresh_cpu_all();
+    sys.refresh_memory();
+    nets.refresh(true);
+
+    let cpu_rounded = (sys.global_cpu_usage() * 10.0).round() / 10.0;
+    let total_mem = sys.total_memory();
+    let used_mem = sys.used_memory();
+    let mem_pct = if total_mem > 0 {
+        (((used_mem as f64 / total_mem as f64) * 100.0) * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+    let load = System::load_average();
+
+    let disks_info = sysinfo::Disks::new_with_refreshed_list();
+    let disks: Vec<Value> = disks_info
+        .list()
+        .iter()
+        .map(|d| {
+            let total = d.total_space();
+            let avail = d.available_space();
+            let used = total.saturating_sub(avail);
+            let used_pct = if total > 0 {
+                (((used as f64 / total as f64) * 100.0) * 10.0).round() / 10.0
+            } else {
+                0.0
+            };
+            json!({
+                "name": d.name().to_string_lossy(),
+                "fs": d.name().to_string_lossy(),
+                "mount": d.mount_point().to_string_lossy(),
+                "total": total,
+                "used": used,
+                "available": avail,
+                "usedPercent": used_pct,
+            })
+        })
+        .collect();
+
+    let mut networks_list = Vec::new();
+    let mut rx_sec_total = 0u64;
+    let mut tx_sec_total = 0u64;
+    let mut rx_bytes = 0u64;
+    let mut tx_bytes = 0u64;
+    for (name, net) in nets.list() {
+        let tr = net.total_received();
+        let tt = net.total_transmitted();
+        rx_bytes += tr;
+        tx_bytes += tt;
+        if name == "lo" {
+            continue;
+        }
+        let rx_sec = ((net.received() as f64) / dt).round() as u64;
+        let tx_sec = ((net.transmitted() as f64) / dt).round() as u64;
+        rx_sec_total += rx_sec;
+        tx_sec_total += tx_sec;
+        let ip4 = net
+            .ip_networks()
+            .iter()
+            .find(|ip| ip.addr.is_ipv4())
+            .map(|ip| ip.addr.to_string())
+            .unwrap_or_default();
+        let is_up = !ip4.is_empty() || tr > 0 || tt > 0;
+        networks_list.push(json!({
+            "iface": name,
+            "operstate": if is_up { "up" } else { "down" },
+            "ip4": if ip4.is_empty() { "No IP".to_string() } else { ip4 },
+            "mac": net.mac_address().to_string(),
+            "rxSec": rx_sec,
+            "txSec": tx_sec,
+            "rx_sec": rx_sec,
+            "tx_sec": tx_sec,
+            "rxBytes": tr,
+            "txBytes": tt,
+        }));
+    }
+
+    let up = System::uptime();
+    json!({
+        "cpu": { "usage": cpu_rounded },
+        "cpuUsage": cpu_rounded,
+        "cpuPercent": cpu_rounded,
+        "memory": { "total": total_mem, "used": used_mem, "percent": mem_pct },
+        "ramTotal": total_mem,
+        "ramUsed": used_mem,
+        "ramPercent": mem_pct,
+        "memUsed": used_mem,
+        "memTotal": total_mem,
+        "loadAvg": [load.one, load.five, load.fifteen],
+        "uptime": up,
+        "disks": disks,
+        "networks": networks_list,
+        "network": { "rxBytes": rx_bytes, "txBytes": tx_bytes, "rxSec": rx_sec_total, "txSec": tx_sec_total },
+    })
+}
+
 pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLayer {
     let (layer, io) = SocketIo::new_layer();
     let pty_sessions: Arc<DashMap<String, Arc<PtySessionHandle>>> = Arc::new(DashMap::new());
@@ -69,7 +170,20 @@ pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLa
         async move {
             if !validate_socket_jwt(&socket, auth.as_ref(), &secret) {
                 let _ = socket.disconnect();
+                return;
             }
+            socket.on("request:metrics", |socket: SocketRef| async move {
+                let payload = tokio::task::spawn_blocking(|| {
+                    let mut sys = System::new_all();
+                    let mut nets = sysinfo::Networks::new_with_refreshed_list();
+                    std::thread::sleep(Duration::from_millis(200));
+                    sample_realtime_payload(&mut sys, &mut nets, 0.2)
+                })
+                .await;
+                if let Ok(p) = payload {
+                    let _ = socket.emit("metrics", &p);
+                }
+            });
         }
     });
 
@@ -305,18 +419,16 @@ pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLa
     let io_mon = io;
     tokio::spawn(async move {
         let mut sys = System::new_all();
+        let mut nets = sysinfo::Networks::new_with_refreshed_list();
+        let mut last_tick = std::time::Instant::now();
         let mut interval = tokio::time::interval(Duration::from_secs(2));
         loop {
             interval.tick().await;
-            sys.refresh_cpu_all();
-            sys.refresh_memory();
-            let payload = json!({
-                "cpuUsage": sys.global_cpu_usage(),
-                "memUsed": sys.used_memory(),
-                "memTotal": sys.total_memory(),
-                "uptime": System::uptime(),
-            });
+            let dt = last_tick.elapsed().as_secs_f64().max(0.2);
+            last_tick = std::time::Instant::now();
+            let payload = sample_realtime_payload(&mut sys, &mut nets, dt);
             if let Some(ns) = io_mon.of("/monitor") {
+                let _ = ns.emit("metrics", &payload).await;
                 let _ = ns.emit("monitor:stats", &payload).await;
             }
         }

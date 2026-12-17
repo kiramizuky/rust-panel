@@ -125,9 +125,11 @@ pub fn start_background_jobs(
             interval.tick().await;
             let metrics = tokio::task::spawn_blocking(|| {
                 let mut sys = System::new_all();
-                std::thread::sleep(std::time::Duration::from_millis(200));
+                let mut nets = sysinfo::Networks::new_with_refreshed_list();
+                std::thread::sleep(std::time::Duration::from_millis(250));
                 sys.refresh_cpu_all();
                 sys.refresh_memory();
+                nets.refresh(true);
                 let disks = sysinfo::Disks::new_with_refreshed_list();
                 let disk_pct = disks
                     .list()
@@ -138,13 +140,15 @@ pub fn start_background_jobs(
                         ((used / tot) * 100.0 * 10.0).round() / 10.0
                     })
                     .unwrap_or(0.0);
-                let nets = sysinfo::Networks::new_with_refreshed_list();
                 let (rx, tx) = nets
                     .list()
                     .iter()
                     .filter(|(n, _)| n.as_str() != "lo")
                     .fold((0u64, 0u64), |(ar, at), (_, net)| {
-                        (ar + net.received(), at + net.transmitted())
+                        (
+                            ar + ((net.received() as f64) / 0.25).round() as u64,
+                            at + ((net.transmitted() as f64) / 0.25).round() as u64,
+                        )
                     });
                 json!({
                     "cpuPercent": (sys.global_cpu_usage() as f64 * 10.0).round() / 10.0,
