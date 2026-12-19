@@ -138,8 +138,31 @@ const LP = {
   },
 
   async api(method, endpoint, data = null, opts = {}) {
+    // Support both LP.api(method, endpoint, data) and LP.api('/url', 'METHOD' | { method, body }, data)
+    if (typeof method === 'string' && method.startsWith('/')) {
+      const url = method;
+      if (typeof endpoint === 'string') {
+        method = endpoint.toUpperCase();
+        endpoint = url;
+      } else if (endpoint && typeof endpoint === 'object') {
+        const init = endpoint;
+        method = (init.method || 'GET').toUpperCase();
+        endpoint = url;
+        if (init.body !== undefined) {
+          if (typeof init.body === 'string') {
+            try { data = JSON.parse(init.body); } catch (_) { data = init.body; }
+          } else {
+            data = init.body;
+          }
+        }
+      } else {
+        method = 'GET';
+        endpoint = url;
+        data = null;
+      }
+    }
     // Strip redundant leading /api if passed (e.g., /api/plugins/...)
-    let cleanEndpoint = endpoint;
+    let cleanEndpoint = String(endpoint || '');
     if (cleanEndpoint.startsWith('/api/')) {
       cleanEndpoint = cleanEndpoint.substring(4);
     }
