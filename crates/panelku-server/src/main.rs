@@ -167,6 +167,13 @@ async fn security_headers(mut req: Request, next: Next) -> Response {
     let nonce = B64.encode(nonce_bytes);
     req.extensions_mut().insert(CspNonce(nonce.clone()));
 
+    let is_https = req
+        .headers()
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().eq_ignore_ascii_case("https"))
+        .unwrap_or(false);
+
     let mut res = next.run(req).await;
     let code = res.status().as_u16();
     if (200..300).contains(&code) {
@@ -193,6 +200,12 @@ async fn security_headers(mut req: Request, next: Next) -> Response {
         header::HeaderName::from_static("permissions-policy"),
         HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
     );
+    if is_https {
+        headers.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        );
+    }
     res
 }
 

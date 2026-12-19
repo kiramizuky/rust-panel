@@ -191,6 +191,63 @@ pub async fn probe_url(
     Ok((status, headers_map))
 }
 
+pub async fn download_to_file(
+    url: &str,
+    dest: &Path,
+    max_bytes: u64,
+    timeout_secs: u64,
+) -> Result<u64, String> {
+    validate_public_url(url).await?;
+    let client = default_client()?;
+    let mut resp = client
+        .get(url)
+        .timeout(Duration::from_secs(timeout_secs.max(1)))
+        .send()
+        .await
+        .map_err(|e| format!("HTTP download failed: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format!("Remote server returned HTTP {}", status.as_u16()));
+    }
+    if let Some(cl) = resp.content_length() {
+        if cl > max_bytes {
+            return Err(format!("Remote file exceeds max allowed size ({max_bytes} bytes)"));
+        }
+    }
+    let mut file = tokio::fs::File::create(dest)
+        .await
+        .map_err(|e| format!("Failed creating destination file: {e}"))?;
+    use tokio::io::AsyncWriteExt;
+    let mut total: u64 = 0;
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                total = total.saturating_add(chunk.len() as u64);
+                if total > max_bytes {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(dest).await;
+                    return Err(format!("Remote file exceeds max allowed size ({max_bytes} bytes)"));
+                }
+                if let Err(e) = file.write_all(&chunk).await {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(dest).await;
+                    return Err(format!("Failed writing downloaded file: {e}"));
+                }
+            }
+            Ok(None) => break,
+            Err(e) => {
+                drop(file);
+                let _ = tokio::fs::remove_file(dest).await;
+                return Err(format!("Download interrupted: {e}"));
+            }
+        }
+    }
+    file.flush()
+        .await
+        .map_err(|e| format!("Failed flushing downloaded file: {e}"))?;
+    Ok(total)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn request_json_mtls(
     method: &str,

@@ -12,7 +12,42 @@ pub static HTTP_2XX_TOTAL: AtomicU64 = AtomicU64::new(0);
 pub static HTTP_4XX_TOTAL: AtomicU64 = AtomicU64::new(0);
 pub static HTTP_5XX_TOTAL: AtomicU64 = AtomicU64::new(0);
 
-pub async fn prometheus_metrics(State(state): State<AppState>) -> Response {
+pub async fn prometheus_metrics(
+    State(state): State<AppState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let mut authorized = peer.ip().is_loopback();
+    if !authorized {
+        if let Some(tok) = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.strip_prefix("Bearer "))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if let Ok(expected) = std::env::var("PANELKU_METRICS_TOKEN") {
+                if !expected.trim().is_empty() && tok == expected.trim() {
+                    authorized = true;
+                }
+            }
+            if !authorized
+                && panelku_auth::rbac::authenticate_jwt_user(
+                    &state.db,
+                    &state.config.app_secret,
+                    tok,
+                )
+                .await
+                .is_ok()
+            {
+                authorized = true;
+            }
+        }
+    }
+    if !authorized {
+        return (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
+    }
+
     let reqs = HTTP_REQUESTS_TOTAL.load(Ordering::Relaxed);
     let r2xx = HTTP_2XX_TOTAL.load(Ordering::Relaxed);
     let r4xx = HTTP_4XX_TOTAL.load(Ordering::Relaxed);

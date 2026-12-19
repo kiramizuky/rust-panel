@@ -18,28 +18,32 @@ impl ResourceLocks {
     }
 
     pub fn try_acquire(&self, key: &str) -> Result<LockGuard<'_>, String> {
-        if self.active.contains_key(key) {
-            return Err(format!("Operation already in progress for {key}"));
+        use dashmap::mapref::entry::Entry;
+        match self.active.entry(key.to_string()) {
+            Entry::Occupied(_) => Err(format!("Operation already in progress for {key}")),
+            Entry::Vacant(v) => {
+                v.insert(chrono::Utc::now().timestamp_millis());
+                Ok(LockGuard {
+                    locks: self,
+                    key: key.to_string(),
+                })
+            }
         }
-        self.active
-            .insert(key.to_string(), chrono::Utc::now().timestamp_millis());
-        Ok(LockGuard {
-            locks: self,
-            key: key.to_string(),
-        })
     }
 
     /// Acquire an owned ('static) lock guard suitable for background tokio tasks.
     pub fn try_acquire_owned(self: &Arc<Self>, key: &str) -> Result<OwnedLockGuard, String> {
-        if self.active.contains_key(key) {
-            return Err(format!("Operation already in progress for {key}"));
+        use dashmap::mapref::entry::Entry;
+        match self.active.entry(key.to_string()) {
+            Entry::Occupied(_) => Err(format!("Operation already in progress for {key}")),
+            Entry::Vacant(v) => {
+                v.insert(chrono::Utc::now().timestamp_millis());
+                Ok(OwnedLockGuard {
+                    locks: Arc::clone(self),
+                    key: key.to_string(),
+                })
+            }
         }
-        self.active
-            .insert(key.to_string(), chrono::Utc::now().timestamp_millis());
-        Ok(OwnedLockGuard {
-            locks: Arc::clone(self),
-            key: key.to_string(),
-        })
     }
 }
 
@@ -129,6 +133,7 @@ pub async fn run_safe_command(cmd: &str, args: &[&str], timeout_ms: u64) -> Comm
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .kill_on_drop(true)
         .output();
 
     match tokio::time::timeout(Duration::from_millis(timeout_ms), fut).await {

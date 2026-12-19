@@ -206,6 +206,26 @@ fn clear_failed_attempts(username_key: &str) {
     }
 }
 
+fn refresh_cookie_header(refresh_token: &str, headers: &HeaderMap) -> String {
+    let is_https = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().eq_ignore_ascii_case("https"))
+        .unwrap_or(false)
+        || std::env::var("PANELKU_SECURE_COOKIES")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+    if is_https {
+        format!(
+            "refreshToken={refresh_token}; HttpOnly; Secure; Path=/api/auth; SameSite=Lax; Max-Age=604800"
+        )
+    } else {
+        format!(
+            "refreshToken={refresh_token}; HttpOnly; Path=/api/auth; SameSite=Lax; Max-Age=604800"
+        )
+    }
+}
+
 pub async fn login(
     State(ctx): State<AuthCtx>,
     headers: HeaderMap,
@@ -292,9 +312,7 @@ pub async fn login(
         "Login successful",
     )
     .into_response();
-    if let Ok(cookie) = axum::http::HeaderValue::from_str(&format!(
-        "refreshToken={refresh_token}; HttpOnly; Path=/api/auth; SameSite=Lax; Max-Age=604800"
-    )) {
+    if let Ok(cookie) = axum::http::HeaderValue::from_str(&refresh_cookie_header(&refresh_token, &headers)) {
         resp.headers_mut().append(axum::http::header::SET_COOKIE, cookie);
     }
     Ok(resp)
@@ -351,9 +369,7 @@ pub async fn verify_two_factor(
         "2FA verification successful",
     )
     .into_response();
-    if let Ok(cookie) = axum::http::HeaderValue::from_str(&format!(
-        "refreshToken={refresh_token}; HttpOnly; Path=/api/auth; SameSite=Lax; Max-Age=604800"
-    )) {
+    if let Ok(cookie) = axum::http::HeaderValue::from_str(&refresh_cookie_header(&refresh_token, &headers)) {
         resp.headers_mut().append(axum::http::header::SET_COOKIE, cookie);
     }
     Ok(resp)

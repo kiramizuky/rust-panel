@@ -1502,42 +1502,14 @@ pub async fn fetch_url(
     };
 
     let dest_file = dest_dir.join(&safe_name);
-    let dest_str = dest_file.to_string_lossy().to_string();
-    let out = panelku_core::guard::run_safe_command(
-        "curl",
-        &[
-            "-fS",
-            "--max-redirs",
-            "0",
-            "--max-filesize",
-            "524288000",
-            "--max-time",
-            "120",
-            "--proto",
-            "=http,https",
-            "-o",
-            &dest_str,
-            "--",
-            url,
-        ],
-        125_000,
+    let size = panelku_core::http::download_to_file(
+        url,
+        &dest_file,
+        500 * 1024 * 1024,
+        120,
     )
-    .await;
-
-    if !out.ok {
-        let _ = tokio::fs::remove_file(&dest_file).await;
-        let msg = if out.stderr.trim().is_empty() {
-            "Failed to download remote URL".to_string()
-        } else {
-            out.stderr.trim().chars().take(300).collect()
-        };
-        return Err(AppError::BadRequest(msg));
-    }
-
-    let size = tokio::fs::metadata(&dest_file)
-        .await
-        .map(|m| m.len())
-        .unwrap_or(0);
+    .await
+    .map_err(AppError::BadRequest)?;
     let final_rel = if dir_rel == "/" {
         format!("/{safe_name}")
     } else {

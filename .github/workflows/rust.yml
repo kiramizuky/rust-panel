@@ -86,7 +86,7 @@ jobs:
             echo "ERROR: Debian/APT hardcoding leaked outside distro.rs!"
             exit 1
           fi
-          if grep -rnE "on(click|change|input|submit|keyup|keydown|keypress|mouse[a-z]*)=" templates/; then
+          if grep -rnE "on(click|change|input|submit|keyup|keydown|keypress|error|load|focus|blur|mouse[a-z]*)=" templates/; then
             echo "ERROR: CSP-violating inline event handler detected in templates/"
             exit 1
           fi
@@ -109,10 +109,8 @@ jobs:
       - name: Cargo dependency security audit
         run: |
           if [ -f Cargo.lock ]; then
-            cargo install --locked cargo-audit || true
-            if command -v cargo-audit >/dev/null 2>&1; then
-              cargo audit
-            fi
+            cargo install --locked cargo-audit
+            cargo audit
           else
             echo "Cargo.lock not tracked; generating temporary lockfile for advisory audit..."
             cargo generate-lockfile

@@ -120,8 +120,23 @@ fn extract_client_ip(req: &Request) -> String {
     let from_trusted_proxy = peer_ip.map(|ip| ip.is_loopback()).unwrap_or(false);
     if from_trusted_proxy {
         if let Some(xff) = req.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-            if let Some(first) = xff.split(',').next().map(str::trim).filter(|s| !s.is_empty()) {
-                return first.to_string();
+            let candidates: Vec<&str> = xff
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if let Some(ip) = candidates
+                .iter()
+                .rev()
+                .copied()
+                .find(|s| {
+                    s.parse::<std::net::IpAddr>()
+                        .map(|addr| !addr.is_loopback())
+                        .unwrap_or(false)
+                })
+                .or_else(|| candidates.last().copied())
+            {
+                return ip.to_string();
             }
         }
         if let Some(xri) = req.headers().get("x-real-ip").and_then(|v| v.to_str().ok()) {
@@ -296,7 +311,11 @@ pub async fn waf_and_rate_limit(
     // 1. Adaptive sliding-window rate limit per IP & per /24 subnet
     if matches!(
         path.as_str(),
-        "/api/auth/login" | "/api/auth/2fa/verify" | "/api/auth/ldap/login"
+        "/api/auth/login"
+            | "/api/auth/2fa/verify"
+            | "/api/auth/ldap/login"
+            | "/api/auth/passkey/auth-verify"
+            | "/api/auth/refresh"
     ) {
         if let Some(resp) = check_rate_limit(
             &state.rate_buckets,

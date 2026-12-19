@@ -912,24 +912,30 @@ pub async fn test_ldap(
         .and_then(|enc| ctx.vault.decrypt(enc).ok())
         .unwrap_or_default();
 
-    let has_whoami = panelku_core::guard::run_safe_command("which", &["ldapwhoami"], 2000)
-        .await
-        .ok;
-    if has_whoami && !bind_dn.is_empty() {
-        let out = panelku_core::guard::run_safe_command(
-            "ldapwhoami",
-            &["-H", &url, "-D", &bind_dn, "-w", &bind_pw, "-x"],
-            5000,
-        )
-        .await;
-        return Ok(ok(
-            json!({
-                "reachable": out.ok,
-                "url": url,
-                "message": if out.ok { out.stdout.trim().to_string() } else { out.stderr.trim().to_string() },
-            }),
-            "LDAP test completed",
-        ));
+    if let Some(has_whoami) = Some(
+        panelku_core::guard::run_safe_command("which", &["ldapwhoami"], 2000)
+            .await
+            .ok,
+    ) {
+        if has_whoami && !bind_dn.is_empty() {
+            let pw_file = write_temp_ldap_secret(&bind_pw).await?;
+            let pw_str = pw_file.to_string_lossy().to_string();
+            let out = panelku_core::guard::run_safe_command(
+                "ldapwhoami",
+                &["-H", &url, "-D", &bind_dn, "-y", &pw_str, "-x"],
+                5000,
+            )
+            .await;
+            let _ = tokio::fs::remove_file(&pw_file).await;
+            return Ok(ok(
+                json!({
+                    "reachable": out.ok,
+                    "url": url,
+                    "message": if out.ok { out.stdout.trim().to_string() } else { out.stderr.trim().to_string() },
+                }),
+                "LDAP test completed",
+            ));
+        }
     }
 
     // Fallback: TCP reachability probe on parsed host:port
@@ -963,6 +969,19 @@ pub async fn test_ldap(
         }),
         "LDAP test completed",
     ))
+}
+
+async fn write_temp_ldap_secret(secret: &str) -> Result<std::path::PathBuf, AppError> {
+    let path = std::env::temp_dir().join(format!("pk_ldap_{}.pw", Uuid::new_v4().simple()));
+    tokio::fs::write(&path, secret.as_bytes())
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to prepare LDAP auth file: {e}")))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(path)
 }
 
 pub async fn ldap_login(
@@ -1006,12 +1025,15 @@ pub async fn ldap_login(
     let filter_tpl = cfg["userFilter"].as_str().unwrap_or("(uid={{username}})");
     let filter = filter_tpl.replace("{{username}}", username);
 
+    let svc_pw_file = write_temp_ldap_secret(&svc_pw).await?;
+    let svc_pw_str = svc_pw_file.to_string_lossy().to_string();
     let search = panelku_core::guard::run_safe_command(
         "ldapsearch",
-        &["-LLL", "-H", url, "-D", svc_dn, "-w", &svc_pw, "-x", "-b", base_dn, &filter, "dn"],
+        &["-LLL", "-H", url, "-D", svc_dn, "-y", &svc_pw_str, "-x", "-b", base_dn, &filter, "dn"],
         5000,
     )
     .await;
+    let _ = tokio::fs::remove_file(&svc_pw_file).await;
     if !search.ok {
         return Err(AppError::Unauthorized(format!(
             "LDAP user lookup failed: {}",
@@ -1024,12 +1046,15 @@ pub async fn ldap_login(
         .find_map(|l| l.strip_prefix("dn:").map(|s| s.trim().to_string()))
         .ok_or_else(|| AppError::Unauthorized("Invalid LDAP credentials".into()))?;
 
+    let user_pw_file = write_temp_ldap_secret(&body.password).await?;
+    let user_pw_str = user_pw_file.to_string_lossy().to_string();
     let bind = panelku_core::guard::run_safe_command(
         "ldapwhoami",
-        &["-H", url, "-D", &user_dn, "-w", &body.password, "-x"],
+        &["-H", url, "-D", &user_dn, "-y", &user_pw_str, "-x"],
         5000,
     )
     .await;
+    let _ = tokio::fs::remove_file(&user_pw_file).await;
     if !bind.ok {
         return Err(AppError::Unauthorized("Invalid LDAP credentials".into()));
     }
