@@ -171,7 +171,8 @@ pub fn verify_pow_solution(secret: &str, challenge: &str, nonce: &str, difficult
 
 pub fn sign_clearance(secret: &str, client_ip: &str) -> String {
     let exp = Utc::now().timestamp() + 1800; // 30 min
-    let ip_hash = &sha256_hex(client_ip)[..16];
+    let ip_full = sha256_hex(client_ip);
+    let ip_hash = &ip_full[..16];
     let payload = format!("{exp}.{ip_hash}");
     let sig = hmac_hex(secret, &format!("clr:{payload}"));
     format!("{payload}.{sig}")
@@ -188,7 +189,8 @@ pub fn verify_clearance(secret: &str, client_ip: &str, cookie_val: &str) -> bool
     if Utc::now().timestamp() > exp {
         return false;
     }
-    let expected_ip_hash = &sha256_hex(client_ip)[..16];
+    let expected_full = sha256_hex(client_ip);
+    let expected_ip_hash = &expected_full[..16];
     if !ct_eq(parts[1], expected_ip_hash) {
         return false;
     }

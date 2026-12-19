@@ -429,6 +429,8 @@ pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLa
             let payload = sample_realtime_payload(&mut sys, &mut nets, dt);
             if let Some(ns) = io_mon.of("/monitor") {
                 let _ = ns.emit("metrics", &payload).await;
+            }
+            if let Some(ns) = io_mon.of("/monitor") {
                 let _ = ns.emit("monitor:stats", &payload).await;
             }
         }
