@@ -394,11 +394,117 @@ const LP = {
     });
   },
 
+  MODULE_HUBS: [
+    {
+      parent: '/monitor',
+      label: 'Monitoring Hub',
+      items: [
+        { href: '/monitor', label: 'Live Monitor', icon: 'bi-cpu' },
+        { href: '/analytics', label: 'Analytics', icon: 'bi-bar-chart-fill' },
+      ],
+    },
+    {
+      parent: '/cron',
+      label: 'Automation Hub',
+      items: [
+        { href: '/cron', label: 'Cron Jobs', icon: 'bi-calendar3' },
+        { href: '/n8n', label: 'n8n Workflows', icon: 'bi-shuffle' },
+      ],
+    },
+    {
+      parent: '/websites',
+      label: 'Web Servers Hub',
+      items: [
+        { href: '/websites', label: 'Nginx / Sites', icon: 'bi-globe2' },
+        { href: '/caddy', label: 'Caddy', icon: 'bi-shield-fill-check' },
+        { href: '/apache', label: 'Apache', icon: 'bi-server' },
+        { href: '/ssl', label: 'SSL Certificates', icon: 'bi-safe' },
+      ],
+    },
+    {
+      parent: '/nodejs',
+      label: 'App Runtimes Hub',
+      items: [
+        { href: '/nodejs', label: 'Node.js', icon: 'bi-code-slash' },
+        { href: '/python', label: 'Python', icon: 'bi-filetype-py' },
+      ],
+    },
+    {
+      parent: '/database',
+      label: 'Databases Hub',
+      items: [
+        { href: '/database', label: 'SQL Databases', icon: 'bi-database' },
+        { href: '/mongodb', label: 'MongoDB', icon: 'bi-database-fill' },
+        { href: '/redis-manager', label: 'Redis', icon: 'bi-database-fill-gear' },
+      ],
+    },
+    {
+      parent: '/security-center',
+      label: 'Security Center Hub',
+      items: [
+        { href: '/security-center', label: 'XDR / EDR / Anti-DDoS', icon: 'bi-shield-fill-check' },
+        { href: '/waf', label: 'WAF & CrowdSec', icon: 'bi-shield-fill-exclamation' },
+        { href: '/vulnerabilities', label: 'Vulnerabilities', icon: 'bi-shield-slash-fill' },
+      ],
+    },
+    {
+      parent: '/tailscale',
+      label: 'Tunnels & VPN Hub',
+      items: [
+        { href: '/tailscale', label: 'Tailscale VPN', icon: 'bi-shield-shaded' },
+        { href: '/cloudflare', label: 'Cloudflare Tunnel', icon: 'bi-cloud' },
+      ],
+    },
+    {
+      parent: '/autoheal',
+      label: 'Alerts & Auto-Heal Hub',
+      items: [
+        { href: '/autoheal', label: 'Auto-Healing', icon: 'bi-heart-pulse-fill' },
+        { href: '/ai-repair', label: 'AI Auto-Repair', icon: 'bi-robot' },
+        { href: '/alerts', label: 'Notification Alerts', icon: 'bi-bell-fill' },
+      ],
+    },
+  ],
+
+  renderModuleHubBar(path) {
+    const bar = document.getElementById('lpModuleHubBar');
+    if (!bar) return null;
+    const hub = this.MODULE_HUBS.find(h =>
+      h.items.some(it => path === it.href || path.startsWith(it.href + '/'))
+    );
+    if (!hub) {
+      bar.style.display = 'none';
+      bar.innerHTML = '';
+      return null;
+    }
+    bar.style.display = 'block';
+    bar.innerHTML = `
+      <div class="lp-glass-card d-flex align-items-center gap-2 flex-wrap px-3 py-2" style="border-radius:12px;">
+        <span class="small text-muted fw-semibold me-1" style="font-size:11px; text-transform:uppercase; letter-spacing:0.4px;">${this.escHtml(hub.label)}</span>
+        <div class="d-flex align-items-center gap-1 flex-wrap">
+          ${hub.items.map(it => {
+            const active = path === it.href || path.startsWith(it.href + '/');
+            return `<a href="${it.href}" class="btn-lp ${active ? 'btn-lp-primary' : 'btn-lp-ghost'} btn-lp-sm" style="padding:5px 12px; font-size:12px; text-decoration:none;"><i class="bi ${it.icon} me-1"></i>${this.escHtml(it.label)}</a>`;
+          }).join('')}
+        </div>
+      </div>
+    `;
+    return hub.parent;
+  },
+
   highlightActiveNav() {
     const path = window.location.pathname;
-    document.querySelectorAll('.lp-nav-link').forEach(link => {
+    const hubParent = this.renderModuleHubBar(path);
+    const activeTarget = hubParent || (path.startsWith('/settings/') ? '/settings/profile' : path);
+
+    document.querySelectorAll('.lp-nav-link, .lp-side-link').forEach(link => {
       const href = link.getAttribute('href');
-      if (href && (path === href || (href !== '/' && path.startsWith(href)))) {
+      if (!href) return;
+      const isActive =
+        activeTarget === href ||
+        path === href ||
+        (href !== '/' && href !== '/dashboard' && path.startsWith(href + '/'));
+      if (isActive) {
         link.classList.add('active');
       }
     });

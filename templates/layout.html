@@ -71,63 +71,56 @@
     </div>
     <div class="offcanvas-body" style="padding: 20px;">
       <div class="d-flex flex-column gap-3">
-        <a href="/dashboard" class="lp-nav-link w-100 py-2 {% if title == 'Dashboard' %}active{% endif %}" style="display: block;"><i class="bi bi-speedometer2 me-2"></i>Dashboard</a>
-        
-        <!-- Core Section -->
+        <!-- Overview -->
         <div>
-          <span style="font-size:11px; font-weight:600; color:var(--text-muted); text-transform:uppercase; display:block; margin-bottom:8px;">Core</span>
+          <span style="font-size:11px; font-weight:600; color:var(--text-muted); text-transform:uppercase; display:block; margin-bottom:8px;">Overview</span>
           <div class="d-flex flex-column gap-1" style="padding-left:10px;">
+            <a class="lp-nav-link py-2" href="/dashboard"><i class="bi bi-speedometer2 me-2"></i>Dashboard</a>
             <a class="lp-nav-link py-2" href="/monitor"><i class="bi bi-cpu me-2"></i>Monitoring</a>
-            <a class="lp-nav-link py-2" href="/analytics"><i class="bi bi-bar-chart-fill me-2"></i>Analytics</a>
-            <a class="lp-nav-link py-2" href="/system"><i class="bi bi-gear-wide-connected me-2"></i>System</a>
+          </div>
+        </div>
+
+        <!-- Core Operations -->
+        <div>
+          <span style="font-size:11px; font-weight:600; color:var(--text-muted); text-transform:uppercase; display:block; margin-bottom:8px;">Core Operations</span>
+          <div class="d-flex flex-column gap-1" style="padding-left:10px;">
             <a class="lp-nav-link py-2" href="/terminal"><i class="bi bi-terminal me-2"></i>Terminal</a>
             <a class="lp-nav-link py-2" href="/filemanager"><i class="bi bi-folder2-open me-2"></i>File Manager</a>
+            <a class="lp-nav-link py-2" href="/system"><i class="bi bi-gear-wide-connected me-2"></i>System &amp; Vault</a>
+            <a class="lp-nav-link py-2" href="/cron"><i class="bi bi-calendar3 me-2"></i>Cron &amp; Automation</a>
           </div>
         </div>
 
-        <!-- Services Section -->
+        <!-- Web, Apps & Data -->
         <div>
-          <span style="font-size:11px; font-weight:600; color:var(--text-muted); text-transform:uppercase; display:block; margin-bottom:8px;">Services</span>
+          <span style="font-size:11px; font-weight:600; color:var(--text-muted); text-transform:uppercase; display:block; margin-bottom:8px;">Web, Apps &amp; Data</span>
           <div class="d-flex flex-column gap-1" style="padding-left:10px;">
+            <a class="lp-nav-link py-2" href="/websites"><i class="bi bi-globe2 me-2"></i>Web Servers</a>
             <a class="lp-nav-link py-2" href="/docker"><i class="bi bi-box-seam me-2"></i>Docker</a>
-            <a class="lp-nav-link py-2" href="/websites"><i class="bi bi-globe2 me-2"></i>Websites (Nginx)</a>
-            <a class="lp-nav-link py-2" href="/caddy"><i class="bi bi-shield-fill-check me-2"></i>Caddy Server</a>
-            <a class="lp-nav-link py-2" href="/apache"><i class="bi bi-server me-2"></i>Apache</a>
-            <a class="lp-nav-link py-2" href="/dns"><i class="bi bi-globe2 me-2"></i>DNS Manager</a>
+            <a class="lp-nav-link py-2" href="/nodejs"><i class="bi bi-code-slash me-2"></i>App Runtimes</a>
+            <a class="lp-nav-link py-2" href="/dns"><i class="bi bi-diagram-2 me-2"></i>DNS Manager</a>
             <a class="lp-nav-link py-2" href="/database"><i class="bi bi-database me-2"></i>Databases</a>
-            <a class="lp-nav-link py-2" href="/nodejs"><i class="bi bi-code-slash me-2"></i>Node.js</a>
-            <a class="lp-nav-link py-2" href="/python"><i class="bi bi-filetype-py me-2"></i>Python</a>
-            <a class="lp-nav-link py-2" href="/mongodb"><i class="bi bi-database-fill me-2"></i>MongoDB</a>
-            <a class="lp-nav-link py-2" href="/redis-manager"><i class="bi bi-database-fill-gear me-2"></i>Redis</a>
-            <a class="lp-nav-link py-2" href="/cron"><i class="bi bi-calendar3 me-2"></i>Cron Jobs</a>
+            <a class="lp-nav-link py-2" href="/backup"><i class="bi bi-cloud-arrow-up me-2"></i>Backups</a>
           </div>
         </div>
 
-        <!-- Security Section -->
+        <!-- Security & Network -->
         <div>
-          <span style="font-size:11px; font-weight:600; color:var(--text-muted); text-transform:uppercase; display:block; margin-bottom:8px;">Security</span>
+          <span style="font-size:11px; font-weight:600; color:var(--text-muted); text-transform:uppercase; display:block; margin-bottom:8px;">Security &amp; Network</span>
           <div class="d-flex flex-column gap-1" style="padding-left:10px;">
             <a class="lp-nav-link py-2" href="/security-center"><i class="bi bi-shield-fill-check me-2"></i>Security Center <span class="badge bg-secondary ms-1" style="font-size:9px;">v5</span></a>
             <a class="lp-nav-link py-2" href="/firewall"><i class="bi bi-shield-lock me-2"></i>Firewall</a>
-            <a class="lp-nav-link py-2" href="/ssl"><i class="bi bi-safe me-2"></i>SSL Certificates</a>
-            <a class="lp-nav-link py-2" href="/autoheal"><i class="bi bi-heart-pulse-fill me-2"></i>Auto-Healing</a>
-            <a class="lp-nav-link py-2" href="/vulnerabilities"><i class="bi bi-shield-slash-fill me-2"></i>AI Vulnerabilities</a>
-            <a class="lp-nav-link py-2" href="/ai-repair"><i class="bi bi-robot me-2"></i>AI Auto-Repair</a>
-            <a class="lp-nav-link py-2" href="/waf"><i class="bi bi-shield-fill-exclamation me-2"></i>WAF</a>
-            <a class="lp-nav-link py-2" href="/alerts"><i class="bi bi-bell-fill me-2"></i>Notification Alerts</a>
-            <a class="lp-nav-link py-2" href="/n8n"><i class="bi bi-shuffle me-2"></i>n8n Automation</a>
-            <a class="lp-nav-link py-2" href="/tailscale"><i class="bi bi-shield-shaded me-2"></i>Tailscale VPN</a>
+            <a class="lp-nav-link py-2" href="/tailscale"><i class="bi bi-shield-shaded me-2"></i>Tunnels &amp; VPN</a>
+            <a class="lp-nav-link py-2" href="/autoheal"><i class="bi bi-heart-pulse-fill me-2"></i>Alerts &amp; Auto-Heal</a>
           </div>
         </div>
 
-        <!-- Tools Section -->
+        <!-- Platform & Settings -->
         <div>
-          <span style="font-size:11px; font-weight:600; color:var(--text-muted); text-transform:uppercase; display:block; margin-bottom:8px;">Tools</span>
+          <span style="font-size:11px; font-weight:600; color:var(--text-muted); text-transform:uppercase; display:block; margin-bottom:8px;">Platform &amp; Settings</span>
           <div class="d-flex flex-column gap-1" style="padding-left:10px;">
-            <a class="lp-nav-link py-2" href="/backup"><i class="bi bi-cloud-arrow-up me-2"></i>Backups</a>
-            <a class="lp-nav-link py-2" href="/cloudflare"><i class="bi bi-cloud me-2"></i>Cloudflare Tunnel</a>
+            <a class="lp-nav-link py-2" href="/cluster"><i class="bi bi-diagram-3-fill me-2"></i>Cluster &amp; Fleet</a>
             <a class="lp-nav-link py-2" href="/plugins"><i class="bi bi-plugin me-2"></i>Plugins</a>
-            <a class="lp-nav-link py-2" href="/cluster"><i class="bi bi-diagram-3-fill me-2"></i>Cluster Manager</a>
             {% if loadedPlugins and loadedPlugins|length > 0 %}
               <div style="border-top: 1px solid rgba(255,255,255,0.05); margin: 6px 0;"></div>
               {% for plugin in loadedPlugins %}
@@ -135,8 +128,7 @@
               {% endfor %}
             {% endif %}
             <div style="border-top: 1px solid rgba(255,255,255,0.05); margin: 6px 0;"></div>
-            <a class="lp-nav-link py-2" href="/updater"><i class="bi bi-arrow-up-circle-fill me-2"></i>Panel Updater</a>
-            <a class="lp-nav-link py-2" href="/settings/themes"><i class="bi bi-palette me-2"></i>Themes</a>
+            <a class="lp-nav-link py-2" href="/updater"><i class="bi bi-arrow-up-circle-fill me-2"></i>Updater</a>
             <a class="lp-nav-link py-2" href="/settings/profile"><i class="bi bi-person-fill-gear me-2"></i>Settings</a>
             <a class="lp-nav-link py-2" href="/api-docs"><i class="bi bi-book me-2"></i>API Docs</a>
             <a class="lp-nav-link py-2 text-warning d-none" id="panelUpdateMobileBtn" href="/updater"><i class="bi bi-arrow-up-circle-fill me-2"></i>Update Available!</a>
@@ -202,59 +194,41 @@
       <div class="lp-side-group" data-nav-group="Overview">
         <span class="lp-side-group-title">Overview</span>
         <a href="/dashboard" class="lp-side-link" title="Dashboard"><i class="bi bi-speedometer2"></i><span class="lp-side-label">Dashboard</span></a>
-        <a href="/monitor" class="lp-side-link" title="Monitoring"><i class="bi bi-cpu"></i><span class="lp-side-label">Monitoring</span></a>
-        <a href="/analytics" class="lp-side-link" title="Analytics"><i class="bi bi-bar-chart-fill"></i><span class="lp-side-label">Analytics</span></a>
+        <a href="/monitor" class="lp-side-link" title="Monitoring &amp; Analytics"><i class="bi bi-cpu"></i><span class="lp-side-label">Monitoring</span></a>
       </div>
 
       <div class="lp-side-group" data-nav-group="Core">
-        <span class="lp-side-group-title">Core</span>
+        <span class="lp-side-group-title">Core Operations</span>
         <a href="/terminal" class="lp-side-link" title="Web Terminal"><i class="bi bi-terminal"></i><span class="lp-side-label">Terminal</span></a>
         <a href="/filemanager" class="lp-side-link" title="File Manager"><i class="bi bi-folder2-open"></i><span class="lp-side-label">File Manager</span></a>
-        <a href="/system" class="lp-side-link" title="System"><i class="bi bi-gear-wide-connected"></i><span class="lp-side-label">System &amp; Vault</span></a>
-        <a href="/cron" class="lp-side-link" title="Cron Jobs"><i class="bi bi-calendar3"></i><span class="lp-side-label">Cron Jobs</span></a>
+        <a href="/system" class="lp-side-link" title="System &amp; Vault"><i class="bi bi-gear-wide-connected"></i><span class="lp-side-label">System &amp; Vault</span></a>
+        <a href="/cron" class="lp-side-link" title="Cron &amp; n8n Automation"><i class="bi bi-calendar3"></i><span class="lp-side-label">Cron &amp; Automation</span></a>
       </div>
 
       <div class="lp-side-group" data-nav-group="Infrastructure">
-        <span class="lp-side-group-title">Web &amp; Containers</span>
+        <span class="lp-side-group-title">Web, Apps &amp; Data</span>
+        <a href="/websites" class="lp-side-link" title="Web Servers (Nginx, Caddy, Apache, SSL)"><i class="bi bi-globe2"></i><span class="lp-side-label">Web Servers</span></a>
         <a href="/docker" class="lp-side-link" title="Docker"><i class="bi bi-box-seam"></i><span class="lp-side-label">Docker</span></a>
-        <a href="/websites" class="lp-side-link" title="Websites (Nginx)"><i class="bi bi-globe2"></i><span class="lp-side-label">Websites (Nginx)</span></a>
-        <a href="/caddy" class="lp-side-link" title="Caddy Server"><i class="bi bi-shield-fill-check"></i><span class="lp-side-label">Caddy Server</span></a>
-        <a href="/apache" class="lp-side-link" title="Apache"><i class="bi bi-server"></i><span class="lp-side-label">Apache</span></a>
+        <a href="/nodejs" class="lp-side-link" title="App Runtimes (Node.js &amp; Python)"><i class="bi bi-code-slash"></i><span class="lp-side-label">App Runtimes</span></a>
         <a href="/dns" class="lp-side-link" title="DNS Manager"><i class="bi bi-diagram-2"></i><span class="lp-side-label">DNS Manager</span></a>
-        <a href="/nodejs" class="lp-side-link" title="Node.js"><i class="bi bi-code-slash"></i><span class="lp-side-label">Node.js</span></a>
-        <a href="/python" class="lp-side-link" title="Python"><i class="bi bi-filetype-py"></i><span class="lp-side-label">Python</span></a>
-      </div>
-
-      <div class="lp-side-group" data-nav-group="Databases">
-        <span class="lp-side-group-title">Data &amp; Services</span>
-        <a href="/database" class="lp-side-link" title="Databases"><i class="bi bi-database"></i><span class="lp-side-label">Databases</span></a>
-        <a href="/mongodb" class="lp-side-link" title="MongoDB"><i class="bi bi-database-fill"></i><span class="lp-side-label">MongoDB</span></a>
-        <a href="/redis-manager" class="lp-side-link" title="Redis"><i class="bi bi-database-fill-gear"></i><span class="lp-side-label">Redis</span></a>
+        <a href="/database" class="lp-side-link" title="Databases (SQL, MongoDB, Redis)"><i class="bi bi-database"></i><span class="lp-side-label">Databases</span></a>
         <a href="/backup" class="lp-side-link" title="Backups"><i class="bi bi-cloud-arrow-up"></i><span class="lp-side-label">Backups</span></a>
       </div>
 
       <div class="lp-side-group" data-nav-group="Security">
-        <span class="lp-side-group-title">Security &amp; Hardening</span>
-        <a href="/security-center" class="lp-side-link" title="Security Center v5 (XDR & Anti-DDoS)"><i class="bi bi-shield-fill-check"></i><span class="lp-side-label">Security Center</span><span class="badge bg-secondary ms-auto lp-side-badge" style="font-size:9px;">v5</span></a>
-        <a href="/vulnerabilities" class="lp-side-link" title="Vulnerability Center"><i class="bi bi-shield-slash-fill"></i><span class="lp-side-label">Vulnerabilities</span><span class="badge bg-secondary ms-auto lp-side-badge" style="font-size:9px;">v3.8</span></a>
+        <span class="lp-side-group-title">Security &amp; Network</span>
+        <a href="/security-center" class="lp-side-link" title="Security Center (XDR, WAF &amp; Vulnerabilities)"><i class="bi bi-shield-fill-check"></i><span class="lp-side-label">Security Center</span><span class="badge bg-secondary ms-auto lp-side-badge" style="font-size:9px;">v5</span></a>
         <a href="/firewall" class="lp-side-link" title="Firewall &amp; nftables"><i class="bi bi-shield-lock"></i><span class="lp-side-label">Firewall</span></a>
-        <a href="/waf" class="lp-side-link" title="WAF"><i class="bi bi-shield-fill-exclamation"></i><span class="lp-side-label">WAF &amp; CrowdSec</span></a>
-        <a href="/ssl" class="lp-side-link" title="SSL Certificates"><i class="bi bi-safe"></i><span class="lp-side-label">SSL Certificates</span></a>
-        <a href="/autoheal" class="lp-side-link" title="Auto-Healing"><i class="bi bi-heart-pulse-fill"></i><span class="lp-side-label">Auto-Healing</span></a>
-        <a href="/ai-repair" class="lp-side-link" title="AI Auto-Repair"><i class="bi bi-robot"></i><span class="lp-side-label">AI Auto-Repair</span></a>
-        <a href="/alerts" class="lp-side-link" title="Notification Alerts"><i class="bi bi-bell-fill"></i><span class="lp-side-label">Alerts</span></a>
-        <a href="/tailscale" class="lp-side-link" title="Tailscale VPN"><i class="bi bi-shield-shaded"></i><span class="lp-side-label">Tailscale VPN</span></a>
+        <a href="/tailscale" class="lp-side-link" title="Tunnels &amp; VPN (Tailscale &amp; Cloudflare)"><i class="bi bi-shield-shaded"></i><span class="lp-side-label">Tunnels &amp; VPN</span></a>
+        <a href="/autoheal" class="lp-side-link" title="Alerts, Auto-Healing &amp; AI Repair"><i class="bi bi-heart-pulse-fill"></i><span class="lp-side-label">Alerts &amp; Auto-Heal</span></a>
       </div>
 
       <div class="lp-side-group" data-nav-group="Tools">
-        <span class="lp-side-group-title">Fleet &amp; Platform</span>
-        <a href="/cluster" class="lp-side-link" title="Cluster Manager"><i class="bi bi-diagram-3-fill"></i><span class="lp-side-label">Cluster &amp; mTLS</span></a>
-        <a href="/cloudflare" class="lp-side-link" title="Cloudflare Tunnel"><i class="bi bi-cloud"></i><span class="lp-side-label">Cloudflare Tunnel</span></a>
-        <a href="/n8n" class="lp-side-link" title="n8n Automation"><i class="bi bi-shuffle"></i><span class="lp-side-label">n8n Automation</span></a>
+        <span class="lp-side-group-title">Platform &amp; Settings</span>
+        <a href="/cluster" class="lp-side-link" title="Cluster &amp; Fleet"><i class="bi bi-diagram-3-fill"></i><span class="lp-side-label">Cluster &amp; Fleet</span></a>
         <a href="/plugins" class="lp-side-link" title="Plugins"><i class="bi bi-plugin"></i><span class="lp-side-label">Plugins</span></a>
         <a href="/updater" class="lp-side-link" title="Panel Updater"><i class="bi bi-arrow-up-circle"></i><span class="lp-side-label">Updater</span></a>
-        <a href="/settings/profile" class="lp-side-link" title="Settings"><i class="bi bi-person-fill-gear"></i><span class="lp-side-label">Settings</span></a>
-        <a href="/settings/themes" class="lp-side-link" title="Themes"><i class="bi bi-palette"></i><span class="lp-side-label">Themes</span></a>
+        <a href="/settings/profile" class="lp-side-link" title="Settings &amp; Themes"><i class="bi bi-person-fill-gear"></i><span class="lp-side-label">Settings</span></a>
         <a href="/api-docs" class="lp-side-link" title="API Docs"><i class="bi bi-book"></i><span class="lp-side-label">API Docs</span></a>
       </div>
 
@@ -274,6 +248,7 @@
     <div class="lp-app-main">
       <!-- Main Content Area -->
       <div class="lp-container">
+        <div id="lpModuleHubBar" class="mb-3" style="display:none;"></div>
         {% block body %}{% endblock %}
       </div>
 
