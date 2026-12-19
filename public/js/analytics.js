@@ -5,6 +5,7 @@
 
 const AnalyticsPage = {
   charts: {},
+  activeTab: 'overview',
 
   async init() {
     await LP.init();
@@ -39,11 +40,16 @@ const AnalyticsPage = {
     const hours = parseInt(document.getElementById('anlTimeRange').value) || 24;
     await this.loadOverview(hours);
     await this.loadMetricsCharts(hours);
+    if (this.activeTab === 'logs') await this.loadLogs();
+    if (this.activeTab === 'services') await this.loadServices();
+    if (this.activeTab === 'processes') await this.loadProcesses(this._currentProcSort || 'cpu');
+    if (this.activeTab === 'network') await this.loadNetwork();
   },
 
   // ── Tab Switching ────────────────────────────────────
 
   switchTab(tabId) {
+    this.activeTab = tabId;
     document.querySelectorAll('.anl-tab').forEach(t => t.classList.remove('active'));
     document.querySelectorAll('.anl-tab-content').forEach(t => t.classList.remove('active'));
 
@@ -246,13 +252,38 @@ const AnalyticsPage = {
       const stats = res.data?.stats;
       const series = LP.asArray(res.data, 'series');
 
+      const metricsTab = document.getElementById('tab-metrics');
+      let emptyBanner = document.getElementById('mtEmptyState');
       if (!series || series.length === 0) {
-        document.querySelectorAll('#tab-metrics canvas').forEach(c => {
-          const parent = c.parentElement;
-          parent.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);font-size:13px;">No historical data available for this period.</div>';
+        ['mtCpuChart', 'mtRamChart', 'mtDiskChart', 'mtNetChart'].forEach(id => {
+          if (this.charts[id]) {
+            this.charts[id].destroy();
+            delete this.charts[id];
+          }
+          const c = document.getElementById(id);
+          if (c) c.style.display = 'none';
+        });
+        if (!emptyBanner && metricsTab) {
+          emptyBanner = document.createElement('div');
+          emptyBanner.id = 'mtEmptyState';
+          emptyBanner.style.cssText = 'padding:16px;margin-bottom:16px;text-align:center;color:var(--text-muted);font-size:13px;background:rgba(0,0,0,0.08);border:1px solid var(--glass-border);border-radius:10px;';
+          emptyBanner.textContent = 'No historical data available for this period.';
+          metricsTab.prepend(emptyBanner);
+        } else if (emptyBanner) {
+          emptyBanner.style.display = 'block';
+        }
+        ['mtCpuStats', 'mtRamStats', 'mtDiskStats'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.innerHTML = '';
         });
         return;
       }
+
+      if (emptyBanner) emptyBanner.style.display = 'none';
+      ['mtCpuChart', 'mtRamChart', 'mtDiskChart', 'mtNetChart'].forEach(id => {
+        const c = document.getElementById(id);
+        if (c) c.style.display = 'block';
+      });
 
       const labels = series.map(s => {
         const d = new Date(s.t);
@@ -537,6 +568,7 @@ const AnalyticsPage = {
   // ══════════════════════════════════════════════════════
 
   async loadProcesses(sortBy = 'cpu') {
+    this._currentProcSort = sortBy;
     document.querySelectorAll('#sortCpuBtn, #sortMemBtn').forEach(b => b.classList.remove('active'));
     const btn = document.getElementById(sortBy === 'cpu' ? 'sortCpuBtn' : 'sortMemBtn');
     if (btn) btn.classList.add('active');

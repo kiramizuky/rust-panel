@@ -921,10 +921,22 @@ pub async fn n8n_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     } else {
         "not_installed"
     };
+    let info_val = container_info.or_else(|| {
+        if running {
+            Some(json!({
+                "id": if svc_running { "systemd" } else { "local" },
+                "name": "n8n",
+                "status": if svc_running { "active (systemd)" } else { "listening on :5678" },
+                "state": "running",
+            }))
+        } else {
+            None
+        }
+    });
     Ok(ok(
         json!({
             "status": status,
-            "info": container_info,
+            "info": info_val,
             "installed": bin_installed || !containers.is_empty(),
             "running": running,
             "serviceState": svc_state,

@@ -221,13 +221,13 @@ const MonitorPage = (() => {
     try {
       const res = await LP.post(`/monitor/processes/${pid}/kill`, { signal });
       if (res?.success) {
-        LP.toast('success', res.message || `Process ${pid} killed`);
+        LP.toast(res.message || `Process ${pid} killed`, 'success');
         setTimeout(fetchProcesses, 1000);
       } else {
-        LP.toast('error', res?.message || 'Failed to kill process');
+        LP.toast(res?.message || 'Failed to kill process', 'error');
       }
     } catch (err) {
-      LP.toast('error', 'Error killing process');
+      LP.toast('Error killing process', 'error');
     }
   }
 
@@ -244,7 +244,7 @@ const MonitorPage = (() => {
 
   async function fetchProcesses() {
     const tbody = document.getElementById('processesTableBody');
-    tbody.innerHTML = `<tr><td colspan="6" class="text-center py-4"><span class="spinner-border spinner-border-sm me-2" role="status"></span>Loading processes...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="text-center py-4"><span class="spinner-border spinner-border-sm me-2" role="status"></span>Loading processes...</td></tr>`;
     
     try {
       const res = await LP.get('/monitor/processes');
@@ -252,10 +252,10 @@ const MonitorPage = (() => {
         processesList = LP.asArray(res.data, 'processes');
         renderProcessesTable();
       } else {
-        tbody.innerHTML = `<tr><td colspan="6" class="text-center text-danger py-4">Failed to fetch processes: ${LP.escHtml(res?.message || 'Unknown error')}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" class="text-center text-danger py-4">Failed to fetch processes: ${LP.escHtml(res?.message || 'Unknown error')}</td></tr>`;
       }
     } catch (err) {
-      tbody.innerHTML = `<tr><td colspan="6" class="text-center text-danger py-4">Error loading processes.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="text-center text-danger py-4">Error loading processes.</td></tr>`;
     }
   }
 

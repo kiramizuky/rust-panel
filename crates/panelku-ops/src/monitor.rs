@@ -294,18 +294,43 @@ pub async fn get_dashboard(
     ))
 }
 
+#[derive(serde::Deserialize)]
+pub struct KillProcessBody {
+    pub signal: Option<String>,
+}
+
 pub async fn kill_process(
     user: AuthUser,
     axum::extract::Path(pid): axum::extract::Path<u32>,
+    body: Option<axum::Json<KillProcessBody>>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("monitor", "delete")?;
     if pid <= 1 {
         return Err(AppError::BadRequest("Cannot kill PID <= 1".into()));
     }
-    let pid_str = pid.to_string();
-    let out = panelku_core::guard::run_safe_command("kill", &["-15", &pid_str], 3000).await;
-    if !out.ok {
-        return Err(AppError::Internal(format!("Failed to kill process: {}", out.stderr)));
+    if pid == std::process::id() {
+        return Err(AppError::BadRequest(
+            "Cannot kill the Panelku server process itself".into(),
+        ));
     }
-    Ok(ok(json!({ "pid": pid, "killed": true }), "Process signaled"))
+    let raw_sig = body
+        .and_then(|b| b.0.signal)
+        .unwrap_or_else(|| "SIGTERM".into());
+    let (flag, sig_name) = match raw_sig.trim().to_ascii_uppercase().as_str() {
+        "SIGKILL" | "9" | "KILL" => ("-9", "SIGKILL"),
+        "SIGHUP" | "1" | "HUP" => ("-1", "SIGHUP"),
+        _ => ("-15", "SIGTERM"),
+    };
+    let pid_str = pid.to_string();
+    let out = panelku_core::guard::run_safe_command("kill", &[flag, &pid_str], 3000).await;
+    if !out.ok {
+        return Err(AppError::Internal(format!(
+            "Failed to send {sig_name} to process {pid}: {}",
+            out.stderr
+        )));
+    }
+    Ok(ok(
+        json!({ "pid": pid, "signal": sig_name, "killed": true }),
+        format!("Sent {sig_name} to process {pid}"),
+    ))
 }

@@ -80,7 +80,7 @@ const N8nPage = (() => {
           openLinkArea.style.display = 'none';
         } else if (status === 'running') {
           statusText.innerHTML = '<span class="text-success"><i class="bi bi-check-circle-fill"></i> Active / Running</span>';
-          containerInfo.textContent = `Running container: ${info.id} (${info.status})`;
+          containerInfo.textContent = (info && info.id) ? `Running container: ${info.id} (${info.status})` : 'Running service on port 5678';
           btnInstall.style.display = 'none';
           btnStop.style.display = 'block';
           btnUninstall.style.display = 'block';

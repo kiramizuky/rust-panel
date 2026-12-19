@@ -15,9 +15,15 @@ pub struct AiChatBody {
     pub prompt: String,
 }
 
+#[derive(Deserialize)]
+pub struct AnalyticsHistoryQuery {
+    pub hours: Option<i64>,
+}
+
 pub async fn analytics_overview(
     user: AuthUser,
     State(ctx): State<PluginsCtx>,
+    axum::extract::Query(q): axum::extract::Query<AnalyticsHistoryQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("analytics", "read")?;
 
@@ -34,12 +40,26 @@ pub async fn analytics_overview(
         .await
         .unwrap_or((0,));
 
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT timestamp, metrics FROM monitor_history ORDER BY timestamp DESC LIMIT 120",
-    )
-    .fetch_all(&ctx.db)
-    .await
-    .unwrap_or_default();
+    let rows: Vec<(String, String)> = if let Some(hours) = q.hours {
+        let h = hours.clamp(1, 720);
+        let cutoff = (chrono::Utc::now() - chrono::Duration::hours(h)).to_rfc3339();
+        let limit = (h * 60).min(1500);
+        sqlx::query_as(
+            "SELECT timestamp, metrics FROM monitor_history WHERE timestamp >= ?1 ORDER BY timestamp DESC LIMIT ?2",
+        )
+        .bind(cutoff)
+        .bind(limit)
+        .fetch_all(&ctx.db)
+        .await
+        .unwrap_or_default()
+    } else {
+        sqlx::query_as(
+            "SELECT timestamp, metrics FROM monitor_history ORDER BY timestamp DESC LIMIT 120",
+        )
+        .fetch_all(&ctx.db)
+        .await
+        .unwrap_or_default()
+    };
 
     let mut series: Vec<Value> = rows
         .into_iter()
@@ -486,6 +506,7 @@ pub async fn analytics_network(user: AuthUser) -> Result<impl IntoResponse, AppE
 pub struct SystemLogsQuery {
     #[serde(rename = "type")]
     pub log_type: Option<String>,
+    pub lines: Option<usize>,
 }
 
 pub async fn analytics_logs_system(
@@ -494,13 +515,41 @@ pub async fn analytics_logs_system(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("analytics", "read")?;
     let kind = q.log_type.as_deref().unwrap_or("syslog");
+    let max_lines = q.lines.unwrap_or(150).clamp(10, 1000);
+    let max_lines_str = max_lines.to_string();
     let log_file = panelku_core::distro::syslog_path(kind);
-    let out = panelku_core::guard::run_safe_command(
-        "journalctl",
-        &["-n", "150", "--no-pager"],
-        5000,
-    )
-    .await;
+    let out = match kind {
+        "kern" => {
+            panelku_core::guard::run_safe_command(
+                "journalctl",
+                &["-k", "-n", &max_lines_str, "--no-pager"],
+                5000,
+            )
+            .await
+        }
+        "auth" => {
+            panelku_core::guard::run_safe_command(
+                "journalctl",
+                &[
+                    "SYSLOG_FACILITY=4",
+                    "SYSLOG_FACILITY=10",
+                    "-n",
+                    &max_lines_str,
+                    "--no-pager",
+                ],
+                5000,
+            )
+            .await
+        }
+        _ => {
+            panelku_core::guard::run_safe_command(
+                "journalctl",
+                &["-n", &max_lines_str, "--no-pager"],
+                5000,
+            )
+            .await
+        }
+    };
     let raw_logs = if out.ok && !out.stdout.trim().is_empty() {
         out.stdout
     } else {
@@ -509,7 +558,7 @@ pub async fn analytics_logs_system(
     let lines: Vec<Value> = raw_logs
         .lines()
         .rev()
-        .take(150)
+        .take(max_lines)
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
@@ -532,7 +581,9 @@ pub async fn analytics_logs_system(
 #[serde(rename_all = "camelCase")]
 pub struct WebLogsQuery {
     pub service: Option<String>,
+    #[serde(rename = "type", alias = "logType", alias = "log_type")]
     pub log_type: Option<String>,
+    pub lines: Option<usize>,
 }
 
 pub async fn analytics_logs_web(
@@ -542,6 +593,7 @@ pub async fn analytics_logs_web(
     user.require_permission("analytics", "read")?;
     let svc = q.service.as_deref().unwrap_or("nginx");
     let kind = q.log_type.as_deref().unwrap_or("access");
+    let max_lines = q.lines.unwrap_or(150).clamp(10, 1000);
     let path = match (svc, kind) {
         ("apache" | "apache2" | "httpd", "error") => {
             if std::path::Path::new("/var/log/apache2/error.log").exists() {
@@ -564,7 +616,7 @@ pub async fn analytics_logs_web(
     let lines: Vec<Value> = raw_logs
         .lines()
         .rev()
-        .take(150)
+        .take(max_lines)
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
@@ -583,6 +635,7 @@ pub async fn analytics_logs_web(
 #[derive(Deserialize)]
 pub struct ExportMetricsQuery {
     pub format: Option<String>,
+    pub hours: Option<i64>,
 }
 
 pub async fn analytics_metrics_export(
@@ -591,9 +644,12 @@ pub async fn analytics_metrics_export(
     axum::extract::Query(q): axum::extract::Query<ExportMetricsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("analytics", "read")?;
+    let h = q.hours.unwrap_or(24).clamp(1, 720);
+    let cutoff = (chrono::Utc::now() - chrono::Duration::hours(h)).to_rfc3339();
     let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT timestamp, metrics FROM monitor_history ORDER BY timestamp DESC LIMIT 500",
+        "SELECT timestamp, metrics FROM monitor_history WHERE timestamp >= ?1 ORDER BY timestamp DESC LIMIT 2000",
     )
+    .bind(cutoff)
     .fetch_all(&ctx.db)
     .await?;
 
