@@ -170,10 +170,26 @@ async fn handle_pty_socket(
             c.args(["-", u]);
             c
         } else {
-            CommandBuilder::new("/bin/login")
+            let mut c = CommandBuilder::new("su");
+            c.args([
+                "-s",
+                "/bin/sh",
+                "nobody",
+                "-c",
+                "printf 'PanelKu OS Login (non-root user)\\nUsername: '; read -r u; case \"$u\" in ''|root|*[!a-zA-Z0-9_-]*) echo 'Login root langsung dinonaktifkan. Masukkan username Linux non-root lalu gunakan sudo.'; exit 1;; esac; exec su - \"$u\"",
+            ]);
+            c
         }
     } else {
-        CommandBuilder::new("/bin/login")
+        let mut c = CommandBuilder::new("su");
+        c.args([
+            "-s",
+            "/bin/sh",
+            "nobody",
+            "-c",
+            "printf 'PanelKu OS Login (non-root user)\\nUsername: '; read -r u; case \"$u\" in ''|root|*[!a-zA-Z0-9_-]*) echo 'Login root langsung dinonaktifkan. Masukkan username Linux non-root lalu gunakan sudo.'; exit 1;; esac; exec su - \"$u\"",
+        ]);
+        c
     };
     cmd.env("TERM", "xterm-256color");
     let Ok(mut child) = pair.slave.spawn_command(cmd) else {

@@ -218,8 +218,8 @@
         <form id="terminalLoginForm" data-lp-submit="TerminalPage.submitLogin">
           <div class="lp-form-group mb-0">
             <label class="lp-label">OS Username</label>
-            <input type="text" id="osUser" class="lp-input" value="root" placeholder="Enter OS user" required autocomplete="off">
-            <small style="color:var(--text-muted); font-size:11px; margin-top:5px; display:block;">Defaults to root. If non-root, it will prompt for OS password inside the terminal.</small>
+            <input type="text" id="osUser" class="lp-input" value="" placeholder="Enter non-root OS username (e.g. ubuntu, admin)" required autocomplete="off">
+            <small style="color:var(--text-muted); font-size:11px; margin-top:5px; display:block;">Direct root login is disabled for security. Enter a non-root Linux username; you will be prompted for its OS password inside the terminal, then you can use <code>sudo</code> if needed.</small>
           </div>
         </form>
       </div>

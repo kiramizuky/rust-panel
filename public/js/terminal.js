@@ -8,7 +8,7 @@ const TerminalPage = (() => {
   let tabs = {};
   let activeTabId = null;
   let tabCounter = 0;
-  let selectedOsUser = 'root';
+  let selectedOsUser = '';
   let loginModal = null;
   let nodeId = null;
 
@@ -209,7 +209,7 @@ const TerminalPage = (() => {
       const tabId = Object.keys(tabs).find(id => tabs[id].sessionId === data.sessionId);
       if (tabId) {
         const tab = tabs[tabId];
-        tab.term.write(`\r\n\x1b[33m[Process exited with code ${data.exitCode}]\x1b[0m\r\n`);
+        tab.term.write(`\r\n\x1b[33m[Process exited with code ${data.exitCode ?? 0}]\x1b[0m\r\n`);
         tab.sessionId = null;
         tab.needsRecreate = true;
         tab.lastOffset = 0;

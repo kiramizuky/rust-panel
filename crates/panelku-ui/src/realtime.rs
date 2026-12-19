@@ -257,8 +257,10 @@ pub fn init_socketio(
                         return;
                     };
 
-                    // Never spawn passwordless `su` to a client-supplied OS user.
-                    // Only allow a server-configured PANELKU_TERMINAL_USER; otherwise require /bin/login.
+                    // Never spawn passwordless `su` to a client-supplied OS user, and avoid raw /bin/login
+                    // which exits immediately in non-utmp systemd PTYs.
+                    // Instead, drop privilege to `nobody` before invoking `su - <user>` so PAM always
+                    // prompts for the OS user's password inside the terminal.
                     let mut cmd = if cfg!(windows) {
                         CommandBuilder::new("powershell.exe")
                     } else {
@@ -276,19 +278,43 @@ pub fn init_socketio(
                             c.args(["-", os_user]);
                             c
                         } else {
-                            CommandBuilder::new("/bin/login")
+                            let req_user = payload
+                                .as_ref()
+                                .and_then(|v| v.get("osUser"))
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|u| {
+                                    !u.is_empty()
+                                        && !u.eq_ignore_ascii_case("root")
+                                        && u.len() <= 32
+                                        && !u.starts_with('-')
+                                        && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                                });
+                            let mut c = CommandBuilder::new("su");
+                            if let Some(u) = req_user {
+                                c.args([
+                                    "-s",
+                                    "/bin/sh",
+                                    "nobody",
+                                    "-c",
+                                    "exec su - \"$1\"",
+                                    "_",
+                                    u,
+                                ]);
+                            } else {
+                                c.args([
+                                    "-s",
+                                    "/bin/sh",
+                                    "nobody",
+                                    "-c",
+                                    "printf 'PanelKu OS Login (non-root user)\\nUsername: '; read -r u; case \"$u\" in ''|root|*[!a-zA-Z0-9_-]*) echo 'Login root langsung dinonaktifkan. Masukkan username Linux non-root lalu gunakan sudo.'; exit 1;; esac; exec su - \"$u\"",
+                                ]);
+                            }
+                            c
                         }
                     };
                     cmd.env("TERM", "xterm-256color");
                     cmd.env("COLORTERM", "truecolor");
-                    if let Some(cwd) = payload
-                        .as_ref()
-                        .and_then(|v| v.get("cwd"))
-                        .and_then(|v| v.as_str())
-                        .filter(|s| !s.is_empty() && !s.contains('\0') && std::path::Path::new(s).is_dir())
-                    {
-                        cmd.cwd(cwd);
-                    }
 
                     let Ok(mut child) = pair.slave.spawn_command(cmd) else {
                         let _ = socket.emit("terminal:error", &json!({ "message": "Failed to spawn shell" }));
@@ -314,6 +340,7 @@ pub fn init_socketio(
                     let _ = socket.emit("terminal:created", &json!({ "sessionId": session_id }));
 
                     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64);
+                    let (exit_tx, exit_rx) = tokio::sync::oneshot::channel::<u32>();
                     std::thread::spawn(move || {
                         let mut buf = [0u8; 4096];
                         while let Ok(n) = reader.read(&mut buf) {
@@ -324,7 +351,8 @@ pub fn init_socketio(
                                 break;
                             }
                         }
-                        let _ = child.wait();
+                        let code = child.wait().map(|st| st.exit_code()).unwrap_or(0);
+                        let _ = exit_tx.send(code);
                     });
 
                     let sid_out = session_id.clone();
@@ -340,8 +368,12 @@ pub fn init_socketio(
                                 break;
                             }
                         }
+                        let exit_code = exit_rx.await.unwrap_or(0);
                         sessions_exit.remove(&sid_out);
-                        let _ = sock_out.emit("terminal:exit", &json!({ "sessionId": sid_out }));
+                        let _ = sock_out.emit(
+                            "terminal:exit",
+                            &json!({ "sessionId": sid_out, "exitCode": exit_code }),
+                        );
                     });
                 }
             });
