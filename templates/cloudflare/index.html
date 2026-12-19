@@ -71,20 +71,26 @@ const CloudflarePage = (() => {
           btnStop.style.display = 'none';
         } else if (status === 'running') {
           statusText.innerHTML = '<span class="text-success"><i class="bi bi-check-circle-fill"></i> Connected</span>';
-          containerInfo.textContent = `Running container: ${info.id} (${info.status})`;
+          containerInfo.textContent = (info && info.id)
+            ? `Running container: ${info.id} (${info.status})`
+            : `Running via host service (${res.data.serviceState || 'active'})`;
           btnStop.style.display = 'block';
         } else if (status === 'not_installed') {
           statusText.innerHTML = '<span class="text-muted"><i class="bi bi-x-circle"></i> Not Installed / Configured</span>';
           containerInfo.textContent = '';
           btnStop.style.display = 'none';
         } else {
-          statusText.innerHTML = `<span class="text-warning"><i class="bi bi-exclamation-circle-fill"></i> ${status}</span>`;
+          statusText.innerHTML = `<span class="text-warning"><i class="bi bi-exclamation-circle-fill"></i> ${LP.escHtml(status)}</span>`;
           containerInfo.textContent = info ? `Container status: ${info.status}` : '';
-          btnStop.style.display = 'block';
+          btnStop.style.display = (status !== 'stopped' || info) ? 'block' : 'none';
         }
+      } else {
+        document.getElementById('tunnelStatusText').innerHTML = `<span class="text-danger"><i class="bi bi-exclamation-triangle-fill"></i> ${LP.escHtml(res?.message || 'Failed to load status')}</span>`;
       }
     } catch (e) {
       console.error(e);
+      const statusText = document.getElementById('tunnelStatusText');
+      if (statusText) statusText.innerHTML = '<span class="text-danger"><i class="bi bi-exclamation-triangle-fill"></i> Connection error</span>';
     }
   }
 
@@ -121,7 +127,8 @@ const CloudflarePage = (() => {
 })();
 window.CloudflarePage = CloudflarePage;
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  await LP.init();
   CloudflarePage.loadStatus();
 });
 </script>

@@ -126,8 +126,8 @@ const AIRepairPage = {
           <div style="max-height:250px;overflow-y:auto;">
             ${LP.asArray(data.services).map(s => `
               <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.04);font-size:12px;">
-                <span style="color:var(--text-primary);">${s.name}</span>
-                <span class="lp-badge lp-badge-${s.status === 'running' ? 'success' : (s.status === 'stopped' ? 'danger' : 'secondary')}" style="font-size:9px;">${s.status}</span>
+                <span style="color:var(--text-primary);">${LP.escHtml(s.name)}</span>
+                <span class="lp-badge lp-badge-${s.status === 'running' ? 'success' : (s.status === 'stopped' ? 'danger' : 'secondary')}" style="font-size:9px;">${LP.escHtml(s.status)}</span>
               </div>
             `).join('') || '<div style="color:var(--text-muted);">No service data</div>'}
           </div>
@@ -172,8 +172,8 @@ const AIRepairPage = {
             : LP.asArray(data.issues).map(i => `
               <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.04);font-size:12px;">
                 <span style="color:var(--text-primary);">
-                  <span class="lp-badge lp-badge-${issueColors[i.severity] || 'secondary'}" style="font-size:8px;text-transform:uppercase;margin-right:8px;">${i.severity}</span>
-                  ${i.name || i.type}${i.value ? ` (${i.value}%)` : ''}
+                  <span class="lp-badge lp-badge-${issueColors[i.severity] || 'secondary'}" style="font-size:8px;text-transform:uppercase;margin-right:8px;">${LP.escHtml(i.severity)}</span>
+                  ${LP.escHtml(i.name || i.type)}${i.value ? ` (${LP.escHtml(i.value)}%)` : ''}
                 </span>
               </div>
             `).join('')}
@@ -184,7 +184,7 @@ const AIRepairPage = {
               <i class="bi bi-lightbulb text-warning me-1"></i> Recommendations
             </h6>
             ${LP.asArray(data.recommendations).map(r => `
-              <div style="font-size:12px;color:var(--text-secondary);padding:4px 0;">• ${r}</div>
+              <div style="font-size:12px;color:var(--text-secondary);padding:4px 0;">• ${LP.escHtml(r)}</div>
             `).join('')}
           </div>
         ` : ''}
@@ -278,6 +278,8 @@ const AIRepairPage = {
         }
 
         outputEl.innerHTML = html;
+      } else {
+        outputEl.textContent = 'Suggestion failed: ' + (res?.message || 'Unknown error');
       }
     } catch { outputEl.textContent = 'Error getting fix suggestion'; }
   },
@@ -314,23 +316,7 @@ const AIRepairPage = {
   },
 
   async runFix(fixId) {
-    const fixParams = {};
     const pattern = LP.asArray(this.fixPatterns).find(p => p.id === fixId);
-
-    // Ask for params based on fix type
-    if (fixId === 'port.conflict') {
-      const port = await LP.prompt('Enter the port number to resolve conflict:', '8080', 'Resolve Port Conflict');
-      if (!port) return;
-      fixParams.port = port;
-    } else if (fixId === 'service.down') {
-      const service = await LP.prompt('Enter the service name to restart:', 'nginx', 'Restart Service');
-      if (!service) return;
-      fixParams.service = service;
-    } else if (fixId === 'permission.denied') {
-      const path = await LP.prompt('Enter the directory path to fix permissions:', '/var/www', 'Fix Permissions');
-      if (!path) return;
-      fixParams.path = path;
-    }
 
     if (!(await LP.confirm(`Apply auto-fix for "${pattern?.name || fixId}"? This may restart services or kill processes.`, 'Confirm Auto-Fix'))) return;
 
@@ -340,7 +326,7 @@ const AIRepairPage = {
     outputEl.textContent = 'Applying fix...';
 
     try {
-      const res = await LP.post('/ai-repair/apply-fix', { fixId, ...fixParams });
+      const res = await LP.post('/ai-repair/apply-fix', { fixId });
       if (res?.success) {
         outputEl.textContent = res.data?.result || res.message || 'Fix applied';
         if (res.data?.diagnosis) outputEl.textContent = `Diagnosis:\n${res.data.diagnosis}\n\nResult:\n${res.data.result || res.message}`;
@@ -357,20 +343,24 @@ const AIRepairPage = {
 
   // ── Nginx Test ───────────────────────────────────────
   async loadNginxTest() {
-    document.getElementById('logInput').value = '';
-    document.getElementById('logInput').placeholder = 'Running nginx config test...';
+    const logInput = document.getElementById('logInput');
+    logInput.value = '';
+    logInput.placeholder = 'Running nginx config test...';
 
     try {
-      // Get nginx test output
-      const _res = await fetch('/api/system/services/manage', {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${LP.state.accessToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ service: 'nginx', action: 'status' }),
-      });
-      document.getElementById('logInput').placeholder = 'Paste your log content here...';
-      document.getElementById('logInput').value = 'Run: nginx -t in the Terminal to test Nginx configuration.\nPaste the output here for AI analysis.';
-      LP.toast('Please run "nginx -t" in Terminal and paste the output', 'info');
-    } catch { /* ignore */ }
+      const res = await LP.get('/ai-repair/nginx-test');
+      logInput.placeholder = 'Paste your log content here...';
+      if (res?.success) {
+        logInput.value = res.data?.output || 'nginx -t produced no output';
+        LP.toast(res.data?.ok ? 'Nginx config test passed!' : 'Nginx config errors detected — click Analyze', res.data?.ok ? 'success' : 'warning');
+      } else {
+        logInput.value = res?.message || 'Failed to run nginx -t';
+        LP.toast(res?.message || 'Nginx test failed', 'error');
+      }
+    } catch {
+      logInput.placeholder = 'Paste your log content here...';
+      logInput.value = 'Error running nginx -t';
+    }
   },
 
   // ── Trends ───────────────────────────────────────────

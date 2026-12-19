@@ -23,7 +23,7 @@ pub struct MongoDbQuery {
 
 #[derive(Deserialize)]
 pub struct MongoDumpBody {
-    pub database: String,
+    pub database: Option<String>,
 }
 
 fn validate_mongo_name(name: &str) -> Result<(), AppError> {
@@ -62,6 +62,44 @@ pub async fn get_status(
             "version": ver.stdout.lines().next().unwrap_or("").trim(),
         }),
         "Status MongoDB berhasil diambil",
+    ))
+}
+
+pub async fn server_info(
+    user: AuthUser,
+    State(_ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("mongodb", "read")?;
+    let status_out = run_safe_command(
+        "mongosh",
+        &[
+            "--quiet",
+            "--eval",
+            "JSON.stringify((function(){ var s = db.serverStatus(); return { uptime: s.uptime, connections: s.connections, storageEngine: s.storageEngine ? s.storageEngine.name : '', mem: s.mem, opcounters: s.opcounters }; })())",
+        ],
+        10_000,
+    )
+    .await;
+    let dbs_out = run_safe_command(
+        "mongosh",
+        &[
+            "--quiet",
+            "--eval",
+            "JSON.stringify(db.adminCommand({ listDatabases: 1 }).databases || [])",
+        ],
+        10_000,
+    )
+    .await;
+    let server_val: Value =
+        serde_json::from_str(status_out.stdout.trim()).unwrap_or_else(|_| json!({}));
+    let databases_val: Value =
+        serde_json::from_str(dbs_out.stdout.trim()).unwrap_or_else(|_| json!([]));
+    Ok(ok(
+        json!({
+            "server": { "server": server_val },
+            "databases": databases_val,
+        }),
+        "Informasi server MongoDB diambil",
     ))
 }
 
@@ -140,7 +178,7 @@ pub async fn list_collections(
             &q.database,
             "--quiet",
             "--eval",
-            "JSON.stringify(db.getCollectionNames())",
+            "JSON.stringify(db.getCollectionNames().map(function(n){ return { name: n, count: db.getCollection(n).estimatedDocumentCount() }; }))",
         ],
         10_000,
     )
@@ -167,9 +205,17 @@ pub async fn dump_database(
     Json(body): Json<MongoDumpBody>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("mongodb", "manage")?;
-    validate_mongo_name(&body.database)?;
+    let db_opt = body
+        .database
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(db) = db_opt {
+        validate_mongo_name(db)?;
+    }
 
-    let lock_key = format!("mongo_dump:{}", body.database);
+    let label = db_opt.unwrap_or("all");
+    let lock_key = format!("mongo_dump:{label}");
     let guard = ctx
         .locks
         .try_acquire_owned(&lock_key)
@@ -181,20 +227,23 @@ pub async fn dump_database(
         .map_err(|e| AppError::Internal(format!("Gagal membuat direktori backup: {e}")))?;
 
     let ts = chrono::Utc::now().format("%Y%m%d_%H%M%S");
-    let archive_path = backup_dir.join(format!("{}_{}.archive.gz", body.database, ts));
+    let archive_path = backup_dir.join(format!("{label}_{ts}.archive.gz"));
     let archive_arg = format!("--archive={}", archive_path.to_string_lossy());
+
+    let mut args = Vec::new();
+    if let Some(db) = db_opt {
+        args.push("--db".into());
+        args.push(db.to_string());
+    }
+    args.push(archive_arg);
+    args.push("--gzip".into());
 
     let process_id = ctx
         .processes
         .spawn_command(
-            format!("Mongodump {}", body.database),
+            format!("Mongodump {label}"),
             "mongodump",
-            vec![
-                "--db".into(),
-                body.database.clone(),
-                archive_arg,
-                "--gzip".into(),
-            ],
+            args,
             Some(guard),
         )
         .await;
@@ -202,7 +251,7 @@ pub async fn dump_database(
     Ok(ok(
         json!({
             "processId": process_id,
-            "database": body.database,
+            "database": label,
             "archivePath": archive_path.to_string_lossy(),
         }),
         "Proses dump MongoDB dimulai",
@@ -305,8 +354,9 @@ pub async fn list_users(user: AuthUser) -> Result<impl IntoResponse, AppError> {
 #[derive(Deserialize)]
 pub struct MongoQueryBody {
     pub database: String,
-    pub collection: String,
+    pub collection: Option<String>,
     pub filter: Option<Value>,
+    pub query: Option<String>,
 }
 
 pub async fn run_query(
@@ -315,15 +365,30 @@ pub async fn run_query(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("mongodb", "read")?;
     validate_mongo_name(&body.database)?;
-    validate_mongo_name(&body.collection)?;
-    let filter_str = body.filter.unwrap_or_else(|| json!({})).to_string();
-    let eval = format!(
-        "JSON.stringify(db.getCollection('{}').find({}).limit(50).toArray())",
-        body.collection, filter_str
-    );
+    let eval = if let Some(q) = body.query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        format!("JSON.stringify((function(){{ return {q}; }})())")
+    } else {
+        let col = body
+            .collection
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| AppError::BadRequest("collection atau query wajib diisi".into()))?;
+        validate_mongo_name(col)?;
+        let filter_str = body.filter.unwrap_or_else(|| json!({})).to_string();
+        format!(
+            "JSON.stringify(db.getCollection('{col}').find({filter_str}).limit(50).toArray())"
+        )
+    };
     let out = run_safe_command("mongosh", &[&body.database, "--quiet", "--eval", &eval], 10_000).await;
-    let docs: Value = serde_json::from_str(out.stdout.trim()).unwrap_or_else(|_| json!([]));
-    Ok(ok(json!({ "documents": docs }), "Query MongoDB selesai"))
+    if !out.ok {
+        return Err(AppError::BadRequest(format!("MongoDB query error: {}", out.stderr)));
+    }
+    let parsed: Value = serde_json::from_str(out.stdout.trim()).unwrap_or_else(|_| json!(out.stdout.trim()));
+    Ok(ok(
+        json!({ "result": parsed, "documents": parsed }),
+        "Query MongoDB selesai",
+    ))
 }
 
 pub async fn create_database(
@@ -353,8 +418,29 @@ pub async fn create_user(
     let db = body["database"].as_str().unwrap_or("admin").trim();
     validate_mongo_name(uname)?;
     validate_mongo_name(db)?;
+    let roles_json = if let Some(roles_arr) = body["roles"].as_array().filter(|a| !a.is_empty()) {
+        let mut sanitized = Vec::new();
+        for r in roles_arr {
+            if let (Some(role), Some(rdb)) = (r["role"].as_str(), r["db"].as_str()) {
+                let role_t = role.trim();
+                let rdb_t = rdb.trim();
+                if role_t.chars().all(|c| c.is_ascii_alphanumeric())
+                    && validate_mongo_name(rdb_t).is_ok()
+                {
+                    sanitized.push(json!({ "role": role_t, "db": rdb_t }));
+                }
+            }
+        }
+        if sanitized.is_empty() {
+            json!([{ "role": "readWrite", "db": db }]).to_string()
+        } else {
+            serde_json::to_string(&sanitized).unwrap_or_else(|_| "[]".into())
+        }
+    } else {
+        json!([{ "role": "readWrite", "db": db }]).to_string()
+    };
     let eval = format!(
-        "db.createUser({{ user: '{uname}', pwd: '{}', roles: [{{ role: 'readWrite', db: '{db}' }}] }})",
+        "db.createUser({{ user: '{uname}', pwd: '{}', roles: {roles_json} }})",
         pwd.replace('\'', "\\'")
     );
     let out = run_safe_command("mongosh", &[db, "--quiet", "--eval", &eval], 10_000).await;
@@ -387,7 +473,33 @@ pub async fn restore_database(
     if path.is_empty() || path.contains("..") {
         return Err(AppError::BadRequest("Invalid restore path".into()));
     }
-    let out = run_safe_command("mongorestore", &[path], 60_000).await;
+    let db_opt = body["database"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(db) = db_opt {
+        validate_mongo_name(db)?;
+    }
+    let is_archive = path.ends_with(".gz") || path.ends_with(".archive");
+    let archive_arg = format!("--archive={path}");
+    let ns_arg = db_opt.map(|d| format!("--nsInclude={d}.*"));
+    let mut args: Vec<&str> = Vec::new();
+    if is_archive {
+        args.push(&archive_arg);
+        if path.ends_with(".gz") {
+            args.push("--gzip");
+        }
+        if let Some(ref ns) = ns_arg {
+            args.push(ns);
+        }
+    } else {
+        if let Some(db) = db_opt {
+            args.push("--db");
+            args.push(db);
+        }
+        args.push(path);
+    }
+    let out = run_safe_command("mongorestore", &args, 60_000).await;
     if !out.ok {
         return Err(AppError::Internal(out.stderr));
     }

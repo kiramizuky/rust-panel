@@ -10,7 +10,19 @@ use crate::router::SecurityCtx;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemediateBody {
+    #[serde(alias = "fixAction", alias = "finding_id")]
     pub finding_id: String,
+}
+
+#[derive(Deserialize)]
+pub struct RunScanBody {
+    #[serde(rename = "type")]
+    pub scan_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ExportQuery {
+    pub format: Option<String>,
 }
 
 async fn check_nginx_server_tokens_off() -> bool {
@@ -43,98 +55,98 @@ fn enrich_finding(mut f: Value) -> Value {
 
     let (category, impact, manual_steps, auto_fix_cmd, auto_fix_safe) = match id.as_str() {
         "nginx_server_tokens" => (
-            "web",
+            "websites",
             "Server header exposes exact Nginx & OS build versions to attackers.",
             "sudo sed -i '/http {/a \\    server_tokens off;' /etc/nginx/nginx.conf\nsudo nginx -t && sudo systemctl reload nginx",
             Some("sed -i '/http {/a \\    server_tokens off;' /etc/nginx/nginx.conf && nginx -t && systemctl reload nginx"),
             true,
         ),
         "ssh_disable_root" => (
-            "ssh",
+            "os",
             "Direct root login over SSH allows brute-force targeting the superuser account.",
             "sudo sed -i 's/^#\\?PermitRootLogin.*/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config\nsudo sshd -t && sudo systemctl reload ssh || sudo systemctl reload sshd",
             Some("sed -i 's/^PermitRootLogin.*/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config && sshd -t && systemctl reload ssh"),
             false,
         ),
         "ssh_password_auth" => (
-            "ssh",
+            "os",
             "Password-based SSH logins are vulnerable to dictionary and credential-stuffing attacks.",
             "# Ensure your SSH public key is installed in ~/.ssh/authorized_keys first!\nsudo sed -i 's/^#\\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config\nsudo sshd -t && sudo systemctl reload ssh || sudo systemctl reload sshd",
             Some("sed -i 's/^PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config && sshd -t && systemctl reload ssh"),
             false,
         ),
         "enable_firewall" => (
-            "network",
+            "cis",
             "Without an active host firewall, all listening TCP/UDP services are exposed to the network.",
             "sudo ufw allow 22/tcp\nsudo ufw allow 54321/tcp\nsudo ufw --force enable\nsudo ufw status verbose",
             Some("ufw allow 22/tcp && ufw --force enable"),
             false,
         ),
         "fail2ban_inactive" => (
-            "security",
+            "cis",
             "Repeated failed authentication attempts on SSH and web endpoints are not automatically banned.",
             "sudo apt-get install -y fail2ban || sudo dnf install -y fail2ban\nsudo systemctl enable --now fail2ban\nsudo fail2ban-client status",
             Some("systemctl enable --now fail2ban"),
             true,
         ),
         "kernel_suid_dumpable" => (
-            "kernel",
+            "os",
             "SetUID binaries may write core dumps containing sensitive in-memory secrets or credentials.",
             "sudo sysctl -w fs.suid_dumpable=0\necho 'fs.suid_dumpable = 0' | sudo tee -a /etc/sysctl.d/99-hardening.conf",
             Some("sysctl -w fs.suid_dumpable=0"),
             true,
         ),
         "malware_detected_clamav" => (
-            "malware",
+            "plugins",
             "ClamAV flagged active malware signatures on disk that may lead to full host compromise.",
             "sudo clamscan -r --infected /tmp /dev/shm /var/www\n# Quarantine or remove confirmed malicious files after verifying hashes",
             None,
             false,
         ),
         "suspicious_tmp_executables" => (
-            "malware",
+            "plugins",
             "World-writable directories (/tmp, /dev/shm) are commonly used to stage unauthorized binaries.",
             "find /tmp /dev/shm -maxdepth 2 -type f -executable -ls\n# Inspect file type (`file <path>`) and remove unauthorized binaries",
             None,
             false,
         ),
         "kernel_syncookies" => (
-            "kernel",
+            "os",
             "TCP stack is less resilient against SYN flood denial-of-service attacks.",
             "sudo sysctl -w net.ipv4.tcp_syncookies=1\necho 'net.ipv4.tcp_syncookies = 1' | sudo tee -a /etc/sysctl.d/99-hardening.conf",
             Some("sysctl -w net.ipv4.tcp_syncookies=1"),
             true,
         ),
         "kernel_aslr" => (
-            "kernel",
+            "os",
             "Disabled or partial ASLR makes memory-corruption exploits significantly more reliable.",
             "sudo sysctl -w kernel.randomize_va_space=2\necho 'kernel.randomize_va_space = 2' | sudo tee -a /etc/sysctl.d/99-hardening.conf",
             Some("sysctl -w kernel.randomize_va_space=2"),
             true,
         ),
         "auto_updates_disabled" => (
-            "packages",
+            "os",
             "Critical security patches may remain unapplied until manually triggered.",
             "sudo apt-get install -y unattended-upgrades\nsudo dpkg-reconfigure -f noninteractive unattended-upgrades",
             Some("printf 'APT::Periodic::Update-Package-Lists \"1\";\\nAPT::Periodic::Unattended-Upgrade \"1\";\\n' > /etc/apt/apt.conf.d/20auto-upgrades"),
             true,
         ),
         "os_packages_outdated" => (
-            "packages",
+            "os",
             "Outdated system packages may contain known CVEs.",
             "sudo apt-get update && sudo apt-get upgrade -y  # or dnf upgrade -y / pacman -Syu",
             Some("DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y"),
             true,
         ),
         other if other.starts_with("exposed_port_") => (
-            "network",
+            "cis",
             "Database or internal cache port bound to 0.0.0.0 / :: is reachable from untrusted networks.",
             "",
             None,
             false,
         ),
         _ => (
-            "security",
+            "cis",
             "Potential security misconfiguration or exposure detected.",
             "",
             None,
@@ -143,8 +155,20 @@ fn enrich_finding(mut f: Value) -> Value {
     };
 
     if let Some(obj) = f.as_object_mut() {
-        if obj.get("category").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
-            obj.insert("category".into(), json!(category));
+        let cur_cat = obj.get("category").and_then(|v| v.as_str()).unwrap_or("");
+        let mapped_cat = match cur_cat {
+            "" => category,
+            "web" => "websites",
+            "ssh" | "kernel" | "packages" => "os",
+            "network" | "security" => "cis",
+            "malware" => "plugins",
+            other => other,
+        };
+        obj.insert("category".into(), json!(mapped_cat));
+        if obj.get("cvss_score").is_none() {
+            if let Some(cv) = obj.get("cvss").cloned() {
+                obj.insert("cvss_score".into(), cv);
+            }
         }
         if obj.get("impact").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
             obj.insert("impact".into(), json!(impact));
@@ -180,8 +204,14 @@ fn enrich_finding(mut f: Value) -> Value {
 pub async fn run_scan(
     user: AuthUser,
     State(ctx): State<SecurityCtx>,
+    body: Option<Json<RunScanBody>>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("vulnerabilities", "read")?;
+    let scan_type = body
+        .and_then(|b| b.0.scan_type)
+        .unwrap_or_else(|| "full".into())
+        .trim()
+        .to_lowercase();
 
     let mut findings: Vec<Value> = Vec::new();
     let mut score: i64 = 100;
@@ -418,9 +448,13 @@ pub async fn run_scan(
         }));
     }
 
-    let findings: Vec<Value> = findings.into_iter().map(enrich_finding).collect();
+    let mut findings: Vec<Value> = findings.into_iter().map(enrich_finding).collect();
+    if !scan_type.is_empty() && scan_type != "full" && scan_type != "all" {
+        findings.retain(|f| f["category"].as_str().unwrap_or("") == scan_type);
+    }
     let final_score = score.max(0);
     let summary = json!({
+        "scanType": scan_type,
         "totalFindings": findings.len(),
         "high": findings.iter().filter(|f| f["severity"] == "high").count(),
         "medium": findings.iter().filter(|f| f["severity"] == "medium").count(),
@@ -487,6 +521,7 @@ pub async fn get_history(
 pub struct FindingsQuery {
     pub severity: Option<String>,
     pub search: Option<String>,
+    pub status: Option<String>,
 }
 
 fn score_rating(score: i64) -> Value {
@@ -512,22 +547,39 @@ pub async fn get_summary(
     .fetch_optional(&ctx.db)
     .await?;
 
-    if let Some((score, summary_str, findings_str, created_at)) = row {
-        let summary: Value = serde_json::from_str(&summary_str).unwrap_or_else(|_| json!({}));
+    if let Some((score, _summary_str, findings_str, created_at)) = row {
+        let ignored_rows: Vec<(String,)> =
+            sqlx::query_as("SELECT key FROM settings WHERE key LIKE 'vuln_ignored_%'")
+                .fetch_all(&ctx.db)
+                .await
+                .unwrap_or_default();
+        let ignored: std::collections::HashSet<String> = ignored_rows
+            .into_iter()
+            .map(|(k,)| k.trim_start_matches("vuln_ignored_").to_string())
+            .collect();
         let findings: Vec<Value> = serde_json::from_str(&findings_str).unwrap_or_default();
+        let open_findings: Vec<&Value> = findings
+            .iter()
+            .filter(|f| !ignored.contains(f["id"].as_str().unwrap_or("")))
+            .collect();
+        let fixed_count = findings
+            .iter()
+            .filter(|f| f["status"].as_str() == Some("fixed"))
+            .count();
         return Ok(ok(
             json!({
                 "score": score,
                 "rating": score_rating(score),
                 "lastScan": {
                     "completedAt": created_at,
-                    "totalFindings": findings.len(),
+                    "totalFindings": open_findings.len(),
                 },
                 "counts": {
-                    "critical": findings.iter().filter(|f| f["severity"] == "critical").count(),
-                    "high": summary["high"].as_u64().unwrap_or(0),
-                    "medium": summary["medium"].as_u64().unwrap_or(0),
-                    "low": summary["low"].as_u64().unwrap_or(0),
+                    "critical": open_findings.iter().filter(|f| f["severity"] == "critical").count(),
+                    "high": open_findings.iter().filter(|f| f["severity"] == "high").count(),
+                    "medium": open_findings.iter().filter(|f| f["severity"] == "medium").count(),
+                    "low": open_findings.iter().filter(|f| f["severity"] == "low").count(),
+                    "fixed": fixed_count,
                 },
             }),
             "Vulnerability summary retrieved",
@@ -539,7 +591,7 @@ pub async fn get_summary(
             "score": 100,
             "rating": score_rating(100),
             "lastScan": Value::Null,
-            "counts": { "critical": 0, "high": 0, "medium": 0, "low": 0 },
+            "counts": { "critical": 0, "high": 0, "medium": 0, "low": 0, "fixed": 0 },
         }),
         "No scans yet",
     ))
@@ -573,15 +625,28 @@ pub async fn get_findings(
             serde_json::from_str::<Vec<Value>>(&f_str)
                 .unwrap_or_default()
                 .into_iter()
-                .map(enrich_finding)
+                .map(|v| {
+                    let mut ef = enrich_finding(v);
+                    let fid = ef["id"].as_str().unwrap_or("").to_string();
+                    if ignored.contains(&fid) {
+                        ef["status"] = json!("ignored");
+                    }
+                    ef
+                })
                 .collect(),
         ),
         None => (100, Vec::new()),
     };
 
+    let status_filter = q
+        .status
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .unwrap_or_else(|| "open".into());
+
     findings.retain(|f| {
-        let fid = f["id"].as_str().unwrap_or("");
-        if ignored.contains(fid) {
+        let cur_status = f["status"].as_str().unwrap_or("open");
+        if status_filter != "all" && !status_filter.is_empty() && cur_status != status_filter {
             return false;
         }
         if let Some(ref sev) = q.severity {
@@ -713,6 +778,7 @@ pub async fn remediate_by_path(
 pub async fn export_report(
     user: AuthUser,
     State(ctx): State<SecurityCtx>,
+    axum::extract::Query(q): axum::extract::Query<ExportQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("vulnerabilities", "read")?;
     let row: Option<(i64, String, String, String)> = sqlx::query_as(
@@ -721,14 +787,99 @@ pub async fn export_report(
     .fetch_optional(&ctx.db)
     .await?;
 
-    let markdown = match row {
-        Some((score, _summary, findings, created_at)) => format!(
-            "# PanelKu Vulnerability Report\n\n- Date: {created_at}\n- Score: {score}/100\n\n## Findings\n```json\n{findings}\n```\n"
+    let (score, findings_vec, created_at) = match row {
+        Some((sc, _summary, findings_str, ts)) => (
+            sc,
+            serde_json::from_str::<Vec<Value>>(&findings_str)
+                .unwrap_or_default()
+                .into_iter()
+                .map(enrich_finding)
+                .collect::<Vec<_>>(),
+            ts,
         ),
-        None => "# PanelKu Vulnerability Report\n\nNo scans recorded yet.\n".to_string(),
+        None => (100, Vec::new(), chrono::Utc::now().to_rfc3339()),
     };
 
-    Ok(ok(json!({ "markdown": markdown }), "Report exported"))
+    let format = q.format.as_deref().unwrap_or("markdown").trim().to_lowercase();
+    match format.as_str() {
+        "json" => {
+            let payload = json!({
+                "generatedAt": created_at,
+                "score": score,
+                "totalFindings": findings_vec.len(),
+                "findings": findings_vec,
+            });
+            Ok((
+                axum::http::StatusCode::OK,
+                [(axum::http::header::CONTENT_TYPE, "application/json; charset=utf-8")],
+                serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into()),
+            )
+                .into_response())
+        }
+        "sarif" => {
+            let results: Vec<Value> = findings_vec
+                .iter()
+                .map(|f| {
+                    let level = match f["severity"].as_str().unwrap_or("medium") {
+                        "critical" | "high" => "error",
+                        "medium" => "warning",
+                        _ => "note",
+                    };
+                    json!({
+                        "ruleId": f["id"].as_str().unwrap_or("finding"),
+                        "level": level,
+                        "message": { "text": format!("{} — {}", f["title"].as_str().unwrap_or(""), f["description"].as_str().unwrap_or("")) },
+                        "locations": [{
+                            "physicalLocation": {
+                                "artifactLocation": { "uri": f["component"].as_str().unwrap_or("host") }
+                            }
+                        }],
+                    })
+                })
+                .collect();
+            let sarif = json!({
+                "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+                "version": "2.1.0",
+                "runs": [{
+                    "tool": { "driver": { "name": "PanelKu Security Scanner", "version": "5.0.0" } },
+                    "results": results,
+                }],
+            });
+            Ok((
+                axum::http::StatusCode::OK,
+                [(axum::http::header::CONTENT_TYPE, "application/json; charset=utf-8")],
+                serde_json::to_string_pretty(&sarif).unwrap_or_else(|_| "{}".into()),
+            )
+                .into_response())
+        }
+        _ => {
+            let mut md = format!(
+                "# PanelKu Vulnerability Report\n\n- Date: {created_at}\n- Score: {score}/100\n- Total Findings: {}\n\n",
+                findings_vec.len()
+            );
+            if findings_vec.is_empty() {
+                md.push_str("No vulnerabilities detected.\n");
+            } else {
+                for f in &findings_vec {
+                    md.push_str(&format!(
+                        "## [{}] {}\n- Category: {}\n- Component: {}\n- Description: {}\n- Remediation:\n```bash\n{}\n```\n\n",
+                        f["severity"].as_str().unwrap_or("info").to_uppercase(),
+                        f["title"].as_str().unwrap_or(""),
+                        f["category"].as_str().unwrap_or("cis"),
+                        f["component"].as_str().unwrap_or("host"),
+                        f["description"].as_str().unwrap_or(""),
+                        f["manual_steps"].as_str().unwrap_or(""),
+                    ));
+                }
+            }
+            Ok((
+                axum::http::StatusCode::OK,
+                [(axum::http::header::CONTENT_TYPE, "text/markdown; charset=utf-8")],
+                md,
+            )
+                .into_response())
+        }
+    }
 }
 
 pub async fn ask_ai(
@@ -737,17 +888,24 @@ pub async fn ask_ai(
     Json(body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("vulnerabilities", "read")?;
-    let title = body["title"]
-        .as_str()
+    let finding = body.get("context").and_then(|c| c.get("finding"));
+    let title = finding
+        .and_then(|f| f["title"].as_str())
+        .or_else(|| body["title"].as_str())
         .or_else(|| body["findingId"].as_str())
         .unwrap_or("Security Finding");
-    let description = body["description"].as_str().unwrap_or("");
-    let remediation = body["remediation"]
-        .as_str()
+    let description = finding
+        .and_then(|f| f["description"].as_str())
+        .or_else(|| body["description"].as_str())
+        .unwrap_or("");
+    let remediation = finding
+        .and_then(|f| f["manual_steps"].as_str().or_else(|| f["remediation"].as_str()))
+        .or_else(|| body["remediation"].as_str())
         .unwrap_or("Review service configuration, apply least privilege, and restrict network exposure.");
+    let question = body["question"].as_str().unwrap_or("").trim();
 
     let user_prompt = format!(
-        "Vulnerability: {title}\nDescription: {description}\nSuggested remediation: {remediation}\nExplain the risk briefly and provide safe Linux shell verification/remediation steps."
+        "Vulnerability: {title}\nDescription: {description}\nSuggested remediation: {remediation}\nUser question: {question}\nExplain the risk briefly and provide safe Linux shell verification/remediation steps."
     );
 
     let advice = match panelku_core::ai::ask_user_ai(
@@ -766,7 +924,7 @@ pub async fn ask_ai(
     };
 
     Ok(ok(
-        json!({ "advice": advice }),
+        json!({ "answer": advice, "advice": advice }),
         "AI remediation guidance generated",
     ))
 }

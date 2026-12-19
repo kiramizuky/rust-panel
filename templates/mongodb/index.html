@@ -99,9 +99,14 @@
         <p style="margin:6px 0 0 0;font-size:13px;color:var(--text-muted);">
           Install MongoDB server and mongosh client to manage databases via this panel.
         </p>
-        <button class="btn-lp btn-lp-primary btn-sm mt-2" data-lp-click="MongoDBPage.installMongo">
-          <i class="bi bi-download me-1"></i> Install MongoDB
-        </button>
+        <div class="d-flex gap-2 mt-2">
+          <button id="mdbStartBtn" class="btn-lp btn-lp-success btn-sm" style="display:none;" data-lp-click="MongoDBPage.startMongo">
+            <i class="bi bi-play-fill me-1"></i> Start MongoDB
+          </button>
+          <button id="mdbInstallBtn" class="btn-lp btn-lp-primary btn-sm" data-lp-click="MongoDBPage.installMongo">
+            <i class="bi bi-download me-1"></i> Install MongoDB
+          </button>
+        </div>
       </div>
     </div>
   </div>

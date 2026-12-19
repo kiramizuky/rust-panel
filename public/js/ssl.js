@@ -133,8 +133,16 @@ const SSLPage = {
     try {
       const res = await LP.post(`/ssl/renew/${id}`);
       if (res?.success) {
-        LP.toast('Certificate renewed successfully!', 'success');
-        this.loadCertificates();
+        if (res.data?.processId) {
+          LP.ProcessModal.open(res.data.processId, {
+            title: 'Renewing SSL Certificate',
+            onComplete: () => this.loadCertificates(),
+          });
+          LP.toast('SSL renewal started...', 'info');
+        } else {
+          LP.toast('Certificate renewed successfully!', 'success');
+          this.loadCertificates();
+        }
       } else {
         LP.toast(res?.message || 'Renewal failed', 'error');
       }

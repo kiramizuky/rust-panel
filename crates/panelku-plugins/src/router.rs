@@ -110,6 +110,7 @@ where
         .route("/api/ai-repair/anomalies", get(advanced::ai_repair_anomalies))
         .route("/api/ai-repair/health-score", get(advanced::ai_repair_health_score))
         .route("/api/ai-repair/diagnostic", get(advanced::ai_repair_diagnostic))
+        .route("/api/ai-repair/nginx-test", get(advanced::ai_repair_nginx_test))
         .route("/api/ai-repair/trends", get(advanced::ai_repair_trends))
         .route(
             "/api/ai-repair/config",

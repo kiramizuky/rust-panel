@@ -1016,9 +1016,33 @@ pub async fn ai_repair_get_config(
                 "provider": user_ai.get("provider").and_then(|v| v.as_str()).unwrap_or("openai"),
                 "model": user_ai.get("model").and_then(|v| v.as_str()).unwrap_or("gpt-4o-mini"),
                 "autoFix": false,
+                "autoFixEnabled": false,
+                "predictiveAlerts": true,
+                "notifyOnFix": true,
                 "checkIntervalMinutes": 15,
             })
         });
+
+    let has_api_key = user_ai
+        .get("encryptedApiKey")
+        .or_else(|| user_ai.get("apiKey"))
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| !s.trim().is_empty());
+
+    if let Some(obj) = cfg.as_object_mut() {
+        obj.remove("apiKey");
+        obj.remove("encryptedApiKey");
+        obj.insert("hasApiKey".into(), json!(has_api_key));
+        let auto_fix = obj
+            .get("autoFixEnabled")
+            .or_else(|| obj.get("autoFix"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        obj.entry("autoFixEnabled").or_insert_with(|| json!(auto_fix));
+        obj.entry("autoFix").or_insert_with(|| json!(auto_fix));
+        obj.entry("predictiveAlerts").or_insert_with(|| json!(true));
+        obj.entry("notifyOnFix").or_insert_with(|| json!(true));
+    }
 
     if cfg.get("provider").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
         cfg["provider"] = user_ai
@@ -1039,9 +1063,52 @@ pub async fn ai_repair_get_config(
 pub async fn ai_repair_save_config(
     user: AuthUser,
     State(ctx): State<PluginsCtx>,
-    Json(body): Json<Value>,
+    Json(mut body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("autoheal", "manage")?;
+
+    // Sync provider, model, and encrypted apiKey to users.ai_settings so ask_user_ai uses it immediately
+    let incoming_api_key = body
+        .as_object_mut()
+        .and_then(|m| m.remove("apiKey"))
+        .and_then(|v| v.as_str().map(|s| s.trim().to_string()))
+        .filter(|s| !s.is_empty());
+    let incoming_provider = body["provider"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let incoming_model = body["model"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+
+    let user_row: Option<(String,)> =
+        sqlx::query_as("SELECT ai_settings FROM users WHERE id = ?1")
+            .bind(&user.id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let mut user_ai: Value = user_row
+        .and_then(|(s,)| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+    if let Some(obj) = user_ai.as_object_mut() {
+        if let Some(p) = incoming_provider {
+            obj.insert("provider".into(), json!(p));
+        }
+        if let Some(m) = incoming_model {
+            obj.insert("model".into(), json!(m));
+        }
+        if let Some(raw_key) = incoming_api_key {
+            let enc = ctx.vault.encrypt(&raw_key)?;
+            obj.insert("encryptedApiKey".into(), json!(enc));
+            obj.remove("apiKey");
+        }
+    }
+    let has_api_key = user_ai
+        .get("encryptedApiKey")
+        .or_else(|| user_ai.get("apiKey"))
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| !s.trim().is_empty());
+
+    sqlx::query("UPDATE users SET ai_settings = ?1 WHERE id = ?2")
+        .bind(user_ai.to_string())
+        .bind(&user.id)
+        .execute(&ctx.db)
+        .await?;
+
     let id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(
@@ -1055,9 +1122,23 @@ pub async fn ai_repair_save_config(
     .execute(&ctx.db)
     .await?;
 
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("hasApiKey".into(), json!(has_api_key));
+    }
+
     Ok(ok(
-        json!({ "saved": true, "config": body }),
+        json!({ "saved": true, "hasApiKey": has_api_key, "config": body }),
         "AI Auto-Repair configuration saved",
+    ))
+}
+
+pub async fn ai_repair_nginx_test(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("autoheal", "read")?;
+    let out = panelku_core::guard::run_safe_command("nginx", &["-t"], 6000).await;
+    let combined = format!("{}\n{}", out.stdout, out.stderr).trim().to_string();
+    Ok(ok(
+        json!({ "ok": out.ok, "output": if combined.is_empty() { "nginx -t produced no output".into() } else { combined } }),
+        if out.ok { "Nginx config test passed" } else { "Nginx config test reported errors" },
     ))
 }
 

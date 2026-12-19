@@ -72,6 +72,7 @@ const LP = {
 
     // Bubble order (closest element first), matching native inline handlers.
     for (const element of elements) {
+      if (event.cancelBubble) break;
       const handler = this._inlineHandlers.get(element.getAttribute(attr));
       if (!handler) continue;
       if (handler.eventName !== event.type) continue;

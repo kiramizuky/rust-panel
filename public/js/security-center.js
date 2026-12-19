@@ -748,8 +748,16 @@ const SecurityCenter = {
 
   async runPlaybook(id) {
     try {
-      await this._req('POST', `/api/soar/playbooks/${encodeURIComponent(id)}/run`, {});
-      LP.success('SOAR playbook executed.');
+      const res = await this._req('POST', `/api/soar/playbooks/${encodeURIComponent(id)}/run`, {});
+      const results = LP.asArray(res?.data, 'results');
+      const skipped = results.filter(r => r && r.skipped);
+      if (skipped.length > 0 && skipped.length === results.length) {
+        LP.warning(`Playbook finished, ${skipped.length} action(s) skipped (e.g. ${skipped[0].skipped}).`);
+      } else if (skipped.length > 0) {
+        LP.success(`SOAR playbook executed (${skipped.length} action(s) skipped).`);
+      } else {
+        LP.success('SOAR playbook executed.');
+      }
       await this.loadSoarAll();
     } catch (err) {
       LP.error('Run playbook failed: ' + (err.message || err));

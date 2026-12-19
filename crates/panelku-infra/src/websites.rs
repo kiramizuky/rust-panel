@@ -11,22 +11,141 @@ use uuid::Uuid;
 
 use crate::router::InfraCtx;
 
+pub(crate) fn deserialize_opt_string_vec<'de, D>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(opt.map(|v| match v {
+        serde_json::Value::Array(arr) => arr
+            .into_iter()
+            .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+            .filter(|s| !s.is_empty())
+            .collect(),
+        serde_json::Value::String(s) => s
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateWebsiteRequest {
     pub domain: String,
+    #[serde(default, deserialize_with = "deserialize_opt_string_vec")]
+    pub aliases: Option<Vec<String>>,
     #[serde(rename = "type")]
     pub site_type: Option<String>,
     pub root_directory: Option<String>,
     pub port: Option<i64>,
     pub target_host: Option<String>,
     pub php_version: Option<String>,
+    pub git_repo: Option<String>,
+    pub git_branch: Option<String>,
+    pub auto_deploy: Option<bool>,
+}
+
+pub(crate) fn render_nginx_vhost_config(
+    domain: &str,
+    aliases: &[String],
+    site_type: &str,
+    root_dir: &str,
+    target_host: &str,
+    port: Option<i64>,
+    php_version: &str,
+    ssl_cert: Option<&str>,
+    ssl_key: Option<&str>,
+) -> String {
+    let mut server_names = vec![domain.to_string()];
+    for a in aliases {
+        let trimmed = a.trim();
+        if !trimmed.is_empty() && !server_names.iter().any(|s| s == trimmed) {
+            server_names.push(trimmed.to_string());
+        }
+    }
+    let server_name_line = server_names.join(" ");
+    let host = if target_host.trim().is_empty() {
+        "127.0.0.1"
+    } else {
+        target_host.trim()
+    };
+    let port_num = port.unwrap_or(3000);
+
+    let location_block = match site_type {
+        "proxy" | "node" => format!(
+            "    location / {{\n        proxy_pass http://{host}:{port_num};\n        proxy_http_version 1.1;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection 'upgrade';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n        proxy_cache_bypass $http_upgrade;\n    }}\n"
+        ),
+        "php" => format!(
+            "    root {root_dir};\n    index index.php index.html index.htm;\n    location / {{\n        try_files $uri $uri/ /index.php?$query_string;\n    }}\n    location ~ \\.php$ {{\n        include snippets/fastcgi-php.conf;\n        fastcgi_pass unix:/run/php/php{php_version}-fpm.sock;\n    }}\n    location ~ /\\.ht {{\n        deny all;\n    }}\n"
+        ),
+        _ => format!(
+            "    root {root_dir};\n    index index.html index.htm;\n    location / {{\n        try_files $uri $uri/ =404;\n    }}\n"
+        ),
+    };
+
+    let logs = format!(
+        "    access_log /var/log/nginx/{domain}.access.log;\n    error_log /var/log/nginx/{domain}.error.log;\n"
+    );
+
+    if let (Some(cert), Some(key)) = (ssl_cert, ssl_key) {
+        format!(
+            "server {{\n    listen 80;\n    listen [::]:80;\n    server_name {server_name_line};\n    return 301 https://$host$request_uri;\n}}\n\nserver {{\n    listen 443 ssl http2;\n    listen [::]:443 ssl http2;\n    server_name {server_name_line};\n\n    ssl_certificate {cert};\n    ssl_certificate_key {key};\n    ssl_protocols TLSv1.2 TLSv1.3;\n    ssl_ciphers HIGH:!aNULL:!MD5;\n\n{logs}{location_block}}}\n"
+        )
+    } else {
+        format!(
+            "server {{\n    listen 80;\n    listen [::]:80;\n    server_name {server_name_line};\n\n{logs}{location_block}}}\n"
+        )
+    }
+}
+
+pub(crate) async fn write_and_reload_nginx_vhost(
+    domain: &str,
+    config: &str,
+    enable: bool,
+) -> Result<(String, bool), AppError> {
+    let (avail_path, enabled_path) = panelku_core::distro::nginx_vhost_paths(domain);
+    let conf_path = if std::path::Path::new(&avail_path).parent().is_some_and(|p| p.exists()) {
+        avail_path.clone()
+    } else {
+        format!("/etc/nginx/conf.d/{domain}.conf")
+    };
+    if let Some(parent) = std::path::Path::new(&conf_path).parent() {
+        let _ = tokio::fs::create_dir_all(parent).await;
+    }
+    tokio::fs::write(&conf_path, config.as_bytes())
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to write Nginx config: {e}")))?;
+
+    if let Some(en) = enabled_path {
+        if enable {
+            if let Some(parent) = std::path::Path::new(&en).parent() {
+                let _ = tokio::fs::create_dir_all(parent).await;
+            }
+            if tokio::fs::symlink_metadata(&en).await.is_err() {
+                #[cfg(unix)]
+                let _ = tokio::fs::symlink(&conf_path, &en).await;
+            }
+        } else {
+            let _ = tokio::fs::remove_file(&en).await;
+        }
+    }
+
+    let test_out = run_safe_command("nginx", &["-t"], 8000).await;
+    if test_out.ok {
+        let _ = panelku_core::distro::service_control("nginx", "reload").await;
+    }
+    Ok((conf_path, test_out.ok))
 }
 
 pub async fn list_websites(State(ctx): State<InfraCtx>, user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("websites", "read")?;
-    let rows: Vec<(String, String, String, String, Option<i64>, String, String, String)> = sqlx::query_as(
-        "SELECT id, domain, type, root_directory, port, status, ssl, created_at FROM websites ORDER BY created_at DESC",
+    let rows: Vec<(String, String, String, String, String, String, Option<i64>, String, String, String)> = sqlx::query_as(
+        "SELECT id, domain, aliases, type, root_directory, target_host, port, status, ssl, created_at FROM websites ORDER BY created_at DESC",
     )
     .fetch_all(&ctx.db)
     .await?;
@@ -34,10 +153,11 @@ pub async fn list_websites(State(ctx): State<InfraCtx>, user: AuthUser) -> Resul
     let websites: Vec<_> = rows
         .into_iter()
         .map(|r| {
-            let ssl: serde_json::Value = serde_json::from_str(&r.6).unwrap_or_else(|_| json!({}));
+            let aliases: serde_json::Value = serde_json::from_str(&r.2).unwrap_or_else(|_| json!([]));
+            let ssl: serde_json::Value = serde_json::from_str(&r.8).unwrap_or_else(|_| json!({}));
             json!({
-                "id": r.0, "_id": r.0, "domain": r.1, "type": r.2,
-                "rootDirectory": r.3, "port": r.4, "status": r.5, "ssl": ssl, "createdAt": r.7
+                "id": r.0, "_id": r.0, "domain": r.1, "aliases": aliases, "type": r.3,
+                "rootDirectory": r.4, "targetHost": r.5, "port": r.6, "status": r.7, "ssl": ssl, "createdAt": r.9
             })
         })
         .collect();
@@ -67,30 +187,56 @@ pub async fn create_website(
     let proc = ctx.processes.create(
         format!("Create Website: {domain}"),
         "Configuring Nginx vhost and reloading",
-        vec!["Save website record".into(), "Validate & reload Nginx".into()],
+        vec![
+            "Save website record".into(),
+            "Create document root & vhost".into(),
+            "Validate & reload Nginx".into(),
+        ],
     );
     proc.start_step(0, "Saving website configuration...");
 
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
+    let aliases = body.aliases.unwrap_or_default();
+    let aliases_json = serde_json::to_string(&aliases).unwrap_or_else(|_| "[]".into());
     let site_type = body.site_type.unwrap_or_else(|| "static".into());
     let root_dir = body
         .root_directory
+        .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| format!("/var/www/{domain}"));
-    let target_host = body.target_host.unwrap_or_else(|| "127.0.0.1".into());
-    let php_version = body.php_version.unwrap_or_else(|| "8.2".into());
+    let target_host = body
+        .target_host
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "127.0.0.1".into());
+    let php_version = body
+        .php_version
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "8.2".into());
+    let git_repo = body.git_repo.unwrap_or_default();
+    let git_branch = body.git_branch.unwrap_or_default();
+    let auto_deploy = body.auto_deploy.unwrap_or(false);
+    let webhook_token = if auto_deploy {
+        Uuid::new_v4().simple().to_string()
+    } else {
+        String::new()
+    };
 
     sqlx::query(
-        "INSERT INTO websites (id, domain, type, root_directory, target_host, php_version, port, owner_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO websites (id, domain, aliases, type, root_directory, target_host, php_version, port, git_repo, git_branch, auto_deploy, webhook_token, owner_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&domain)
+    .bind(&aliases_json)
     .bind(&site_type)
     .bind(&root_dir)
     .bind(&target_host)
     .bind(&php_version)
     .bind(body.port)
+    .bind(git_repo.trim())
+    .bind(git_branch.trim())
+    .bind(if auto_deploy { 1i64 } else { 0i64 })
+    .bind(&webhook_token)
     .bind(&user.id)
     .bind(&now)
     .bind(&now)
@@ -98,16 +244,41 @@ pub async fn create_website(
     .await?;
 
     proc.complete_step(0, "Saved");
-    proc.start_step(1, "Testing Nginx syntax (nginx -t)...");
-    let test_out = run_safe_command("nginx", &["-t"], 8000).await;
-    if test_out.ok {
-        let _ = panelku_core::distro::service_control("nginx", "reload").await;
+    proc.start_step(1, "Creating document root & Nginx vhost...");
+    if site_type != "proxy" && site_type != "node" {
+        let _ = tokio::fs::create_dir_all(&root_dir).await;
     }
-    proc.complete_step(1, if test_out.ok { "Reloaded" } else { "Saved (nginx not active)" });
+    let vhost_conf = render_nginx_vhost_config(
+        &domain,
+        &aliases,
+        &site_type,
+        &root_dir,
+        &target_host,
+        body.port,
+        &php_version,
+        None,
+        None,
+    );
+    let (_, test_ok) = write_and_reload_nginx_vhost(&domain, &vhost_conf, true)
+        .await
+        .unwrap_or_else(|_| (String::new(), false));
+    proc.complete_step(1, "Vhost written");
+    proc.start_step(2, "Testing Nginx syntax (nginx -t)...");
+    proc.complete_step(
+        2,
+        if test_ok {
+            "Reloaded"
+        } else {
+            "Saved (nginx not active or syntax warning)"
+        },
+    );
     proc.finish(format!("Website {domain} created."));
 
     Ok(ok(
-        json!({ "website": { "id": id, "domain": domain }, "processId": proc.id() }),
+        json!({
+            "website": { "id": id, "_id": id, "domain": domain, "webhookToken": webhook_token },
+            "processId": proc.id()
+        }),
         "Website created successfully",
     ))
 }
@@ -118,23 +289,50 @@ pub async fn delete_website(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("websites", "delete")?;
+    let row: Option<(String,)> = sqlx::query_as("SELECT domain FROM websites WHERE id = ?1")
+        .bind(&id)
+        .fetch_optional(&ctx.db)
+        .await?;
     sqlx::query("DELETE FROM websites WHERE id = ?")
-        .bind(id)
+        .bind(&id)
         .execute(&ctx.db)
         .await?;
+    if let Some((domain,)) = row {
+        let (avail_path, enabled_path) = panelku_core::distro::nginx_vhost_paths(&domain);
+        if let Some(en) = enabled_path {
+            let _ = tokio::fs::remove_file(&en).await;
+        }
+        let _ = tokio::fs::remove_file(&avail_path).await;
+        let _ = tokio::fs::remove_file(format!("/etc/nginx/conf.d/{domain}.conf")).await;
+        let test = run_safe_command("nginx", &["-t"], 5000).await;
+        if test.ok {
+            let _ = panelku_core::distro::service_control("nginx", "reload").await;
+        }
+    }
     Ok(ok(json!({}), "Website deleted"))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateWebsiteRequest {
+    pub domain: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string_vec")]
+    pub aliases: Option<Vec<String>>,
+    #[serde(rename = "type")]
+    pub site_type: Option<String>,
     pub root_directory: Option<String>,
+    pub target_host: Option<String>,
+    pub php_version: Option<String>,
     pub port: Option<i64>,
     pub status: Option<String>,
+    pub git_repo: Option<String>,
+    pub git_branch: Option<String>,
+    pub auto_deploy: Option<bool>,
 }
 
 #[derive(Deserialize)]
 pub struct NginxConfigBody {
+    #[serde(alias = "content")]
     pub config: String,
 }
 
@@ -144,19 +342,67 @@ pub async fn get_website(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("websites", "read")?;
-    let row: Option<(String, String, String, String, Option<i64>, String, String)> = sqlx::query_as(
-        "SELECT id, domain, type, root_directory, port, status, created_at FROM websites WHERE id = ?1",
+    let row: Option<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        Option<i64>,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        String,
+        String,
+    )> = sqlx::query_as(
+        "SELECT id, domain, aliases, type, root_directory, target_host, php_version, port, status, ssl, git_repo, git_branch, auto_deploy, webhook_token, created_at FROM websites WHERE id = ?1",
     )
     .bind(&id)
     .fetch_optional(&ctx.db)
     .await?;
 
-    let (wid, domain, wtype, root_dir, port, status, created_at) =
-        row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+    let (
+        wid,
+        domain,
+        aliases_raw,
+        wtype,
+        root_dir,
+        target_host,
+        php_version,
+        port,
+        status,
+        ssl_raw,
+        git_repo,
+        git_branch,
+        auto_deploy,
+        webhook_token,
+        created_at,
+    ) = row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+    let aliases: serde_json::Value =
+        serde_json::from_str(&aliases_raw).unwrap_or_else(|_| json!([]));
+    let ssl: serde_json::Value = serde_json::from_str(&ssl_raw).unwrap_or_else(|_| json!({}));
     Ok(ok(
         json!({
-            "id": wid, "domain": domain, "type": wtype,
-            "rootDirectory": root_dir, "port": port, "status": status, "createdAt": created_at
+            "id": wid,
+            "_id": wid,
+            "domain": domain,
+            "aliases": aliases,
+            "type": wtype,
+            "rootDirectory": root_dir,
+            "targetHost": target_host,
+            "phpVersion": php_version,
+            "port": port,
+            "status": status,
+            "ssl": ssl,
+            "gitRepo": git_repo,
+            "gitBranch": git_branch,
+            "autoDeploy": auto_deploy != 0,
+            "webhookToken": webhook_token,
+            "createdAt": created_at
         }),
         "Website retrieved",
     ))
@@ -169,32 +415,158 @@ pub async fn update_website(
     axum::Json(body): axum::Json<UpdateWebsiteRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("websites", "update")?;
+    let existing: Option<(String, String, String, String, String, String, Option<i64>, String, String, String, String, i64, String)> =
+        sqlx::query_as(
+            "SELECT domain, aliases, type, root_directory, target_host, php_version, port, status, ssl, git_repo, git_branch, auto_deploy, webhook_token FROM websites WHERE id = ?1",
+        )
+        .bind(&id)
+        .fetch_optional(&ctx.db)
+        .await?;
+    let (
+        cur_domain,
+        cur_aliases_raw,
+        cur_type,
+        cur_root,
+        cur_host,
+        cur_php,
+        cur_port,
+        cur_status,
+        cur_ssl_raw,
+        cur_git_repo,
+        cur_git_branch,
+        cur_auto_deploy,
+        cur_webhook_token,
+    ) = existing.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+
+    let new_domain = body
+        .domain
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| cur_domain.clone());
+    if !new_domain
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+    {
+        return Err(AppError::BadRequest("Invalid domain name".into()));
+    }
+    let cur_aliases: Vec<String> = serde_json::from_str(&cur_aliases_raw).unwrap_or_default();
+    let new_aliases = body.aliases.unwrap_or(cur_aliases);
+    let new_aliases_json = serde_json::to_string(&new_aliases).unwrap_or_else(|_| "[]".into());
+    let new_type = body
+        .site_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&cur_type)
+        .to_string();
+    let new_root = body
+        .root_directory
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&cur_root)
+        .to_string();
+    let new_host = body
+        .target_host
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&cur_host)
+        .to_string();
+    let new_php = body
+        .php_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&cur_php)
+        .to_string();
+    let new_port = body.port.or(cur_port);
+    let new_status = body
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&cur_status)
+        .to_string();
+    let new_git_repo = body
+        .git_repo
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or(&cur_git_repo)
+        .to_string();
+    let new_git_branch = body
+        .git_branch
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or(&cur_git_branch)
+        .to_string();
+    let new_auto_deploy = body.auto_deploy.unwrap_or(cur_auto_deploy != 0);
+    let new_webhook_token = if new_auto_deploy && cur_webhook_token.trim().is_empty() {
+        Uuid::new_v4().simple().to_string()
+    } else {
+        cur_webhook_token
+    };
     let now = Utc::now().to_rfc3339();
-    if let Some(root) = &body.root_directory {
-        sqlx::query("UPDATE websites SET root_directory = ?1, updated_at = ?2 WHERE id = ?3")
-            .bind(root.trim())
-            .bind(&now)
-            .bind(&id)
-            .execute(&ctx.db)
-            .await?;
+
+    sqlx::query(
+        "UPDATE websites SET domain = ?1, aliases = ?2, type = ?3, root_directory = ?4, target_host = ?5, php_version = ?6, port = ?7, status = ?8, git_repo = ?9, git_branch = ?10, auto_deploy = ?11, webhook_token = ?12, updated_at = ?13 WHERE id = ?14",
+    )
+    .bind(&new_domain)
+    .bind(&new_aliases_json)
+    .bind(&new_type)
+    .bind(&new_root)
+    .bind(&new_host)
+    .bind(&new_php)
+    .bind(new_port)
+    .bind(&new_status)
+    .bind(&new_git_repo)
+    .bind(&new_git_branch)
+    .bind(if new_auto_deploy { 1i64 } else { 0i64 })
+    .bind(&new_webhook_token)
+    .bind(&now)
+    .bind(&id)
+    .execute(&ctx.db)
+    .await?;
+
+    // Sync Nginx vhost if status or routing/domain changed
+    let ssl_json: serde_json::Value =
+        serde_json::from_str(&cur_ssl_raw).unwrap_or_else(|_| json!({}));
+    let ssl_enabled = ssl_json
+        .get("enabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let (cert_opt, key_opt) = if ssl_enabled {
+        resolve_default_ssl_paths(&new_domain).await
+    } else {
+        (None, None)
+    };
+    let vhost_conf = render_nginx_vhost_config(
+        &new_domain,
+        &new_aliases,
+        &new_type,
+        &new_root,
+        &new_host,
+        new_port,
+        &new_php,
+        cert_opt.as_deref(),
+        key_opt.as_deref(),
+    );
+    let enabled = matches!(new_status.as_str(), "active" | "enabled" | "running");
+    let _ = write_and_reload_nginx_vhost(&new_domain, &vhost_conf, enabled).await;
+    if new_domain != cur_domain {
+        let (old_avail, old_enabled) = panelku_core::distro::nginx_vhost_paths(&cur_domain);
+        if let Some(en) = old_enabled {
+            let _ = tokio::fs::remove_file(&en).await;
+        }
+        let _ = tokio::fs::remove_file(&old_avail).await;
+        let _ = tokio::fs::remove_file(format!("/etc/nginx/conf.d/{cur_domain}.conf")).await;
     }
-    if let Some(port) = body.port {
-        sqlx::query("UPDATE websites SET port = ?1, updated_at = ?2 WHERE id = ?3")
-            .bind(port)
-            .bind(&now)
-            .bind(&id)
-            .execute(&ctx.db)
-            .await?;
-    }
-    if let Some(status) = &body.status {
-        sqlx::query("UPDATE websites SET status = ?1, updated_at = ?2 WHERE id = ?3")
-            .bind(status.trim())
-            .bind(&now)
-            .bind(&id)
-            .execute(&ctx.db)
-            .await?;
-    }
-    Ok(ok(json!({ "id": id, "updated": true }), "Website updated"))
+
+    Ok(ok(
+        json!({ "id": id, "_id": id, "updated": true, "webhookToken": new_webhook_token }),
+        "Website updated",
+    ))
 }
 
 pub async fn deploy_website(
@@ -247,7 +619,18 @@ pub async fn get_nginx_config(
         format!("/etc/nginx/conf.d/{domain}.conf")
     };
     let config = tokio::fs::read_to_string(&conf_path).await.unwrap_or_default();
-    Ok(ok(json!({ "domain": domain, "path": conf_path, "config": config }), "Nginx config retrieved"))
+    let is_custom = !config.trim().is_empty();
+    Ok(ok(
+        json!({
+            "domain": domain,
+            "path": conf_path,
+            "confPath": conf_path,
+            "config": config,
+            "content": config,
+            "isCustom": is_custom
+        }),
+        "Nginx config retrieved",
+    ))
 }
 
 pub async fn save_nginx_config(
@@ -286,30 +669,66 @@ pub async fn save_nginx_config(
     Ok(ok(json!({ "saved": true }), "Nginx configuration saved and reloaded"))
 }
 
+#[derive(Deserialize)]
+pub struct WebsiteLogsQuery {
+    #[serde(rename = "type")]
+    pub log_type: Option<String>,
+    pub lines: Option<usize>,
+}
+
+#[derive(Deserialize)]
+pub struct ClearWebsiteLogsBody {
+    #[serde(rename = "type")]
+    pub log_type: Option<String>,
+}
+
 pub async fn get_logs(
     State(ctx): State<InfraCtx>,
     user: AuthUser,
     Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<WebsiteLogsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("websites", "read")?;
-    let row: Option<(String,)> = sqlx::query_as("SELECT domain FROM websites WHERE id = ?1")
-        .bind(&id)
-        .fetch_optional(&ctx.db)
-        .await?;
-    let (domain,) = row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
-    let access_log = tokio::fs::read_to_string(format!("/var/log/nginx/{domain}.access.log"))
-        .await
-        .unwrap_or_default();
-    let error_log = tokio::fs::read_to_string(format!("/var/log/nginx/{domain}.error.log"))
-        .await
-        .unwrap_or_default();
-    Ok(ok(json!({ "accessLog": access_log, "errorLog": error_log }), "Website logs retrieved"))
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT domain, root_directory FROM websites WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (domain, root_dir) = row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+    let kind = q.log_type.as_deref().unwrap_or("access");
+    let max_lines = q.lines.unwrap_or(150).clamp(10, 1000);
+    let log_file = match kind {
+        "error" => format!("/var/log/nginx/{domain}.error.log"),
+        "deploy" | "git" => format!("{root_dir}/.panelku-deploy.log"),
+        _ => format!("/var/log/nginx/{domain}.access.log"),
+    };
+    let raw = tokio::fs::read_to_string(&log_file).await.unwrap_or_default();
+    let lines: Vec<String> = raw
+        .lines()
+        .rev()
+        .take(max_lines)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(str::to_string)
+        .collect();
+    let empty = lines.is_empty();
+    Ok(ok(
+        json!({
+            "logFile": log_file,
+            "lines": lines,
+            "empty": empty,
+            "timestamp": Utc::now().to_rfc3339()
+        }),
+        "Website logs retrieved",
+    ))
 }
 
 pub async fn clear_logs(
     State(ctx): State<InfraCtx>,
     user: AuthUser,
     Path(id): Path<String>,
+    body: Option<axum::Json<ClearWebsiteLogsBody>>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("websites", "manage")?;
     let row: Option<(String,)> = sqlx::query_as("SELECT domain FROM websites WHERE id = ?1")
@@ -317,8 +736,19 @@ pub async fn clear_logs(
         .fetch_optional(&ctx.db)
         .await?;
     let (domain,) = row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
-    let _ = tokio::fs::write(format!("/var/log/nginx/{domain}.access.log"), b"").await;
-    let _ = tokio::fs::write(format!("/var/log/nginx/{domain}.error.log"), b"").await;
+    let target = body.and_then(|b| b.0.log_type).unwrap_or_default();
+    match target.as_str() {
+        "access" => {
+            let _ = tokio::fs::write(format!("/var/log/nginx/{domain}.access.log"), b"").await;
+        }
+        "error" => {
+            let _ = tokio::fs::write(format!("/var/log/nginx/{domain}.error.log"), b"").await;
+        }
+        _ => {
+            let _ = tokio::fs::write(format!("/var/log/nginx/{domain}.access.log"), b"").await;
+            let _ = tokio::fs::write(format!("/var/log/nginx/{domain}.error.log"), b"").await;
+        }
+    }
     Ok(ok(json!({ "cleared": true }), "Website logs cleared"))
 }
 
@@ -328,32 +758,32 @@ pub async fn reset_nginx_config(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("websites", "manage")?;
-    let row: Option<(String, String)> =
-        sqlx::query_as("SELECT domain, root_directory FROM websites WHERE id = ?1")
-            .bind(&id)
-            .fetch_optional(&ctx.db)
-            .await?;
-    let (domain, root_dir) = row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
-    let default_conf = format!(
-        "server {{\n    listen 80;\n    server_name {domain};\n    root {root_dir};\n    index index.html index.htm;\n    location / {{ try_files $uri $uri/ =404; }}\n}}\n"
+    let row: Option<(String, String, String, String, String, String, Option<i64>)> =
+        sqlx::query_as(
+            "SELECT domain, aliases, type, root_directory, target_host, php_version, port FROM websites WHERE id = ?1",
+        )
+        .bind(&id)
+        .fetch_optional(&ctx.db)
+        .await?;
+    let (domain, aliases_raw, site_type, root_dir, target_host, php_version, port) =
+        row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+    let aliases: Vec<String> = serde_json::from_str(&aliases_raw).unwrap_or_default();
+    let default_conf = render_nginx_vhost_config(
+        &domain,
+        &aliases,
+        &site_type,
+        &root_dir,
+        &target_host,
+        port,
+        &php_version,
+        None,
+        None,
     );
-    let (avail_path, enabled_path) = panelku_core::distro::nginx_vhost_paths(&domain);
-    if let Some(parent) = std::path::Path::new(&avail_path).parent() {
-        let _ = tokio::fs::create_dir_all(parent).await;
-    }
-    tokio::fs::write(&avail_path, default_conf.as_bytes())
-        .await
-        .map_err(|e| AppError::Internal(e.to_string()))?;
-    if let Some(en) = enabled_path {
-        if let Some(parent) = std::path::Path::new(&en).parent() {
-            let _ = tokio::fs::create_dir_all(parent).await;
-        }
-        #[cfg(unix)]
-        let _ = tokio::fs::symlink(&avail_path, &en).await;
-    }
-    let _ = run_safe_command("nginx", &["-t"], 5000).await;
-    let _ = panelku_core::distro::service_control("nginx", "reload").await;
-    Ok(ok(json!({ "reset": true }), "Nginx configuration reset to default"))
+    let _ = write_and_reload_nginx_vhost(&domain, &default_conf, true).await?;
+    Ok(ok(
+        json!({ "reset": true, "content": default_conf, "config": default_conf }),
+        "Nginx configuration reset to default",
+    ))
 }
 
 #[derive(Deserialize, Default)]

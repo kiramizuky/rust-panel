@@ -135,21 +135,21 @@ const RedisPage = {
   // ── Operations ───────────────────────────────────────
 
   async triggerSave() {
-    try { const r = await LP.post('/redis/save'); LP.toast(r?.message || 'SAVE triggered', 'success'); } catch { LP.toast('Error', 'error'); }
+    try { const r = await LP.post('/redis/save'); if (r?.success) LP.toast(r?.message || 'SAVE triggered', 'success'); else LP.toast(r?.message || 'SAVE failed', 'error'); } catch { LP.toast('Error', 'error'); }
   },
 
   async triggerBgsave() {
-    try { const r = await LP.post('/redis/bgsave'); LP.toast(r?.message || 'BGSAVE triggered', 'info'); } catch { LP.toast('Error', 'error'); }
+    try { const r = await LP.post('/redis/bgsave'); if (r?.success) LP.toast(r?.message || 'BGSAVE triggered', 'info'); else LP.toast(r?.message || 'BGSAVE failed', 'error'); } catch { LP.toast('Error', 'error'); }
   },
 
   async triggerFlushDb() {
     if (!(await LP.confirm('FLUSHDB: Delete ALL keys in the current database? This CANNOT be undone!', 'FLUSHDB'))) return;
-    try { const r = await LP.post('/redis/flushdb'); LP.toast(r?.message || 'FLUSHDB done', 'success'); this.loadInfo(); } catch { LP.toast('Error', 'error'); }
+    try { const r = await LP.post('/redis/flushdb'); if (r?.success) { LP.toast(r?.message || 'FLUSHDB done', 'success'); this.loadInfo(); } else { LP.toast(r?.message || 'FLUSHDB failed', 'error'); } } catch { LP.toast('Error', 'error'); }
   },
 
   async triggerFlushAll() {
     if (!(await LP.confirm('FLUSHALL: Delete ALL keys from ALL databases? This CANNOT be undone!', 'FLUSHALL'))) return;
-    try { const r = await LP.post('/redis/flushall'); LP.toast(r?.message || 'FLUSHALL done', 'success'); this.loadInfo(); } catch { LP.toast('Error', 'error'); }
+    try { const r = await LP.post('/redis/flushall'); if (r?.success) { LP.toast(r?.message || 'FLUSHALL done', 'success'); this.loadInfo(); } else { LP.toast(r?.message || 'FLUSHALL failed', 'error'); } } catch { LP.toast('Error', 'error'); }
   },
 
   // ── Keys ─────────────────────────────────────────────
@@ -286,7 +286,7 @@ const RedisPage = {
   },
 
   async editConfig(key, _value) {
-    const newValue = await LP.prompt(`Edit config: ${key}`, 'text', 'Edit Config');
+    const newValue = await LP.prompt(`Edit config: ${key}`, _value || '', 'Edit Config');
     if (newValue === null) return;
     try {
       const res = await LP.post('/redis/config', { key, value: newValue });

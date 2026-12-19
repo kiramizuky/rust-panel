@@ -40,7 +40,8 @@ where
         .route("/api/database/create", post(database::create_database))
         .route("/api/database/drop", post(database::drop_database))
         .route("/api/database/tables", get(database::list_tables))
-        .route("/api/database/schemas", get(database::list_tables))
+        .route("/api/database/schemas", get(database::list_schemas))
+        .route("/api/database/table-data", get(database::table_data))
         .route("/api/database/query", post(database::execute_query))
         .route(
             "/api/database/explore",
@@ -67,13 +68,13 @@ where
         )
         .route("/api/database/query-history", get(database::query_history))
         .route("/api/database/query-history/clear", post(database::clear_query_history))
-        .route("/api/database/export", post(database::backup_database_to_file))
+        .route("/api/database/export", post(database::export_table))
         .route("/api/database/import/sql", post(database::import_sql))
-        .route("/api/database/import/csv", post(database::import_sql))
+        .route("/api/database/import/csv", post(database::import_csv))
         .route("/api/database/query/explain", post(database::explain_query))
-        .route("/api/database/row/insert", post(database::mutate_row))
-        .route("/api/database/row/update", post(database::mutate_row))
-        .route("/api/database/row/delete", post(database::mutate_row))
+        .route("/api/database/row/insert", post(database::insert_row))
+        .route("/api/database/row/update", post(database::update_row))
+        .route("/api/database/row/delete", post(database::delete_row))
         .route("/api/database/restore", post(database::restore_database_file))
         .route(
             "/api/database/autobackup",
@@ -88,7 +89,7 @@ where
         .route("/api/database/migrations/rollback", post(database::rollback_migration))
         // MongoDB
         .route("/api/mongodb/status", get(mongodb::get_status))
-        .route("/api/mongodb/server-info", get(mongodb::get_status))
+        .route("/api/mongodb/server-info", get(mongodb::server_info))
         .route("/api/mongodb/install", post(mongodb::install_mongodb))
         .route("/api/mongodb/service", post(mongodb::service_action))
         .route("/api/mongodb/databases", get(mongodb::list_databases).post(mongodb::create_database))
@@ -122,7 +123,7 @@ where
         .route("/api/redis/keys/{key}/ttl", post(redis::set_key_ttl))
         .route("/api/redis/flush", post(redis::flush_db))
         .route("/api/redis/flushdb", post(redis::flush_db))
-        .route("/api/redis/flushall", post(redis::flush_db))
+        .route("/api/redis/flushall", post(redis::flush_all))
         .route("/api/redis/bgsave", post(redis::bgsave))
         .route("/api/redis/save", post(redis::save_sync))
         .route("/api/redis/clients", get(redis::get_clients))

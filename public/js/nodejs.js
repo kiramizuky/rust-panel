@@ -74,9 +74,13 @@ const NodeJSPage = {
     try {
       const res = await LP.post('/nodejs/nvm/install');
       if (res?.success) {
-        if (res.data?.processId) LP.ProcessModal.open(res.data.processId, { title: 'Installing NVM', onComplete: () => this.refresh() });
-        LP.toast('NVM installed successfully! Refreshing...', 'success');
-        this.refresh();
+        if (res.data?.processId) {
+          LP.ProcessModal.open(res.data.processId, { title: 'Installing NVM', onComplete: () => this.refresh() });
+          LP.toast('NVM installation started...', 'info');
+        } else {
+          LP.toast('NVM installed successfully! Refreshing...', 'success');
+          this.refresh();
+        }
       } else {
         LP.toast(res?.message || 'Installation failed', 'error');
       }
@@ -206,9 +210,13 @@ const NodeJSPage = {
     try {
       const res = await LP.post('/nodejs/versions/install', { version });
       if (res?.success) {
-        if (res.data?.processId) LP.ProcessModal.open(res.data.processId, { title: `Installing Node.js ${version}`, onComplete: () => this.refresh() });
-        LP.toast(`Node.js ${version} installed!`, 'success');
-        this.loadLocalVersions();
+        if (res.data?.processId) {
+          LP.ProcessModal.open(res.data.processId, { title: `Installing Node.js ${version}`, onComplete: () => this.refresh() });
+          LP.toast(`Installing Node.js ${version}...`, 'info');
+        } else {
+          LP.toast(`Node.js ${version} installed!`, 'success');
+          this.loadLocalVersions();
+        }
       } else {
         LP.toast(res?.message || 'Installation failed', 'error');
       }
@@ -370,7 +378,8 @@ const NodeJSPage = {
         const data = res.data;
         const pm2Banner = document.getElementById('pm2NotInstalledBanner');
 
-        if (!data.isInstalled) {
+        const pm2Installed = data.isInstalled ?? data.pm2Installed;
+        if (!pm2Installed) {
           if (pm2Banner) pm2Banner.style.display = 'block';
           tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;color:var(--text-muted)">PM2 is not installed. Install it globally via the NPM Packages tab.</td></tr>';
           return;
@@ -396,9 +405,9 @@ const NodeJSPage = {
                 </span>
               </td>
               <td>${p.cpu}%</td>
-              <td>${LP.escHtml(p.memory)}</td>
-              <td>${p.restarts}</td>
-              <td style="color:var(--text-muted);font-size:12px;">${LP.escHtml(p.uptime)}</td>
+              <td>${LP.escHtml(typeof p.memory === 'number' ? LP.formatBytes(p.memory) : (p.memory || '0 B'))}</td>
+              <td>${p.restarts ?? 0}</td>
+              <td style="color:var(--text-muted);font-size:12px;">${LP.escHtml(typeof p.uptime === 'number' ? (p.uptime > 0 ? LP.formatUptime(Math.floor(Math.max(0, Date.now() - p.uptime) / 1000)) : '—') : (p.uptime || '—'))}</td>
               <td style="text-align:right;">
                 <div class="d-flex gap-1 justify-content-end">
                   <button class="btn-lp btn-lp-ghost btn-lp-sm text-success" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('NodeJSPage.pm2Action', (LP.encJsArg(p.name)), 'restart')
@@ -509,7 +518,7 @@ const NodeJSPage = {
       const res = await LP.post('/nodejs/packages/install', { name: 'pm2' });
       if (res?.success) {
         LP.toast('PM2 installed globally!', 'success');
-        setTimeout(() => this.loadPm2List(), 1500);
+        setTimeout(() => { this.loadStatus(); this.loadPm2List(); }, 1500);
       } else {
         LP.toast(res?.message || 'Installation failed', 'error');
       }

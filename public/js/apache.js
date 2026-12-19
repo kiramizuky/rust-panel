@@ -151,6 +151,14 @@ const ApachePage = {
       if (!res?.success) throw new Error(res?.message);
 
       const vhosts = LP.asArray(res.data, 'vhosts');
+      const vhostSelect = document.getElementById('logVhostSelect');
+      if (vhostSelect) {
+        const prevVal = vhostSelect.value;
+        vhostSelect.innerHTML = '<option value="">Global Apache Logs</option>' + vhosts.map(v =>
+          `<option value="${LP.escHtml(v.serverName || v.name)}">${LP.escHtml(v.serverName || v.name)}</option>`
+        ).join('');
+        if (prevVal) vhostSelect.value = prevVal;
+      }
       const tbody = document.getElementById('vhostsTableBody');
 
       if (vhosts.length === 0) {
@@ -180,17 +188,17 @@ const ApachePage = {
               ${LP.escHtml(v.documentRoot || '—')}
             </td>
             <td>
-              <span class="lp-badge ${v.enabled ? 'lp-badge-success' : 'lp-badge-warning'}" style="cursor:pointer;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('ApachePage.toggleVhost', (LP.encJsArg(v.serverName)), (!v.enabled))
+              <span class="lp-badge ${v.enabled ? 'lp-badge-success' : 'lp-badge-warning'}" style="cursor:pointer;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('ApachePage.toggleVhost', (LP.encJsArg(v.name || v.serverName)), (!v.enabled))
     })}">
                 <span class="lp-badge-dot"></span> ${v.enabled ? 'Enabled' : 'Disabled'}
               </span>
             </td>
             <td style="text-align:right">
-              <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('ApachePage.viewVhostConfig', (LP.encJsArg(v.serverName)))
+              <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('ApachePage.viewVhostConfig', (LP.encJsArg(v.name || v.serverName)))
     })}" title="View Config">
                 <i class="bi bi-file-earmark-text"></i>
               </button>
-              <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('ApachePage.deleteVhost', (LP.encJsArg(v.serverName)))
+              <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('ApachePage.deleteVhost', (LP.encJsArg(v.name || v.serverName)))
     })}" title="Delete Vhost">
                 <i class="bi bi-trash"></i>
               </button>
@@ -232,7 +240,8 @@ const ApachePage = {
     const aliases = aliasesStr ? aliasesStr.split(/\s+/).filter(Boolean) : [];
     const type = document.getElementById('cvType').value;
     const rootDirectory = document.getElementById('cvRoot').value.trim() || undefined;
-    const port = document.getElementById('cvPort').value || undefined;
+    const rawPort = document.getElementById('cvPort').value;
+    const port = rawPort ? Number(rawPort) : undefined;
     const phpVersion = document.getElementById('cvPhpVersion').value;
     const sslCert = document.getElementById('cvSslCert').value.trim() || undefined;
     const sslKey = document.getElementById('cvSslKey').value.trim() || undefined;

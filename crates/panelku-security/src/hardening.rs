@@ -7,8 +7,13 @@ use panelku_core::{response::ok, AppError};
 
 use crate::router::SecurityCtx;
 
+fn default_hardening_profile() -> String {
+    "web".to_string()
+}
+
 #[derive(Deserialize)]
 pub struct ProfileBody {
+    #[serde(default = "default_hardening_profile")]
     pub profile: String,
 }
 

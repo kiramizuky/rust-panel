@@ -61,7 +61,14 @@ const PythonPage = {
     try {
       const res = await LP.post('/python/pyenv/install');
       if (res?.success) {
-        if (res.data?.processId) LP.ProcessModal.open(res.data.processId, { title: 'Installing Pyenv', onComplete: () => this.refresh() }); LP.toast('Pyenv installed!', 'success'); this.refresh(); }
+        if (res.data?.processId) {
+          LP.ProcessModal.open(res.data.processId, { title: 'Installing Pyenv', onComplete: () => this.refresh() });
+          LP.toast('Pyenv installation started...', 'info');
+        } else {
+          LP.toast('Pyenv installed!', 'success');
+          this.refresh();
+        }
+      }
       else { LP.toast(res?.message || 'Install failed', 'error'); }
     } catch { LP.toast('Error installing Pyenv', 'error'); }
     finally { if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-download me-1"></i> Install Pyenv'; } }
@@ -131,7 +138,7 @@ const PythonPage = {
         return;
       }
 
-      const show = versions.slice(-20).reverse();
+      const show = versions.slice(0, 20);
       container.innerHTML = show.map(v =>
         `<div class="p-2 px-3 rounded d-flex justify-content-between align-items-center" style="background:rgba(0,0,0,0.08);border:1px solid var(--glass-border);">
           <span style="font-family:monospace;font-size:14px;color:var(--text-primary);">${LP.escHtml(v)}</span>
@@ -150,7 +157,7 @@ const PythonPage = {
     const sel = document.getElementById('installPyVersionSelect');
     if (!sel) return;
     sel.innerHTML = '<option value="">Select version...</option>' +
-      versions.slice(-15).reverse().map(v => `<option value="${LP.escHtml(v)}">${LP.escHtml(v)}</option>`).join('');
+      versions.slice(0, 15).map(v => `<option value="${LP.escHtml(v)}">${LP.escHtml(v)}</option>`).join('');
   },
 
   async installSpecific(version) {
@@ -159,7 +166,14 @@ const PythonPage = {
     try {
       const res = await LP.post('/python/versions/install', { version });
       if (res?.success) {
-        if (res.data?.processId) LP.ProcessModal.open(res.data.processId, { title: `Installing Python ${version}`, onComplete: () => this.refresh() }); LP.toast(`Python ${version} installed!`, 'success'); this.loadLocalVersions(); }
+        if (res.data?.processId) {
+          LP.ProcessModal.open(res.data.processId, { title: `Installing Python ${version}`, onComplete: () => this.refresh() });
+          LP.toast(`Installing Python ${version}...`, 'info');
+        } else {
+          LP.toast(`Python ${version} installed!`, 'success');
+          this.loadLocalVersions();
+        }
+      }
       else { LP.toast(res?.message || 'Install failed', 'error'); }
     } catch { LP.toast('Error', 'error'); }
   },
@@ -351,9 +365,9 @@ const PythonPage = {
   async startWsgi() {
     const type = document.getElementById('wsgiType').value;
     const appModule = document.getElementById('wsgiModule').value.trim();
-    const port = document.getElementById('wsgiPort').value;
-    const host = document.getElementById('wsgiHost').value.trim();
-    const workers = document.getElementById('wsgiWorkers').value;
+    const port = parseInt(document.getElementById('wsgiPort').value, 10) || 8000;
+    const host = document.getElementById('wsgiHost').value.trim() || '127.0.0.1';
+    const workers = parseInt(document.getElementById('wsgiWorkers').value, 10) || 2;
     const venvPath = document.getElementById('wsgiVenv').value.trim();
 
     if (!appModule) return LP.toast('App module is required', 'warning');
@@ -370,7 +384,7 @@ const PythonPage = {
   async stopWsgi(pid) {
     if (!(await LP.confirm(`Stop process ${pid}?`, 'Stop Process'))) return;
     try {
-      const res = await LP.post('/python/wsgi/stop', { pid: String(pid) });
+      const res = await LP.post('/python/wsgi/stop', { pid: Number(pid) });
       if (res?.success) { LP.toast(`Process ${pid} stopped`, 'success'); this.loadWsgiServers(); }
       else { LP.toast(res?.message || 'Failed', 'error'); }
     } catch { LP.toast('Error', 'error'); }

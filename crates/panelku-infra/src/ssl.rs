@@ -93,6 +93,71 @@ pub async fn list_certificates(
     Ok(ok(certs, "Daftar sertifikat SSL berhasil diambil"))
 }
 
+async fn apply_nginx_vhost_for_domain(
+    db: &sqlx::SqlitePool,
+    domain: &str,
+    ssl_cert: Option<&str>,
+    ssl_key: Option<&str>,
+) -> bool {
+    let row: Option<(String, String, String, String, Option<i64>, String, String)> =
+        sqlx::query_as(
+            "SELECT aliases, type, root_directory, target_host, port, php_version, status FROM websites WHERE domain = ?1",
+        )
+        .bind(domain)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten();
+    let Some((aliases_raw, site_type, root_dir, target_host, port, php_version, status)) = row
+    else {
+        return false;
+    };
+    let aliases: Vec<String> = serde_json::from_str(&aliases_raw).unwrap_or_default();
+    let conf = crate::websites::render_nginx_vhost_config(
+        domain,
+        &aliases,
+        &site_type,
+        &root_dir,
+        &target_host,
+        port,
+        &php_version,
+        ssl_cert,
+        ssl_key,
+    );
+    let enable = matches!(status.as_str(), "active" | "enabled" | "running");
+    crate::websites::write_and_reload_nginx_vhost(domain, &conf, enable)
+        .await
+        .map(|(_, ok)| ok)
+        .unwrap_or(false)
+}
+
+async fn save_ssl_state(
+    db: &sqlx::SqlitePool,
+    domain: &str,
+    provider: &str,
+    wildcard: bool,
+    dns_provider: Option<&str>,
+    hsts_preload: bool,
+    expires_at: &str,
+) {
+    let ssl_json = json!({
+        "enabled": true,
+        "provider": provider,
+        "wildcard": wildcard,
+        "dnsProvider": dns_provider,
+        "hstsPreload": hsts_preload,
+        "expiresAt": expires_at,
+    })
+    .to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let _ = sqlx::query("UPDATE websites SET ssl = ?1, updated_at = ?2 WHERE domain = ?3")
+        .bind(&ssl_json)
+        .bind(&now)
+        .bind(domain)
+        .execute(db)
+        .await;
+}
+
 pub async fn issue_certificate(
     user: AuthUser,
     State(ctx): State<InfraCtx>,
@@ -151,11 +216,15 @@ pub async fn issue_certificate(
         let h = ctx.processes.create(
             format!("Issue Self-Signed SSL for {domain}"),
             "Generating local OpenSSL X.509 certificate",
-            vec!["Generate RSA 2048 certificate".into()],
+            vec!["Generate RSA 2048 certificate".into(), "Configure & reload Nginx".into()],
         );
         h.start_step(0, "Running openssl req...");
         let ssl_dir = format!("/etc/nginx/ssl/{domain}");
-        let _ = tokio::fs::create_dir_all(&ssl_dir).await;
+        tokio::fs::create_dir_all(&ssl_dir)
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed to create SSL directory: {e}")))?;
+        let key_path = format!("{ssl_dir}/privkey.pem");
+        let cert_path = format!("{ssl_dir}/fullchain.pem");
         let out = panelku_core::guard::run_safe_command(
             "openssl",
             &[
@@ -167,21 +236,38 @@ pub async fn issue_certificate(
                 "-newkey",
                 "rsa:2048",
                 "-keyout",
-                &format!("{ssl_dir}/privkey.pem"),
+                &key_path,
                 "-out",
-                &format!("{ssl_dir}/fullchain.pem"),
+                &cert_path,
                 "-subj",
                 &format!("/CN={domain}"),
             ],
             15_000,
         )
         .await;
-        if out.ok {
-            h.complete_step(0, "Certificate created");
-            h.finish("Self-signed SSL installed");
-        } else {
+        if !out.ok {
             h.fail(&out.stderr);
+            return Err(AppError::Internal(format!(
+                "OpenSSL certificate generation failed: {}",
+                out.stderr
+            )));
         }
+        h.complete_step(0, "Certificate created");
+        h.start_step(1, "Applying HTTPS vhost & reloading Nginx...");
+        let reloaded =
+            apply_nginx_vhost_for_domain(&ctx.db, &domain, Some(&cert_path), Some(&key_path))
+                .await;
+        h.complete_step(
+            1,
+            if reloaded {
+                "Nginx reloaded with HTTPS"
+            } else {
+                "Certificate saved (nginx not active)"
+            },
+        );
+        let expires_at = (chrono::Utc::now() + chrono::Duration::days(365)).to_rfc3339();
+        save_ssl_state(&ctx.db, &domain, &provider, false, None, hsts_preload, &expires_at).await;
+        h.finish("Self-signed SSL installed");
         h.id()
     } else if provider == "custom" {
         drop(guard);
@@ -191,15 +277,45 @@ pub async fn issue_certificate(
             return Err(AppError::BadRequest("Certificate dan Private Key wajib diisi".into()));
         }
         let ssl_dir = format!("/etc/nginx/ssl/{domain}");
-        let _ = tokio::fs::create_dir_all(&ssl_dir).await;
-        let _ = tokio::fs::write(format!("{ssl_dir}/fullchain.pem"), cert.as_bytes()).await;
-        let _ = tokio::fs::write(format!("{ssl_dir}/privkey.pem"), key.as_bytes()).await;
+        tokio::fs::create_dir_all(&ssl_dir)
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed to create SSL directory: {e}")))?;
+        let cert_path = format!("{ssl_dir}/fullchain.pem");
+        let key_path = format!("{ssl_dir}/privkey.pem");
+        tokio::fs::write(&cert_path, cert.as_bytes())
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed to write certificate: {e}")))?;
+        tokio::fs::write(&key_path, key.as_bytes())
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed to write private key: {e}")))?;
+        let end_out = panelku_core::guard::run_safe_command(
+            "openssl",
+            &["x509", "-noout", "-enddate", "-in", &cert_path],
+            4000,
+        )
+        .await;
+        let expires_at = parse_openssl_not_after(&end_out.stdout)
+            .map(|(iso, _)| iso)
+            .unwrap_or_else(|| (chrono::Utc::now() + chrono::Duration::days(365)).to_rfc3339());
         let h = ctx.processes.create(
             format!("Install Custom SSL for {domain}"),
             "Writing custom PEM files",
-            vec!["Save certificate & key".into()],
+            vec!["Save certificate & key".into(), "Configure & reload Nginx".into()],
         );
         h.complete_step(0, "Saved");
+        h.start_step(1, "Applying HTTPS vhost & reloading Nginx...");
+        let reloaded =
+            apply_nginx_vhost_for_domain(&ctx.db, &domain, Some(&cert_path), Some(&key_path))
+                .await;
+        h.complete_step(
+            1,
+            if reloaded {
+                "Nginx reloaded with HTTPS"
+            } else {
+                "Certificate saved (nginx not active)"
+            },
+        );
+        save_ssl_state(&ctx.db, &domain, &provider, false, None, hsts_preload, &expires_at).await;
         h.finish("Custom SSL installed");
         h.id()
     } else if provider == "dns-01" || wildcard {
@@ -268,6 +384,8 @@ pub async fn issue_certificate(
         let email_owned = email.to_string();
         let domain_owned = domain.clone();
         let prov_owned = dns_provider_used.clone();
+        let db_task = ctx.db.clone();
+        let provider_db = provider.clone();
 
         tokio::spawn(async move {
             let _lock_guard = guard;
@@ -310,6 +428,27 @@ pub async fn issue_certificate(
 
             match res {
                 Ok(out) if out.status.success() => {
+                    let le_cert = format!("/etc/letsencrypt/live/{domain_owned}/fullchain.pem");
+                    let le_key = format!("/etc/letsencrypt/live/{domain_owned}/privkey.pem");
+                    let _ = apply_nginx_vhost_for_domain(
+                        &db_task,
+                        &domain_owned,
+                        Some(&le_cert),
+                        Some(&le_key),
+                    )
+                    .await;
+                    let expires_at =
+                        (chrono::Utc::now() + chrono::Duration::days(90)).to_rfc3339();
+                    save_ssl_state(
+                        &db_task,
+                        &domain_owned,
+                        &provider_db,
+                        true,
+                        Some(&prov_owned),
+                        hsts_preload,
+                        &expires_at,
+                    )
+                    .await;
                     h_task.complete_step(0, "Wildcard certificate issued");
                     h_task.finish(format!("ACME DNS-01 certificate issued for {domain_owned} and *.{domain_owned}"));
                 }
@@ -326,41 +465,64 @@ pub async fn issue_certificate(
 
         proc_id
     } else {
-        ctx.processes
-            .spawn_command(
-                format!("Issue SSL ({provider}) for {domain}"),
-                "certbot",
-                vec![
-                    "--nginx".into(),
-                    "-d".into(),
-                    domain.clone(),
-                    "--non-interactive".into(),
-                    "--agree-tos".into(),
-                    "-m".into(),
-                    email.to_string(),
-                ],
-                Some(guard),
-            )
-            .await
+        let h = ctx.processes.create(
+            format!("Issue SSL ({provider}) for {domain}"),
+            "Running certbot --nginx",
+            vec!["Run certbot".into(), "Update SSL status".into()],
+        );
+        let proc_id = h.id();
+        let h_task = h.clone();
+        let db_task = ctx.db.clone();
+        let domain_owned = domain.clone();
+        let email_owned = email.to_string();
+        let provider_db = provider.clone();
+        tokio::spawn(async move {
+            let _lock_guard = guard;
+            h_task.start_step(0, "Running certbot --nginx...");
+            let res = tokio::process::Command::new("certbot")
+                .args([
+                    "--nginx",
+                    "-d",
+                    &domain_owned,
+                    "--non-interactive",
+                    "--agree-tos",
+                    "-m",
+                    &email_owned,
+                ])
+                .output()
+                .await;
+            match res {
+                Ok(out) if out.status.success() => {
+                    h_task.complete_step(0, "Certificate issued");
+                    h_task.start_step(1, "Saving SSL metadata...");
+                    let expires_at =
+                        (chrono::Utc::now() + chrono::Duration::days(90)).to_rfc3339();
+                    save_ssl_state(
+                        &db_task,
+                        &domain_owned,
+                        &provider_db,
+                        false,
+                        None,
+                        hsts_preload,
+                        &expires_at,
+                    )
+                    .await;
+                    let _ = panelku_core::distro::service_control("nginx", "reload").await;
+                    h_task.complete_step(1, "Updated");
+                    h_task.finish(format!("Let's Encrypt SSL issued for {domain_owned}"));
+                }
+                Ok(out) => {
+                    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+                    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+                    h_task.fail(&format!("{stdout}\n{stderr}").trim().to_string());
+                }
+                Err(e) => {
+                    h_task.fail(&format!("Failed executing certbot: {e}"));
+                }
+            }
+        });
+        proc_id
     };
-
-    let expires_at = (chrono::Utc::now() + chrono::Duration::days(90)).to_rfc3339();
-    let ssl_json = json!({
-        "enabled": true,
-        "provider": provider,
-        "wildcard": wildcard || provider == "dns-01",
-        "dnsProvider": if provider == "dns-01" || wildcard { Some(&dns_provider_used) } else { None },
-        "hstsPreload": hsts_preload,
-        "expiresAt": expires_at,
-    })
-    .to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-    let _ = sqlx::query("UPDATE websites SET ssl = ?1, updated_at = ?2 WHERE domain = ?3")
-        .bind(&ssl_json)
-        .bind(&now)
-        .bind(&domain)
-        .execute(&ctx.db)
-        .await;
 
     Ok(ok(
         json!({
@@ -397,27 +559,142 @@ pub async fn renew_certificate(
     Path(website_id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("ssl", "manage")?;
-    let row: Option<(String,)> = sqlx::query_as("SELECT domain FROM websites WHERE id = ?1")
-        .bind(&website_id)
-        .fetch_optional(&ctx.db)
-        .await?;
-    let (domain,) = row.ok_or_else(|| AppError::NotFound("Website tidak ditemukan".into()))?;
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT domain, ssl FROM websites WHERE id = ?1")
+            .bind(&website_id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (domain, ssl_raw) =
+        row.ok_or_else(|| AppError::NotFound("Website tidak ditemukan".into()))?;
     validate_domain(&domain)?;
+    let ssl_val: Value = serde_json::from_str(&ssl_raw).unwrap_or_else(|_| json!({}));
+    let ssl_provider = ssl_val
+        .get("provider")
+        .and_then(|v| v.as_str())
+        .unwrap_or("letsencrypt")
+        .to_lowercase();
+    let hsts_preload = ssl_val
+        .get("hstsPreload")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    if ssl_provider == "custom" {
+        return Err(AppError::BadRequest(
+            "Custom certificates must be renewed manually by uploading a new PEM certificate"
+                .into(),
+        ));
+    }
 
     let guard = ctx
         .locks
         .try_acquire_owned(&format!("ssl_renew:{domain}"))
         .map_err(AppError::Conflict)?;
 
-    let process_id = ctx
-        .processes
-        .spawn_command(
-            format!("Renew SSL for {domain}"),
-            "certbot",
-            vec!["renew".into(), "--cert-name".into(), domain.clone()],
-            Some(guard),
+    let process_id = if ssl_provider == "selfsigned" {
+        let _lock_guard = guard;
+        let h = ctx.processes.create(
+            format!("Renew Self-Signed SSL for {domain}"),
+            "Regenerating OpenSSL X.509 certificate",
+            vec!["Regenerate RSA 2048 certificate".into(), "Reload Nginx".into()],
+        );
+        h.start_step(0, "Running openssl req...");
+        let ssl_dir = format!("/etc/nginx/ssl/{domain}");
+        tokio::fs::create_dir_all(&ssl_dir)
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed to create SSL directory: {e}")))?;
+        let key_path = format!("{ssl_dir}/privkey.pem");
+        let cert_path = format!("{ssl_dir}/fullchain.pem");
+        let out = panelku_core::guard::run_safe_command(
+            "openssl",
+            &[
+                "req",
+                "-x509",
+                "-nodes",
+                "-days",
+                "365",
+                "-newkey",
+                "rsa:2048",
+                "-keyout",
+                &key_path,
+                "-out",
+                &cert_path,
+                "-subj",
+                &format!("/CN={domain}"),
+            ],
+            15_000,
         )
         .await;
+        if !out.ok {
+            h.fail(&out.stderr);
+            return Err(AppError::Internal(format!("OpenSSL renewal failed: {}", out.stderr)));
+        }
+        h.complete_step(0, "Certificate regenerated");
+        h.start_step(1, "Reloading Nginx...");
+        let _ = apply_nginx_vhost_for_domain(&ctx.db, &domain, Some(&cert_path), Some(&key_path))
+            .await;
+        let expires_at = (chrono::Utc::now() + chrono::Duration::days(365)).to_rfc3339();
+        save_ssl_state(&ctx.db, &domain, "selfsigned", false, None, hsts_preload, &expires_at)
+            .await;
+        h.complete_step(1, "Reloaded");
+        h.finish("Self-signed SSL renewed");
+        h.id()
+    } else {
+        let h = ctx.processes.create(
+            format!("Renew SSL for {domain}"),
+            "Running certbot renew",
+            vec!["Renew certificate".into(), "Reload Nginx".into()],
+        );
+        let proc_id = h.id();
+        let h_task = h.clone();
+        let db_task = ctx.db.clone();
+        let domain_owned = domain.clone();
+        let wildcard = ssl_val
+            .get("wildcard")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let dns_prov = ssl_val
+            .get("dnsProvider")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        tokio::spawn(async move {
+            let _lock_guard = guard;
+            h_task.start_step(0, "Running certbot renew...");
+            let res = tokio::process::Command::new("certbot")
+                .args(["renew", "--cert-name", &domain_owned])
+                .output()
+                .await;
+            match res {
+                Ok(out) if out.status.success() => {
+                    h_task.complete_step(0, "Certificate renewed");
+                    h_task.start_step(1, "Reloading Nginx...");
+                    let _ = panelku_core::distro::service_control("nginx", "reload").await;
+                    let expires_at =
+                        (chrono::Utc::now() + chrono::Duration::days(90)).to_rfc3339();
+                    save_ssl_state(
+                        &db_task,
+                        &domain_owned,
+                        &ssl_provider,
+                        wildcard,
+                        dns_prov.as_deref(),
+                        hsts_preload,
+                        &expires_at,
+                    )
+                    .await;
+                    h_task.complete_step(1, "Reloaded");
+                    h_task.finish(format!("SSL renewed for {domain_owned}"));
+                }
+                Ok(out) => {
+                    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+                    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+                    h_task.fail(&format!("{stdout}\n{stderr}").trim().to_string());
+                }
+                Err(e) => {
+                    h_task.fail(&format!("Failed executing certbot: {e}"));
+                }
+            }
+        });
+        proc_id
+    };
 
     Ok(ok(json!({ "processId": process_id, "domain": domain }), "Pembaruan SSL dimulai"))
 }
@@ -428,13 +705,22 @@ pub async fn disable_ssl(
     Path(website_id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("ssl", "manage")?;
+    let row: Option<(String,)> = sqlx::query_as("SELECT domain FROM websites WHERE id = ?1")
+        .bind(&website_id)
+        .fetch_optional(&ctx.db)
+        .await?;
+    let (domain,) = row.ok_or_else(|| AppError::NotFound("Website tidak ditemukan".into()))?;
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query("UPDATE websites SET ssl = '{\"enabled\":false}', updated_at = ?1 WHERE id = ?2")
         .bind(&now)
         .bind(&website_id)
         .execute(&ctx.db)
         .await?;
-    Ok(ok(json!({ "id": website_id, "sslEnabled": false }), "SSL dinonaktifkan"))
+    let reloaded = apply_nginx_vhost_for_domain(&ctx.db, &domain, None, None).await;
+    Ok(ok(
+        json!({ "id": website_id, "domain": domain, "sslEnabled": false, "reloaded": reloaded }),
+        "SSL dinonaktifkan dan Nginx dikembalikan ke HTTP",
+    ))
 }
 
 fn parse_openssl_not_after(stdout: &str) -> Option<(String, i64)> {

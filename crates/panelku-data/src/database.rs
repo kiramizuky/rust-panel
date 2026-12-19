@@ -19,28 +19,88 @@ use crate::router::DataCtx;
 
 #[derive(Deserialize)]
 pub struct DbEngineQuery {
+    #[serde(alias = "type")]
     pub engine: Option<String>,
+    #[serde(alias = "name")]
     pub database: Option<String>,
+    pub schema: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct CreateDropDbBody {
+    #[serde(alias = "type")]
     pub engine: Option<String>,
     pub name: String,
 }
 
 #[derive(Deserialize)]
 pub struct QueryBody {
+    #[serde(alias = "type")]
     pub engine: Option<String>,
+    #[serde(alias = "name")]
     pub database: String,
+    #[serde(alias = "query")]
     pub sql: String,
 }
 
 #[derive(Deserialize)]
 pub struct BackupDbBody {
+    #[serde(alias = "type")]
     pub engine: Option<String>,
+    #[serde(alias = "name")]
     pub database: String,
     pub description: Option<String>,
+}
+
+fn parse_tsv_rows(raw: &str) -> (Vec<String>, Vec<Value>) {
+    let mut lines = raw.lines().filter(|l| !l.is_empty());
+    let Some(header_line) = lines.next() else {
+        return (Vec::new(), Vec::new());
+    };
+    let columns: Vec<String> = header_line.split('\t').map(|s| s.to_string()).collect();
+    let mut rows: Vec<Value> = Vec::new();
+    for line in lines {
+        let vals: Vec<&str> = line.split('\t').collect();
+        let mut obj = serde_json::Map::new();
+        for (i, col) in columns.iter().enumerate() {
+            let v = vals.get(i).copied().unwrap_or("");
+            if v == "NULL" || v == "\\N" {
+                obj.insert(col.clone(), Value::Null);
+            } else {
+                obj.insert(col.clone(), Value::String(v.to_string()));
+            }
+        }
+        rows.push(Value::Object(obj));
+    }
+    (columns, rows)
+}
+
+fn sql_quote_val(v: &Value) -> String {
+    match v {
+        Value::Null => "NULL".to_string(),
+        Value::Bool(b) => if *b { "TRUE".to_string() } else { "FALSE".to_string() },
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => format!("'{}'", s.replace('\'', "''")),
+        other => format!("'{}'", other.to_string().replace('\'', "''")),
+    }
+}
+
+fn pg_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+fn mysql_ident(name: &str) -> String {
+    format!("`{}`", name.replace('`', "``"))
+}
+
+fn parse_port_value(v: &Option<Value>, default_port: u16) -> u16 {
+    v.as_ref()
+        .and_then(|val| {
+            val.as_u64()
+                .or_else(|| val.as_str().and_then(|s| s.trim().parse().ok()))
+        })
+        .map(|n| n.clamp(1, 65535) as u16)
+        .unwrap_or(default_port)
 }
 
 fn normalize_engine(engine: Option<&str>) -> Result<&'static str, AppError> {
@@ -79,20 +139,45 @@ pub async fn get_status(
     let pg_svc = run_safe_command("systemctl", &["is-active", "postgresql"], 3000).await;
     let sqlite_bin = run_safe_command("which", &["sqlite3"], 3000).await.ok;
 
+    let mysql_ver = run_safe_command("mysql", &["--version"], 3000).await;
+    let pg_ver = run_safe_command("psql", &["--version"], 3000).await;
+    let sqlite_ver = run_safe_command("sqlite3", &["--version"], 3000).await;
+    let mysql_running = (mariadb_svc.ok && mariadb_svc.stdout.trim() == "active")
+        || (mysql_svc.ok && mysql_svc.stdout.trim() == "active");
+    let pg_running = pg_svc.ok && pg_svc.stdout.trim() == "active";
+    let mysql_v = mysql_ver.stdout.trim().to_string();
+    let pg_v = pg_ver.stdout.trim().to_string();
+    let sqlite_v = sqlite_ver.stdout.trim().to_string();
+
     Ok(ok(
         json!({
             "mysql": {
                 "installed": mysql_bin,
-                "running": (mariadb_svc.ok && mariadb_svc.stdout.trim() == "active")
-                    || (mysql_svc.ok && mysql_svc.stdout.trim() == "active"),
+                "running": mysql_running,
+                "version": mysql_v,
             },
             "postgres": {
                 "installed": pg_bin,
-                "running": pg_svc.ok && pg_svc.stdout.trim() == "active",
+                "running": pg_running,
+                "version": pg_v,
             },
             "sqlite": {
                 "installed": sqlite_bin,
-            }
+                "version": sqlite_v,
+            },
+            "native": {
+                "mysql": { "installed": mysql_bin, "running": mysql_running, "version": mysql_v },
+                "postgres": { "installed": pg_bin, "running": pg_running, "version": pg_v },
+                "sqlite": { "installed": sqlite_bin, "version": sqlite_v },
+            },
+            "docker": [],
+            "otherPanels": [],
+            "ports": { "mysql": 3306, "postgres": 5432 },
+            "versionMatrix": {
+                "mysql": { "installed": mysql_bin, "version": mysql_v },
+                "postgres": { "installed": pg_bin, "version": pg_v },
+                "sqlite": { "installed": sqlite_bin, "version": sqlite_v },
+            },
         }),
         "Status engine database berhasil diambil",
     ))
@@ -269,6 +354,51 @@ pub async fn drop_database(
     ))
 }
 
+pub async fn list_schemas(
+    user: AuthUser,
+    State(_ctx): State<DataCtx>,
+    Query(q): Query<DbEngineQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    let engine = normalize_engine(q.engine.as_deref())?;
+    if engine != "postgres" {
+        return Ok(ok(json!([]), "Schemas only apply to PostgreSQL"));
+    }
+    let db_name = q
+        .database
+        .as_deref()
+        .ok_or_else(|| AppError::BadRequest("Parameter database wajib diisi".into()))?;
+    validate_identifier(db_name)?;
+    let out = run_safe_command(
+        "psql",
+        &[
+            "-U",
+            "postgres",
+            "-d",
+            db_name,
+            "-Atc",
+            "SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT LIKE 'pg_%' AND schema_name <> 'information_schema' ORDER BY schema_name;",
+        ],
+        10_000,
+    )
+    .await;
+    let schemas: Vec<String> = if out.ok {
+        let mut s: Vec<String> = out
+            .stdout
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        if s.is_empty() {
+            s.push("public".into());
+        }
+        s
+    } else {
+        vec!["public".into()]
+    };
+    Ok(ok(schemas, "Daftar schema PostgreSQL diambil"))
+}
+
 pub async fn list_tables(
     user: AuthUser,
     State(_ctx): State<DataCtx>,
@@ -281,6 +411,13 @@ pub async fn list_tables(
         .as_deref()
         .ok_or_else(|| AppError::BadRequest("Parameter database wajib diisi".into()))?;
     validate_identifier(db_name)?;
+    let schema = q
+        .schema
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("public");
+    validate_identifier(schema)?;
 
     let tables: Vec<String> = match engine {
         "mysql" => {
@@ -298,16 +435,13 @@ pub async fn list_tables(
                 .collect()
         }
         "postgres" => {
+            let query = format!(
+                "SELECT tablename FROM pg_tables WHERE schemaname = '{}' ORDER BY tablename;",
+                schema.replace('\'', "''")
+            );
             let out = run_safe_command(
                 "psql",
-                &[
-                    "-U",
-                    "postgres",
-                    "-d",
-                    db_name,
-                    "-Atc",
-                    "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename;",
-                ],
+                &["-U", "postgres", "-d", db_name, "-Atc", &query],
                 10_000,
             )
             .await;
@@ -327,8 +461,96 @@ pub async fn list_tables(
     };
 
     Ok(ok(
-        json!({ "engine": engine, "database": db_name, "tables": tables }),
+        json!({ "engine": engine, "database": db_name, "schema": schema, "tables": tables }),
         "Daftar tabel berhasil diambil",
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableDataQuery {
+    #[serde(alias = "type")]
+    pub engine: Option<String>,
+    #[serde(alias = "name")]
+    pub database: String,
+    pub table: String,
+    pub schema: Option<String>,
+    pub page: Option<usize>,
+    pub limit: Option<usize>,
+    pub sort_column: Option<String>,
+    pub sort_dir: Option<String>,
+}
+
+pub async fn table_data(
+    user: AuthUser,
+    Query(q): Query<TableDataQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    let engine = normalize_engine(q.engine.as_deref())?;
+    validate_identifier(&q.database)?;
+    validate_identifier(&q.table)?;
+    let schema = q
+        .schema
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("public");
+    validate_identifier(schema)?;
+    let limit = q.limit.unwrap_or(50).clamp(1, 500);
+    let page = q.page.unwrap_or(1).max(1);
+    let offset = (page - 1) * limit;
+
+    let order_clause = match q.sort_column.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(col) if validate_identifier(col).is_ok() => {
+            let dir = if q.sort_dir.as_deref().is_some_and(|d| d.eq_ignore_ascii_case("DESC")) {
+                "DESC"
+            } else {
+                "ASC"
+            };
+            if engine == "postgres" {
+                format!(" ORDER BY {} {dir}", pg_ident(col))
+            } else {
+                format!(" ORDER BY {} {dir}", mysql_ident(col))
+            }
+        }
+        _ => String::new(),
+    };
+
+    let (count_out, data_out) = match engine {
+        "mysql" => {
+            let tbl = mysql_ident(&q.table);
+            let c_sql = format!("SELECT COUNT(*) FROM {tbl};");
+            let d_sql = format!("SELECT * FROM {tbl}{order_clause} LIMIT {limit} OFFSET {offset};");
+            (
+                run_safe_command("mysql", &["-N", &q.database, "-e", &c_sql], 10_000).await,
+                run_safe_command("mysql", &["-B", &q.database, "-e", &d_sql], 10_000).await,
+            )
+        }
+        "postgres" => {
+            let tbl = format!("{}.{}", pg_ident(schema), pg_ident(&q.table));
+            let c_sql = format!("SELECT COUNT(*) FROM {tbl};");
+            let d_sql = format!("SELECT * FROM {tbl}{order_clause} LIMIT {limit} OFFSET {offset};");
+            (
+                run_safe_command("psql", &["-U", "postgres", "-d", &q.database, "-Atc", &c_sql], 10_000).await,
+                run_safe_command(
+                    "psql",
+                    &["-U", "postgres", "-d", &q.database, "-A", "-F", "\t", "-P", "footer=off", "-c", &d_sql],
+                    10_000,
+                )
+                .await,
+            )
+        }
+        _ => return Err(AppError::BadRequest("Engine tidak didukung untuk browse tabel".into())),
+    };
+
+    if !data_out.ok {
+        return Err(AppError::Internal(format!("Gagal membaca data tabel: {}", data_out.stderr)));
+    }
+    let total: usize = count_out.stdout.trim().parse().unwrap_or(0);
+    let (columns, rows) = parse_tsv_rows(&data_out.stdout);
+    Ok(ok(
+        json!({ "rows": rows, "columns": columns, "total": total, "page": page, "limit": limit }),
+        "Data tabel berhasil diambil",
     ))
 }
 
@@ -347,10 +569,14 @@ pub async fn execute_query(
     }
 
     let out = match engine {
-        "mysql" => run_safe_command("mysql", &[&body.database, "-e", sql], 15_000).await,
+        "mysql" => run_safe_command("mysql", &["-B", &body.database, "-e", sql], 15_000).await,
         "postgres" => {
-            run_safe_command("psql", &["-U", "postgres", "-d", &body.database, "-c", sql], 15_000)
-                .await
+            run_safe_command(
+                "psql",
+                &["-U", "postgres", "-d", &body.database, "-A", "-F", "\t", "-P", "footer=off", "-c", sql],
+                15_000,
+            )
+            .await
         }
         _ => {
             return Err(AppError::BadRequest(
@@ -380,10 +606,13 @@ pub async fn execute_query(
         json!({
             "id": uuid::Uuid::new_v4().to_string(),
             "engine": engine,
+            "type": engine,
             "database": body.database,
             "sql": sql,
+            "query": sql,
             "user": user.username,
             "executedAt": now,
+            "timestamp": now,
         }),
     );
     history.truncate(100);
@@ -399,10 +628,15 @@ pub async fn execute_query(
     .execute(&ctx.db)
     .await;
 
+    let (columns, rows) = parse_tsv_rows(&out.stdout);
+    let affected = rows.len();
     Ok(ok(
         json!({
             "engine": engine,
             "database": body.database,
+            "columns": columns,
+            "rows": rows,
+            "affected": affected,
             "output": out.stdout,
         }),
         "Query berhasil dieksekusi",
@@ -596,6 +830,7 @@ pub async fn backup_database_to_file(
         json!({
             "processId": process_id,
             "snapshotId": id,
+            "filename": filename,
             "path": dest_str,
         }),
         "Backup database dimulai di latar belakang",
@@ -605,15 +840,32 @@ pub async fn backup_database_to_file(
 pub async fn list_backups(
     user: AuthUser,
     State(ctx): State<DataCtx>,
+    Query(q): Query<DbEngineQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "read")?;
     let backup_dir = ctx.storage_dir.join("backups").join("databases");
     let mut files = Vec::new();
+    let filter_db = q.database.as_deref().map(str::trim).filter(|s| !s.is_empty());
     if let Ok(mut rd) = tokio::fs::read_dir(&backup_dir).await {
         while let Ok(Some(entry)) = rd.next_entry().await {
             let name = entry.file_name().to_string_lossy().to_string();
-            let size = entry.metadata().await.map(|m| m.len()).unwrap_or(0);
-            files.push(json!({ "filename": name, "sizeBytes": size }));
+            if let Some(db) = filter_db {
+                if !name.contains(db) {
+                    continue;
+                }
+            }
+            let meta = entry.metadata().await.ok();
+            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let created = meta
+                .and_then(|m| m.modified().ok())
+                .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339())
+                .unwrap_or_default();
+            files.push(json!({
+                "filename": name,
+                "sizeBytes": size,
+                "size": size,
+                "created": created,
+            }));
         }
     }
     Ok(ok(json!({ "backups": files }), "Daftar backup database berhasil diambil"))
@@ -657,9 +909,12 @@ pub async fn delete_backup_file(
 
 #[derive(Deserialize)]
 pub struct TableInfoQuery {
+    #[serde(alias = "type")]
     pub engine: Option<String>,
+    #[serde(alias = "name")]
     pub database: String,
     pub table: String,
+    pub schema: Option<String>,
 }
 
 pub async fn table_info(
@@ -670,21 +925,106 @@ pub async fn table_info(
     let engine = normalize_engine(q.engine.as_deref())?;
     validate_identifier(&q.database)?;
     validate_identifier(&q.table)?;
-    let out = match engine {
-        "mysql" => run_safe_command("mysql", &[&q.database, "-e", &format!("DESCRIBE `{}`;", q.table)], 5000).await,
-        "postgres" => run_safe_command("psql", &["-U", "postgres", "-d", &q.database, "-c", &format!("\\d \"{}\"", q.table)], 5000).await,
+    let schema = q
+        .schema
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("public");
+    validate_identifier(schema)?;
+
+    let (columns, row_count, create_table, raw_out) = match engine {
+        "mysql" => {
+            let desc = run_safe_command(
+                "mysql",
+                &["-B", &q.database, "-e", &format!("DESCRIBE {};", mysql_ident(&q.table))],
+                5000,
+            )
+            .await;
+            let (_, rows) = parse_tsv_rows(&desc.stdout);
+            let cols: Vec<Value> = rows
+                .into_iter()
+                .map(|r| {
+                    json!({
+                        "field": r["Field"],
+                        "type": r["Type"],
+                        "nullable": r["Null"],
+                        "key": r["Key"],
+                        "default": r["Default"],
+                        "extra": r["Extra"],
+                    })
+                })
+                .collect();
+            let cnt = run_safe_command(
+                "mysql",
+                &["-N", &q.database, "-e", &format!("SELECT COUNT(*) FROM {};", mysql_ident(&q.table))],
+                5000,
+            )
+            .await;
+            let ct = run_safe_command(
+                "mysql",
+                &["-N", &q.database, "-e", &format!("SHOW CREATE TABLE {};", mysql_ident(&q.table))],
+                5000,
+            )
+            .await;
+            let ct_sql = ct.stdout.splitn(2, '\t').nth(1).unwrap_or("").trim().to_string();
+            (cols, cnt.stdout.trim().parse::<u64>().unwrap_or(0), ct_sql, desc.stdout)
+        }
+        "postgres" => {
+            let sql = format!(
+                "SELECT column_name AS field, data_type AS type, is_nullable AS nullable, '' AS key, COALESCE(column_default,'') AS default, '' AS extra FROM information_schema.columns WHERE table_schema = '{}' AND table_name = '{}' ORDER BY ordinal_position;",
+                schema.replace('\'', "''"),
+                q.table.replace('\'', "''"),
+            );
+            let desc = run_safe_command(
+                "psql",
+                &["-U", "postgres", "-d", &q.database, "-A", "-F", "\t", "-P", "footer=off", "-c", &sql],
+                5000,
+            )
+            .await;
+            let (_, cols) = parse_tsv_rows(&desc.stdout);
+            let cnt = run_safe_command(
+                "psql",
+                &[
+                    "-U",
+                    "postgres",
+                    "-d",
+                    &q.database,
+                    "-Atc",
+                    &format!("SELECT COUNT(*) FROM {}.{};", pg_ident(schema), pg_ident(&q.table)),
+                ],
+                5000,
+            )
+            .await;
+            (cols, cnt.stdout.trim().parse::<u64>().unwrap_or(0), String::new(), desc.stdout)
+        }
         _ => return Err(AppError::BadRequest("Engine tidak didukung".into())),
     };
-    Ok(ok(json!({ "table": q.table, "output": out.stdout }), "Info tabel diambil"))
+
+    Ok(ok(
+        json!({
+            "table": q.table,
+            "columns": columns,
+            "indexes": [],
+            "foreignKeys": [],
+            "rowCount": row_count,
+            "createTable": create_table,
+            "output": raw_out,
+        }),
+        "Info tabel diambil",
+    ))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveDbCredBody {
+    #[serde(alias = "type")]
     pub engine: String,
     pub host: Option<String>,
-    pub port: Option<u16>,
+    pub port: Option<Value>,
+    #[serde(alias = "user")]
     pub username: String,
+    #[serde(default)]
     pub password: String,
 }
 
@@ -697,12 +1037,32 @@ pub async fn get_db_credentials(
         sqlx::query_as("SELECT key, value FROM settings WHERE key LIKE 'db_cred_%'")
             .fetch_all(&ctx.db)
             .await?;
+    let mut pg_obj = json!({ "host": "127.0.0.1", "port": 5432, "user": "postgres", "password": "" });
+    let mut my_obj = json!({ "host": "127.0.0.1", "port": 3306, "user": "root", "password": "" });
     let creds: Vec<_> = rows
         .into_iter()
         .map(|(k, v)| {
+            let eng = k.trim_start_matches("db_cred_").to_string();
             let meta: Value = v.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_else(|| json!({}));
+            if eng == "postgres" {
+                pg_obj = json!({
+                    "host": meta.get("host").cloned().unwrap_or_else(|| json!("127.0.0.1")),
+                    "port": meta.get("port").cloned().unwrap_or_else(|| json!(5432)),
+                    "user": meta.get("username").cloned().unwrap_or_else(|| json!("postgres")),
+                    "password": "",
+                    "hasPassword": meta.get("encryptedPassword").is_some(),
+                });
+            } else if eng == "mysql" {
+                my_obj = json!({
+                    "host": meta.get("host").cloned().unwrap_or_else(|| json!("127.0.0.1")),
+                    "port": meta.get("port").cloned().unwrap_or_else(|| json!(3306)),
+                    "user": meta.get("username").cloned().unwrap_or_else(|| json!("root")),
+                    "password": "",
+                    "hasPassword": meta.get("encryptedPassword").is_some(),
+                });
+            }
             json!({
-                "engine": k.trim_start_matches("db_cred_"),
+                "engine": eng,
                 "host": meta.get("host"),
                 "port": meta.get("port"),
                 "username": meta.get("username"),
@@ -710,7 +1070,10 @@ pub async fn get_db_credentials(
             })
         })
         .collect();
-    Ok(ok(json!({ "credentials": creds }), "Kredensial database diambil"))
+    Ok(ok(
+        json!({ "credentials": creds, "postgres": pg_obj, "mysql": my_obj }),
+        "Kredensial database diambil",
+    ))
 }
 
 pub async fn save_db_credentials(
@@ -724,9 +1087,11 @@ pub async fn save_db_credentials(
     let key = format!("db_cred_{engine}");
     let id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
+    let default_port = if engine == "postgres" { 5432 } else { 3306 };
+    let port = parse_port_value(&body.port, default_port);
     let payload = json!({
         "host": body.host.unwrap_or_else(|| "127.0.0.1".into()),
-        "port": body.port.unwrap_or(if engine == "postgres" { 5432 } else { 3306 }),
+        "port": port,
         "username": body.username,
         "encryptedPassword": enc_pw,
         "updatedAt": now,
@@ -783,74 +1148,179 @@ pub async fn clear_query_history(
 
 #[derive(Deserialize)]
 pub struct RestoreDbBody {
+    #[serde(alias = "type")]
     pub engine: Option<String>,
+    #[serde(alias = "name")]
     pub database: String,
+    #[serde(alias = "backupFilename")]
     pub filename: Option<String>,
     #[serde(rename = "snapshotId")]
     pub snapshot_id: Option<String>,
 }
 
+fn parse_multipart_form(content_type: &str, body: &[u8]) -> Option<(std::collections::HashMap<String, String>, Option<(String, Vec<u8>)>)> {
+    let boundary = content_type
+        .split(';')
+        .find_map(|p| p.trim().strip_prefix("boundary="))?
+        .trim_matches('"');
+    let delim = format!("--{boundary}");
+    let delim_bytes = delim.as_bytes();
+    let mut fields = std::collections::HashMap::new();
+    let mut uploaded: Option<(String, Vec<u8>)> = None;
+
+    let mut pos = 0usize;
+    while let Some(rel) = body[pos..].windows(delim_bytes.len()).position(|w| w == delim_bytes) {
+        let part_start = pos + rel + delim_bytes.len();
+        if body[part_start..].starts_with(b"--") {
+            break;
+        }
+        let header_start = if body[part_start..].starts_with(b"\r\n") {
+            part_start + 2
+        } else {
+            part_start
+        };
+        let Some(next_rel) = body[header_start..].windows(delim_bytes.len()).position(|w| w == delim_bytes) else {
+            break;
+        };
+        let part = &body[header_start..header_start + next_rel];
+        pos = header_start + next_rel;
+        let sep = b"\r\n\r\n";
+        let Some(h_end) = part.windows(sep.len()).position(|w| w == sep) else {
+            continue;
+        };
+        let headers = String::from_utf8_lossy(&part[..h_end]);
+        let mut data = &part[h_end + sep.len()..];
+        if data.ends_with(b"\r\n") {
+            data = &data[..data.len() - 2];
+        }
+        let name = headers
+            .split("name=\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .unwrap_or("")
+            .to_string();
+        if let Some(fname_part) = headers.split("filename=\"").nth(1) {
+            let fname = fname_part.split('"').next().unwrap_or("upload.sql").to_string();
+            uploaded = Some((fname, data.to_vec()));
+        } else if !name.is_empty() {
+            fields.insert(name, String::from_utf8_lossy(data).trim().to_string());
+        }
+    }
+    Some((fields, uploaded))
+}
+
 pub async fn restore_database_file(
     user: AuthUser,
     State(ctx): State<DataCtx>,
-    Json(body): Json<RestoreDbBody>,
+    headers: axum::http::HeaderMap,
+    raw_body: axum::body::Bytes,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "manage")?;
-    let engine = normalize_engine(body.engine.as_deref())?;
-    validate_identifier(&body.database)?;
+    let ctype = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+
+    let (engine, db_name, sql_bytes, audit_source) = if ctype.contains("multipart/form-data") {
+        let (fields, uploaded) = parse_multipart_form(ctype, &raw_body)
+            .ok_or_else(|| AppError::BadRequest("Invalid multipart form payload".into()))?;
+        let eng = normalize_engine(
+            fields
+                .get("engine")
+                .or_else(|| fields.get("type"))
+                .map(String::as_str),
+        )?;
+        let db = fields
+            .get("database")
+            .or_else(|| fields.get("name"))
+            .map(String::as_str)
+            .unwrap_or("")
+            .to_string();
+        validate_identifier(&db)?;
+        let (fname, file_bytes) =
+            uploaded.ok_or_else(|| AppError::BadRequest("File SQL upload tidak ditemukan".into()))?;
+        let sql = if fname.ends_with(".gz") {
+            let tmp_dir = ctx.storage_dir.join("tmp");
+            tokio::fs::create_dir_all(&tmp_dir)
+                .await
+                .map_err(|e| AppError::Internal(e.to_string()))?;
+            let tmp_path = tmp_dir.join(format!("restore-{}.gz", uuid::Uuid::new_v4()));
+            tokio::fs::write(&tmp_path, &file_bytes)
+                .await
+                .map_err(|e| AppError::Internal(e.to_string()))?;
+            let src_str = tmp_path.to_string_lossy().to_string();
+            let gz = tokio::process::Command::new("gzip")
+                .args(["-dc", &src_str])
+                .output()
+                .await
+                .map_err(|e| AppError::Internal(format!("Gagal dekompresi backup: {e}")))?;
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            if !gz.status.success() {
+                return Err(AppError::Internal(String::from_utf8_lossy(&gz.stderr).into_owned()));
+            }
+            gz.stdout
+        } else {
+            file_bytes
+        };
+        (eng, db, sql, format!("upload:{fname}"))
+    } else {
+        let body: RestoreDbBody = serde_json::from_slice(&raw_body)
+            .map_err(|e| AppError::BadRequest(format!("Invalid restore payload: {e}")))?;
+        let eng = normalize_engine(body.engine.as_deref())?;
+        validate_identifier(&body.database)?;
+        let backup_dir = ctx.storage_dir.join("backups").join("databases");
+        let source_path = if let Some(sid) = body.snapshot_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            let p: Option<(String,)> = sqlx::query_as(
+                "SELECT snapshot_path FROM backup_snapshots WHERE id = ?1 AND type = 'database'",
+            )
+            .bind(sid.trim())
+            .fetch_optional(&ctx.db)
+            .await?;
+            let raw = p.ok_or_else(|| AppError::NotFound("Snapshot backup tidak ditemukan".into()))?.0;
+            std::path::PathBuf::from(raw)
+        } else if let Some(fname) = body.filename.as_deref().filter(|s| !s.trim().is_empty()) {
+            let fname = fname.trim();
+            if fname.contains('/') || fname.contains('\\') || fname.contains("..") {
+                return Err(AppError::BadRequest("Nama file backup tidak valid".into()));
+            }
+            backup_dir.join(fname)
+        } else {
+            return Err(AppError::BadRequest("filename atau snapshotId wajib diisi".into()));
+        };
+        if !source_path.exists() {
+            return Err(AppError::NotFound("File backup database tidak ditemukan".into()));
+        }
+        let sql = if source_path.extension().and_then(|e| e.to_str()) == Some("gz") {
+            let src_str = source_path.to_string_lossy().to_string();
+            let gz = tokio::process::Command::new("gzip")
+                .args(["-dc", &src_str])
+                .output()
+                .await
+                .map_err(|e| AppError::Internal(format!("Gagal dekompresi backup: {e}")))?;
+            if !gz.status.success() {
+                return Err(AppError::Internal(
+                    String::from_utf8_lossy(&gz.stderr).into_owned(),
+                ));
+            }
+            gz.stdout
+        } else {
+            tokio::fs::read(&source_path)
+                .await
+                .map_err(|e| AppError::Internal(format!("Gagal membaca file backup: {e}")))?
+        };
+        (eng, body.database, sql, source_path.to_string_lossy().to_string())
+    };
+
     if engine != "mysql" && engine != "postgres" {
         return Err(AppError::BadRequest(
             "Restore file hanya mendukung MySQL dan PostgreSQL".into(),
         ));
     }
 
-    let backup_dir = ctx.storage_dir.join("backups").join("databases");
-    let source_path = if let Some(sid) = body.snapshot_id.as_deref().filter(|s| !s.trim().is_empty()) {
-        let p: Option<(String,)> = sqlx::query_as(
-            "SELECT snapshot_path FROM backup_snapshots WHERE id = ?1 AND type = 'database'",
-        )
-        .bind(sid.trim())
-        .fetch_optional(&ctx.db)
-        .await?;
-        let raw = p.ok_or_else(|| AppError::NotFound("Snapshot backup tidak ditemukan".into()))?.0;
-        std::path::PathBuf::from(raw)
-    } else if let Some(fname) = body.filename.as_deref().filter(|s| !s.trim().is_empty()) {
-        let fname = fname.trim();
-        if fname.contains('/') || fname.contains('\\') || fname.contains("..") {
-            return Err(AppError::BadRequest("Nama file backup tidak valid".into()));
-        }
-        backup_dir.join(fname)
-    } else {
-        return Err(AppError::BadRequest("filename atau snapshotId wajib diisi".into()));
-    };
-
-    if !source_path.exists() {
-        return Err(AppError::NotFound("File backup database tidak ditemukan".into()));
-    }
-
-    let sql_bytes = if source_path.extension().and_then(|e| e.to_str()) == Some("gz") {
-        let src_str = source_path.to_string_lossy().to_string();
-        let gz = tokio::process::Command::new("gzip")
-            .args(["-dc", &src_str])
-            .output()
-            .await
-            .map_err(|e| AppError::Internal(format!("Gagal dekompresi backup: {e}")))?;
-        if !gz.status.success() {
-            return Err(AppError::Internal(
-                String::from_utf8_lossy(&gz.stderr).into_owned(),
-            ));
-        }
-        gz.stdout
-    } else {
-        tokio::fs::read(&source_path)
-            .await
-            .map_err(|e| AppError::Internal(format!("Gagal membaca file backup: {e}")))?
-    };
-
     let (ok_flag, err_msg) = match engine {
-        "mysql" => run_sql_stdin("mysql", &[&body.database], &sql_bytes).await?,
+        "mysql" => run_sql_stdin("mysql", &[&db_name], &sql_bytes).await?,
         "postgres" => {
-            run_sql_stdin("psql", &["-U", "postgres", "-d", &body.database], &sql_bytes).await?
+            run_sql_stdin("psql", &["-U", "postgres", "-d", &db_name], &sql_bytes).await?
         }
         _ => unreachable!(),
     };
@@ -864,12 +1334,12 @@ pub async fn restore_database_file(
         &user.username,
         "database.restore",
         "database",
-        Some(body.database.clone()),
-        Some(source_path.to_string_lossy().to_string()),
+        Some(db_name.clone()),
+        Some(audit_source),
     );
 
     Ok(ok(
-        json!({ "restored": true, "engine": engine, "database": body.database }),
+        json!({ "restored": true, "engine": engine, "database": db_name }),
         "Database berhasil direstore",
     ))
 }
@@ -886,7 +1356,10 @@ pub async fn run_autobackup_now(
             user,
             State(ctx),
             Json(BackupDbBody {
-                engine: body_val["engine"].as_str().map(String::from),
+                engine: body_val["engine"]
+                    .as_str()
+                    .or_else(|| body_val["type"].as_str())
+                    .map(String::from),
                 database: db.to_string(),
                 description: Some("Manual autobackup trigger".into()),
             }),
@@ -903,15 +1376,21 @@ pub async fn run_autobackup_now(
     .flatten()
     .and_then(|s| serde_json::from_str(&s).ok())
     .unwrap_or_else(|| json!({}));
-    let engine = cfg["engine"].as_str().unwrap_or("mysql").to_string();
-    let dbs_cfg: Vec<String> = cfg["databases"]
-        .as_array()
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-        .unwrap_or_default();
-    let target_db = dbs_cfg
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| if engine == "postgres" { "postgres".into() } else { "mysql".into() });
+    let (engine, target_db) = if let Some(eng) = cfg["engine"].as_str() {
+        let dbs_cfg: Vec<String> = cfg["databases"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        let db = dbs_cfg
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| if eng == "postgres" { "postgres".into() } else { "mysql".into() });
+        (eng.to_string(), db)
+    } else if cfg["targets"]["postgres"].as_bool() == Some(true) {
+        ("postgres".to_string(), "postgres".to_string())
+    } else {
+        ("mysql".to_string(), "mysql".to_string())
+    };
 
     backup_database_to_file(
         user,
@@ -1051,7 +1530,10 @@ pub async fn get_pg_config(user: AuthUser) -> Result<impl IntoResponse, AppError
         json!({
             "installed": conf_path.is_some(),
             "configPath": conf_path.as_ref().map(|p| p.to_string_lossy().to_string()),
+            "confPath": conf_path.as_ref().map(|p| p.to_string_lossy().to_string()),
+            "confContent": content,
             "hbaPath": hba_path.as_ref().map(|p| p.to_string_lossy().to_string()),
+            "hbaContent": hba_content,
             "listenAddresses": listen,
             "port": port,
             "maxConnections": max_connections,
@@ -1067,7 +1549,24 @@ pub async fn save_pg_config(
     Json(body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "manage")?;
-    let (conf_path, _) = find_pg_config_paths();
+    let (conf_path, hba_path) = find_pg_config_paths();
+    if let (Some(file_type), Some(raw_content)) =
+        (body["fileType"].as_str(), body["content"].as_str())
+    {
+        let target_path = if file_type == "hba" || file_type == "pg_hba" {
+            hba_path.ok_or_else(|| AppError::NotFound("pg_hba.conf tidak ditemukan".into()))?
+        } else {
+            conf_path.ok_or_else(|| AppError::NotFound("postgresql.conf tidak ditemukan".into()))?
+        };
+        tokio::fs::write(&target_path, raw_content.as_bytes())
+            .await
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        let reload = panelku_core::distro::service_control("postgresql", "reload").await;
+        return Ok(ok(
+            json!({ "saved": true, "reloaded": reload.ok, "path": target_path.to_string_lossy() }),
+            "Konfigurasi PostgreSQL disimpan",
+        ));
+    }
     let conf_path = conf_path.ok_or_else(|| AppError::NotFound("postgresql.conf tidak ditemukan".into()))?;
     let mut content = tokio::fs::read_to_string(&conf_path)
         .await
@@ -1161,11 +1660,18 @@ pub async fn list_migrations(
 pub async fn run_migration(
     user: AuthUser,
     State(ctx): State<DataCtx>,
-    Json(body): Json<Value>,
+    body: Option<Json<Value>>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "manage")?;
-    let engine = normalize_engine(body["engine"].as_str())?;
+    let body = body.map(|b| b.0).unwrap_or_else(|| json!({}));
+    let engine = normalize_engine(body["engine"].as_str().or_else(|| body["type"].as_str()))?;
     let db = body["database"].as_str().unwrap_or("");
+    if db.trim().is_empty() {
+        return Ok(ok(
+            json!({ "applied": false, "message": "No pending migrations (specify database and sql to execute a custom migration)" }),
+            "Tidak ada migrasi pending",
+        ));
+    }
     validate_identifier(db)?;
     let name = body["name"]
         .as_str()
@@ -1202,6 +1708,7 @@ pub async fn run_migration(
     let now = chrono::Utc::now().to_rfc3339();
     let entry = json!({
         "id": mig_id,
+        "version": name,
         "name": name,
         "engine": engine,
         "database": db,
@@ -1209,6 +1716,7 @@ pub async fn run_migration(
         "downSql": body["downSql"].as_str().unwrap_or(""),
         "status": "applied",
         "appliedAt": now,
+        "applied_at": now,
         "appliedBy": user.username,
     });
     list.insert(0, entry.clone());
@@ -1230,9 +1738,10 @@ pub async fn run_migration(
 pub async fn rollback_migration(
     user: AuthUser,
     State(ctx): State<DataCtx>,
-    Json(body): Json<Value>,
+    body: Option<Json<Value>>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "manage")?;
+    let body = body.map(|b| b.0).unwrap_or_else(|| json!({}));
     let target_id = body["id"].as_str().or_else(|| body["name"].as_str()).unwrap_or("");
     let mut list: Vec<Value> = sqlx::query_scalar::<_, Option<String>>(
         "SELECT value FROM settings WHERE key = 'db_migrations'",
@@ -1333,8 +1842,8 @@ pub async fn import_sql(
     Json(body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "manage")?;
-    let engine = normalize_engine(body["engine"].as_str())?;
-    let db = body["database"].as_str().unwrap_or("");
+    let engine = normalize_engine(body["engine"].as_str().or_else(|| body["type"].as_str()))?;
+    let db = body["database"].as_str().or_else(|| body["name"].as_str()).unwrap_or("");
     validate_identifier(db)?;
     let sql = body["sql"].as_str().unwrap_or("");
     if sql.trim().is_empty() {
@@ -1351,6 +1860,170 @@ pub async fn import_sql(
     Ok(ok(json!({ "imported": true }), "SQL imported successfully"))
 }
 
+pub async fn import_csv(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(body["engine"].as_str().or_else(|| body["type"].as_str()))?;
+    let db = body["database"].as_str().or_else(|| body["name"].as_str()).unwrap_or("");
+    let table = body["table"].as_str().unwrap_or("");
+    let schema = body["schema"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("public");
+    validate_identifier(db)?;
+    validate_identifier(table)?;
+    validate_identifier(schema)?;
+    let csv = body["csv"].as_str().unwrap_or("");
+    let mut lines = csv.lines().filter(|l| !l.trim().is_empty());
+    let header_line = lines
+        .next()
+        .ok_or_else(|| AppError::BadRequest("CSV content is empty".into()))?;
+    let cols: Vec<&str> = header_line.split(',').map(|s| s.trim().trim_matches('"')).collect();
+    for c in &cols {
+        validate_identifier(c)?;
+    }
+    let target_tbl = if engine == "postgres" {
+        format!("{}.{}", pg_ident(schema), pg_ident(table))
+    } else {
+        mysql_ident(table)
+    };
+    let cols_sql = cols
+        .iter()
+        .map(|c| if engine == "postgres" { pg_ident(c) } else { mysql_ident(c) })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut stmts = String::new();
+    let mut row_count = 0usize;
+    for line in lines {
+        let vals: Vec<String> = line
+            .split(',')
+            .map(|v| {
+                let cleaned = v.trim().trim_matches('"');
+                if cleaned.is_empty() || cleaned.eq_ignore_ascii_case("NULL") {
+                    "NULL".to_string()
+                } else {
+                    format!("'{}'", cleaned.replace('\'', "''"))
+                }
+            })
+            .collect();
+        if vals.len() != cols.len() {
+            continue;
+        }
+        stmts.push_str(&format!(
+            "INSERT INTO {target_tbl} ({cols_sql}) VALUES ({});\n",
+            vals.join(", ")
+        ));
+        row_count += 1;
+    }
+    if stmts.is_empty() {
+        return Err(AppError::BadRequest("No valid CSV rows to import".into()));
+    }
+    let (ok_flag, err_msg) = match engine {
+        "mysql" => run_sql_stdin("mysql", &[db], stmts.as_bytes()).await?,
+        "postgres" => run_sql_stdin("psql", &["-U", "postgres", "-v", "ON_ERROR_STOP=1", "-d", db], stmts.as_bytes()).await?,
+        _ => return Err(AppError::BadRequest("Unsupported engine".into())),
+    };
+    if !ok_flag {
+        return Err(AppError::Internal(err_msg));
+    }
+    Ok(ok(json!({ "imported": true, "rows": row_count }), format!("{row_count} CSV rows imported")))
+}
+
+pub async fn export_table(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    let engine = normalize_engine(body["engine"].as_str().or_else(|| body["type"].as_str()))?;
+    let db = body["database"].as_str().or_else(|| body["name"].as_str()).unwrap_or("");
+    let table = body["table"].as_str().unwrap_or("");
+    let schema = body["schema"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("public");
+    let format = body["format"].as_str().unwrap_or("json").to_lowercase();
+    validate_identifier(db)?;
+    validate_identifier(table)?;
+    validate_identifier(schema)?;
+
+    let out = match engine {
+        "mysql" => {
+            let sql = format!("SELECT * FROM {} LIMIT 5000;", mysql_ident(table));
+            run_safe_command("mysql", &["-B", db, "-e", &sql], 15_000).await
+        }
+        "postgres" => {
+            let sql = format!("SELECT * FROM {}.{} LIMIT 5000;", pg_ident(schema), pg_ident(table));
+            run_safe_command(
+                "psql",
+                &["-U", "postgres", "-d", db, "-A", "-F", "\t", "-P", "footer=off", "-c", &sql],
+                15_000,
+            )
+            .await
+        }
+        _ => return Err(AppError::BadRequest("Unsupported engine for table export".into())),
+    };
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    let (columns, rows) = parse_tsv_rows(&out.stdout);
+    let (content, ext, mime) = match format.as_str() {
+        "csv" => {
+            let mut csv = columns.join(",") + "\n";
+            for r in &rows {
+                let line: Vec<String> = columns
+                    .iter()
+                    .map(|c| {
+                        let s = match &r[c] {
+                            Value::Null => String::new(),
+                            Value::String(v) => v.clone(),
+                            other => other.to_string(),
+                        };
+                        format!("\"{}\"", s.replace('"', "\"\""))
+                    })
+                    .collect();
+                csv.push_str(&line.join(","));
+                csv.push('\n');
+            }
+            (csv, "csv", "text/csv")
+        }
+        "sql" => {
+            let tbl = if engine == "postgres" {
+                format!("{}.{}", pg_ident(schema), pg_ident(table))
+            } else {
+                mysql_ident(table)
+            };
+            let cols_sql = columns
+                .iter()
+                .map(|c| if engine == "postgres" { pg_ident(c) } else { mysql_ident(c) })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut sql_out = String::new();
+            for r in &rows {
+                let vals: Vec<String> = columns.iter().map(|c| sql_quote_val(&r[c])).collect();
+                sql_out.push_str(&format!(
+                    "INSERT INTO {tbl} ({cols_sql}) VALUES ({});\n",
+                    vals.join(", ")
+                ));
+            }
+            (sql_out, "sql", "application/sql")
+        }
+        _ => (
+            serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".into()),
+            "json",
+            "application/json",
+        ),
+    };
+    let filename = format!("{db}_{table}.{ext}");
+    Ok(ok(
+        json!({ "content": content, "filename": filename, "mime": mime }),
+        "Table exported",
+    ))
+}
+
 pub async fn explain_query(
     user: AuthUser,
     Json(body): Json<QueryBody>,
@@ -1360,25 +2033,25 @@ pub async fn explain_query(
     validate_identifier(&body.database)?;
     let sql = format!("EXPLAIN {}", body.sql.trim());
     let out = match engine {
-        "mysql" => run_safe_command("mysql", &[&body.database, "-e", &sql], 10_000).await,
-        "postgres" => run_safe_command("psql", &["-U", "postgres", "-d", &body.database, "-c", &sql], 10_000).await,
+        "mysql" => run_safe_command("mysql", &["-B", &body.database, "-e", &sql], 10_000).await,
+        "postgres" => {
+            run_safe_command(
+                "psql",
+                &["-U", "postgres", "-d", &body.database, "-A", "-F", "\t", "-P", "footer=off", "-c", &sql],
+                10_000,
+            )
+            .await
+        }
         _ => return Err(AppError::BadRequest("Unsupported engine".into())),
     };
-    Ok(ok(json!({ "plan": out.stdout, "ok": out.ok }), "Query plan retrieved"))
+    let (columns, rows) = parse_tsv_rows(&out.stdout);
+    Ok(ok(
+        json!({ "columns": columns, "rows": rows, "plan": out.stdout, "ok": out.ok }),
+        "Query plan retrieved",
+    ))
 }
 
-pub async fn mutate_row(
-    user: AuthUser,
-    Json(body): Json<Value>,
-) -> Result<impl IntoResponse, AppError> {
-    user.require_permission("database", "manage")?;
-    let engine = normalize_engine(body["engine"].as_str())?;
-    let db = body["database"].as_str().unwrap_or("");
-    validate_identifier(db)?;
-    let sql = body["sql"].as_str().unwrap_or("");
-    if sql.trim().is_empty() {
-        return Err(AppError::BadRequest("SQL statement required".into()));
-    }
+async fn exec_row_sql(engine: &str, db: &str, sql: &str) -> Result<impl IntoResponse, AppError> {
     let out = match engine {
         "mysql" => run_safe_command("mysql", &[db, "-e", sql], 10_000).await,
         "postgres" => run_safe_command("psql", &["-U", "postgres", "-d", db, "-c", sql], 10_000).await,
@@ -1388,4 +2061,116 @@ pub async fn mutate_row(
         return Err(AppError::Internal(out.stderr));
     }
     Ok(ok(json!({ "affected": true }), "Row operation completed"))
+}
+
+pub async fn insert_row(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(body["engine"].as_str().or_else(|| body["type"].as_str()))?;
+    let db = body["database"].as_str().or_else(|| body["name"].as_str()).unwrap_or("");
+    let table = body["table"].as_str().unwrap_or("");
+    let schema = body["schema"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("public");
+    validate_identifier(db)?;
+    validate_identifier(table)?;
+    validate_identifier(schema)?;
+    let row_obj = body["rowData"]
+        .as_object()
+        .or_else(|| body["updatedFields"].as_object())
+        .ok_or_else(|| AppError::BadRequest("rowData object required".into()))?;
+    if row_obj.is_empty() {
+        return Err(AppError::BadRequest("rowData cannot be empty".into()));
+    }
+    let mut cols = Vec::new();
+    let mut vals = Vec::new();
+    for (k, v) in row_obj {
+        validate_identifier(k)?;
+        cols.push(if engine == "postgres" { pg_ident(k) } else { mysql_ident(k) });
+        vals.push(sql_quote_val(v));
+    }
+    let tbl = if engine == "postgres" {
+        format!("{}.{}", pg_ident(schema), pg_ident(table))
+    } else {
+        mysql_ident(table)
+    };
+    let sql = format!("INSERT INTO {tbl} ({}) VALUES ({});", cols.join(", "), vals.join(", "));
+    exec_row_sql(engine, db, &sql).await
+}
+
+pub async fn update_row(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(body["engine"].as_str().or_else(|| body["type"].as_str()))?;
+    let db = body["database"].as_str().or_else(|| body["name"].as_str()).unwrap_or("");
+    let table = body["table"].as_str().unwrap_or("");
+    let schema = body["schema"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("public");
+    let pk_col = body["pkColumn"].as_str().unwrap_or("");
+    validate_identifier(db)?;
+    validate_identifier(table)?;
+    validate_identifier(schema)?;
+    validate_identifier(pk_col)?;
+    let fields = body["updatedFields"]
+        .as_object()
+        .ok_or_else(|| AppError::BadRequest("updatedFields object required".into()))?;
+    if fields.is_empty() {
+        return Err(AppError::BadRequest("updatedFields cannot be empty".into()));
+    }
+    let mut assigns = Vec::new();
+    for (k, v) in fields {
+        validate_identifier(k)?;
+        let col_q = if engine == "postgres" { pg_ident(k) } else { mysql_ident(k) };
+        assigns.push(format!("{col_q} = {}", sql_quote_val(v)));
+    }
+    let tbl = if engine == "postgres" {
+        format!("{}.{}", pg_ident(schema), pg_ident(table))
+    } else {
+        mysql_ident(table)
+    };
+    let pk_q = if engine == "postgres" { pg_ident(pk_col) } else { mysql_ident(pk_col) };
+    let pk_val = sql_quote_val(&body["pkValue"]);
+    let sql = format!("UPDATE {tbl} SET {} WHERE {pk_q} = {pk_val};", assigns.join(", "));
+    exec_row_sql(engine, db, &sql).await
+}
+
+pub async fn delete_row(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(body["engine"].as_str().or_else(|| body["type"].as_str()))?;
+    let db = body["database"].as_str().or_else(|| body["name"].as_str()).unwrap_or("");
+    let table = body["table"].as_str().unwrap_or("");
+    let schema = body["schema"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("public");
+    let pk_col = body["pkColumn"].as_str().unwrap_or("");
+    validate_identifier(db)?;
+    validate_identifier(table)?;
+    validate_identifier(schema)?;
+    validate_identifier(pk_col)?;
+    let tbl = if engine == "postgres" {
+        format!("{}.{}", pg_ident(schema), pg_ident(table))
+    } else {
+        mysql_ident(table)
+    };
+    let pk_q = if engine == "postgres" { pg_ident(pk_col) } else { mysql_ident(pk_col) };
+    let pk_val = sql_quote_val(&body["pkValue"]);
+    let sql = format!("DELETE FROM {tbl} WHERE {pk_q} = {pk_val};");
+    exec_row_sql(engine, db, &sql).await
+}
+
+pub async fn mutate_row(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(body["engine"].as_str().or_else(|| body["type"].as_str()))?;
+    let db = body["database"].as_str().unwrap_or("");
+    validate_identifier(db)?;
+    let sql = body["sql"].as_str().unwrap_or("");
+    if sql.trim().is_empty() {
+        return Err(AppError::BadRequest("SQL statement required".into()));
+    }
+    exec_row_sql(engine, db, sql).await
 }

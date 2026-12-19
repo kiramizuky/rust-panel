@@ -612,10 +612,7 @@ pub async fn tailscale_install(
         .locks
         .try_acquire_owned("pkg:install:tailscale")
         .map_err(AppError::Conflict)?;
-    let install_cmd = panelku_core::distro::pkg_install_cmd("tailscale").await;
-    let cmd = format!(
-        "({install_cmd}) && (systemctl enable --now tailscaled >/dev/null 2>&1 || true)"
-    );
+    let cmd = "curl -fsSL https://tailscale.com/install.sh | sh && (systemctl enable --now tailscaled >/dev/null 2>&1 || rc-service tailscaled start >/dev/null 2>&1 || true)".to_string();
     let process_id = ctx
         .processes
         .spawn_command(
@@ -781,11 +778,24 @@ pub async fn cloudflare_status(
     .fetch_one(&ctx.db)
     .await
     .unwrap_or(0);
+    let info_val = container_info.or_else(|| {
+        if svc_running {
+            Some(json!({
+                "id": "systemd",
+                "name": "cloudflared",
+                "status": format!("active ({svc_state})"),
+                "state": "running",
+            }))
+        } else {
+            None
+        }
+    });
+    let has_info = info_val.is_some();
     Ok(ok(
         json!({
             "status": status,
-            "info": container_info,
-            "installed": installed || container_info.is_some(),
+            "info": info_val,
+            "installed": installed || has_info,
             "running": running,
             "serviceState": svc_state,
             "version": version,
@@ -811,7 +821,7 @@ pub async fn cloudflare_start(
         || token.len() > 2048
         || !token
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '='))
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '=' | '+' | '/'))
     {
         return Err(AppError::BadRequest(
             "Invalid Cloudflare Tunnel token format".into(),
@@ -833,6 +843,8 @@ pub async fn cloudflare_start(
             "-d",
             "--name",
             "cloudflared",
+            "--network",
+            "host",
             "--restart",
             "unless-stopped",
             "cloudflare/cloudflared:latest",

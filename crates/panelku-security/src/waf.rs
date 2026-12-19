@@ -436,8 +436,11 @@ pub async fn crowdsec_sync(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ThreatMapQuery {
     pub range: Option<String>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
 }
 
 pub async fn threat_map(
@@ -447,12 +450,41 @@ pub async fn threat_map(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("waf", "read")?;
     let range = q.range.as_deref().unwrap_or("24h").trim().to_ascii_lowercase();
-    let cutoff = match range.as_str() {
-        "today" | "24h" => Some((chrono::Utc::now() - chrono::Duration::hours(24)).to_rfc3339()),
-        "yesterday" => Some((chrono::Utc::now() - chrono::Duration::hours(48)).to_rfc3339()),
-        "7d" => Some((chrono::Utc::now() - chrono::Duration::days(7)).to_rfc3339()),
-        "30d" => Some((chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339()),
-        _ => None,
+    let now = chrono::Utc::now();
+    let (cutoff_start, cutoff_end): (Option<String>, Option<String>) = match range.as_str() {
+        "today" | "24h" => (Some((now - chrono::Duration::hours(24)).to_rfc3339()), None),
+        "yesterday" => (
+            Some((now - chrono::Duration::hours(48)).to_rfc3339()),
+            Some((now - chrono::Duration::hours(24)).to_rfc3339()),
+        ),
+        "7d" => (Some((now - chrono::Duration::days(7)).to_rfc3339()), None),
+        "30d" => (Some((now - chrono::Duration::days(30)).to_rfc3339()), None),
+        "custom" => (
+            q.start_date
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("{s}T00:00:00+00:00")),
+            q.end_date
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("{s}T23:59:59+00:00")),
+        ),
+        _ => (None, None),
+    };
+    let in_range = |ts: &str| -> bool {
+        if let Some(ref s) = cutoff_start {
+            if ts < s.as_str() {
+                return false;
+            }
+        }
+        if let Some(ref e) = cutoff_end {
+            if ts > e.as_str() {
+                return false;
+            }
+        }
+        true
     };
 
     let mut threats: Vec<Value> = Vec::new();
@@ -465,10 +497,8 @@ pub async fn threat_map(
     .await
     .unwrap_or_default();
     for (id, ip, path, ua, ts) in hp_rows {
-        if let Some(ref cut) = cutoff {
-            if ts < *cut {
-                continue;
-            }
+        if !in_range(&ts) {
+            continue;
         }
         unique_ips.insert(ip.clone());
         threats.push(json!({
@@ -497,10 +527,8 @@ pub async fn threat_map(
     .await
     .unwrap_or_default();
     for (id, rid, title, mitre, ip_opt, cnt, ts) in xdr_rows {
-        if let Some(ref cut) = cutoff {
-            if ts < *cut {
-                continue;
-            }
+        if !in_range(&ts) {
+            continue;
         }
         let ip = ip_opt.unwrap_or_else(|| "host".into());
         if ip != "host" {

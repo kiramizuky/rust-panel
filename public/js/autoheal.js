@@ -192,14 +192,23 @@ const AutoHealPage = {
       const cfg = res.data?.config || {};
 
       document.getElementById('ahEnabled').checked = cfg.enabled !== false;
-      document.getElementById('ahInterval').value = cfg.checkInterval || 180;
+      const engEl = document.getElementById('ahEngineStatus');
+      if (engEl) {
+        engEl.innerHTML = cfg.enabled !== false
+          ? '<span class="text-success">● Active (2.0)</span>'
+          : '<span class="text-muted">○ Paused</span>';
+      }
+      document.getElementById('ahInterval').value = cfg.checkInterval || cfg.intervalSeconds || 180;
       document.getElementById('ahMaxRetries').value = cfg.maxRetries || 3;
       document.getElementById('ahCooldown').value = cfg.cooldownMinutes || 15;
       document.getElementById('ahNotifyHeal').checked = cfg.notifyOnHeal !== false;
       document.getElementById('ahNotifyRecovery').checked = cfg.notifyOnRecovery !== false;
-      document.getElementById('ahCpuThreshold').value = cfg.cpuThreshold || 90;
-      document.getElementById('ahMemThreshold').value = cfg.memoryThreshold || 90;
-      document.getElementById('ahDiskThreshold').value = cfg.diskThreshold || 90;
+      const cpuEl = document.getElementById('ahCpuThreshold');
+      const memEl = document.getElementById('ahMemThreshold');
+      const diskEl = document.getElementById('ahDiskThreshold');
+      if (cpuEl) cpuEl.value = cfg.cpuThreshold || 90;
+      if (memEl) memEl.value = cfg.memoryThreshold || cfg.ramThreshold || 90;
+      if (diskEl) diskEl.value = cfg.diskThreshold || 90;
 
       // Multi-module toggles
       const mods = cfg.modules || {};
@@ -217,6 +226,9 @@ const AutoHealPage = {
   },
 
   async saveConfig() {
+    const cpuEl = document.getElementById('ahCpuThreshold');
+    const memEl = document.getElementById('ahMemThreshold');
+    const diskEl = document.getElementById('ahDiskThreshold');
     const config = {
       enabled: document.getElementById('ahEnabled').checked,
       checkInterval: parseInt(document.getElementById('ahInterval').value) || 180,
@@ -224,9 +236,9 @@ const AutoHealPage = {
       cooldownMinutes: parseInt(document.getElementById('ahCooldown').value) || 15,
       notifyOnHeal: document.getElementById('ahNotifyHeal').checked,
       notifyOnRecovery: document.getElementById('ahNotifyRecovery').checked,
-      cpuThreshold: parseInt(document.getElementById('ahCpuThreshold').value) || 90,
-      memoryThreshold: parseInt(document.getElementById('ahMemThreshold').value) || 90,
-      diskThreshold: parseInt(document.getElementById('ahDiskThreshold').value) || 90,
+      cpuThreshold: cpuEl ? (parseInt(cpuEl.value) || 90) : 90,
+      memoryThreshold: memEl ? (parseInt(memEl.value) || 90) : 90,
+      diskThreshold: diskEl ? (parseInt(diskEl.value) || 90) : 90,
       modules: {
         web: document.getElementById('ahModWeb')?.checked !== false,
         database: document.getElementById('ahModDatabase')?.checked !== false,
@@ -262,7 +274,10 @@ const AutoHealPage = {
       ]);
       if (!res?.success) throw new Error(res?.message);
 
-      const services = LP.asArray(res.data?.config, 'services');
+      const rawServices = LP.asArray(res.data?.config, 'services');
+      const services = rawServices.map(s => typeof s === 'string'
+        ? { name: s, displayName: s, type: 'systemd', enabled: true, critical: false }
+        : s);
       const available = LP.asArray(availRes?.data, 'services');
       const container = document.getElementById('ahServiceManagerList');
 
@@ -342,7 +357,10 @@ const AutoHealPage = {
   async toggleService(idx, enabled) {
     try {
       const res = await LP.get('/autoheal/config');
-      const services = LP.asArray(res.data?.config, 'services');
+      const rawServices = LP.asArray(res.data?.config, 'services');
+      const services = rawServices.map(s => typeof s === 'string'
+        ? { name: s, displayName: s, type: 'systemd', enabled: true, critical: false }
+        : s);
       if (services[idx]) {
         services[idx].enabled = enabled;
         await LP.post('/autoheal/config', { ...res.data.config, services });
@@ -388,21 +406,21 @@ const AutoHealPage = {
   },
 
   async healAll() {
-    LP.confirm('Run Auto-Healing across all modules now? This will inspect and safely resolve issues on web, databases, containers, security, runtimes, and storage.', async () => {
-      LP.toast('Healing all modules in sequence...', 'info');
-      try {
-        const res = await LP.post('/autoheal/heal-all');
-        if (res?.success) {
-          if (res.data?.processId) LP.ProcessModal.open(res.data.processId, { title: 'Universal Auto-Healing', onComplete: () => this.refresh() });
-          LP.toast(res.message || 'Universal healing completed!', 'success');
-          this.refresh();
-        } else {
-          LP.toast(res?.message || 'Healing failed', 'error');
-        }
-      } catch (err) {
-        LP.toast('Error: ' + err.message, 'error');
+    const confirmed = await LP.confirm('Run Auto-Healing across all modules now? This will inspect and safely resolve issues on web, databases, containers, security, runtimes, and storage.', 'Universal Auto-Healing');
+    if (!confirmed) return;
+    LP.toast('Healing all modules in sequence...', 'info');
+    try {
+      const res = await LP.post('/autoheal/heal-all');
+      if (res?.success) {
+        if (res.data?.processId) LP.ProcessModal.open(res.data.processId, { title: 'Universal Auto-Healing', onComplete: () => this.refresh() });
+        LP.toast(res.message || 'Universal healing completed!', 'success');
+        this.refresh();
+      } else {
+        LP.toast(res?.message || 'Healing failed', 'error');
       }
-    });
+    } catch (err) {
+      LP.toast('Error: ' + err.message, 'error');
+    }
   },
 
   async healService(serviceName) {
@@ -437,20 +455,20 @@ const AutoHealPage = {
   },
 
   async emergencyClean() {
-    LP.confirm('Execute Emergency Multi-Stage Disk Clean? This will prune Docker layers, vacuum journalctl logs, and clean package caches.', async () => {
-      LP.toast('Executing emergency disk cleanup...', 'info');
-      try {
-        const res = await LP.post('/autoheal/emergency-clean');
-        if (res?.success) {
-          LP.toast(res.message || 'Disk cleanup executed successfully!', 'success');
-          this.refresh();
-        } else {
-          LP.toast(res?.message || 'Cleanup failed', 'error');
-        }
-      } catch (err) {
-        LP.toast('Error: ' + err.message, 'error');
+    const confirmed = await LP.confirm('Execute Emergency Multi-Stage Disk Clean? This will prune Docker layers, vacuum journalctl logs, and clean package caches.', 'Emergency Disk Clean');
+    if (!confirmed) return;
+    LP.toast('Executing emergency disk cleanup...', 'info');
+    try {
+      const res = await LP.post('/autoheal/emergency-clean');
+      if (res?.success) {
+        LP.toast(res.message || 'Disk cleanup executed successfully!', 'success');
+        this.refresh();
+      } else {
+        LP.toast(res?.message || 'Cleanup failed', 'error');
       }
-    });
+    } catch (err) {
+      LP.toast('Error: ' + err.message, 'error');
+    }
   },
 
   // ══════════════════════════════════════════════════════
@@ -471,16 +489,19 @@ const AutoHealPage = {
       }
 
       container.innerHTML = incidents.map(inc => {
-        const isAlert = inc.type === 'alert' || inc.title?.toLowerCase().includes('alert') || inc.title?.toLowerCase().includes('critical');
+        const incType = inc.incidentType || inc.type || '';
+        const incCreated = inc.createdAt || inc.created || '';
+        const incMsg = inc.summary || inc.message || '';
+        const isAlert = incType === 'alert' || inc.title?.toLowerCase().includes('alert') || inc.title?.toLowerCase().includes('critical');
         const icon = isAlert ? 'bi-exclamation-triangle-fill text-danger' : 'bi-info-circle-fill text-info';
-        const time = inc.created ? new Date(inc.created).toLocaleString() : '';
+        const time = incCreated ? new Date(incCreated).toLocaleString() : '';
 
         return `
           <div class="d-flex gap-3 py-2 px-3 rounded mb-1" style="background:rgba(0,0,0,0.06);border:1px solid var(--glass-border);">
             <div style="flex-shrink:0;margin-top:2px;"><i class="bi ${icon}" style="font-size:14px;"></i></div>
             <div style="flex:1;min-width:0;">
               <div style="font-size:12px;font-weight:600;color:var(--text-primary);">${LP.escHtml(inc.title || 'Incident')}</div>
-              <div style="font-size:11px;color:var(--text-muted);">${LP.escHtml(inc.message || '')}</div>
+              <div style="font-size:11px;color:var(--text-muted);">${LP.escHtml(incMsg)}</div>
             </div>
             <div style="font-size:10px;color:var(--text-muted);flex-shrink:0;white-space:nowrap;">${time}</div>
           </div>

@@ -51,7 +51,13 @@ const MongoDBPage = {
         document.getElementById('mdbStatus').textContent = status.running ? '✓ Running' : (status.installed ? '○ Stopped' : '✗ Not installed');
 
         if (!status.installed || !status.running) {
-          if (banner) banner.style.display = 'block';
+          if (banner) {
+            banner.style.display = 'block';
+            const startBtn = document.getElementById('mdbStartBtn');
+            const installBtn = document.getElementById('mdbInstallBtn');
+            if (startBtn) startBtn.style.display = status.installed ? 'inline-flex' : 'none';
+            if (installBtn) installBtn.style.display = status.installed ? 'none' : 'inline-flex';
+          }
           return status;
         }
         if (banner) banner.style.display = 'none';
@@ -89,8 +95,6 @@ const MongoDBPage = {
         document.getElementById('mdbOps').textContent = ops
           ? `insert:${ops.insert || 0} query:${ops.query || 0} update:${ops.update || 0} delete:${ops.delete || 0}`
           : 'N/A';
-
-        document.getElementById('mdbUserCount').textContent = '—';
 
         // Database sizes
         const container = document.getElementById('mdbDatabaseSizes');
@@ -340,8 +344,11 @@ const MongoDBPage = {
         const sel = document.getElementById(selectId);
         if (!sel) return;
         const current = sel.value;
-        sel.innerHTML = '<option value="">Select database...</option>' +
-          dbs.filter(d => !d.empty).map(d => `<option value="${LP.escHtml(d.name)}">${LP.escHtml(d.name)}</option>`).join('');
+        const defaultOpt = selectId === 'mdbBackupDb'
+          ? '<option value="">All databases</option>'
+          : '<option value="">Select database...</option>';
+        sel.innerHTML = defaultOpt +
+          dbs.map(d => `<option value="${LP.escHtml(d.name)}">${LP.escHtml(d.name)}</option>`).join('');
         if (current) sel.value = current;
       }
     } catch {}
@@ -376,9 +383,31 @@ const MongoDBPage = {
     LP.toast('Starting MongoDB backup...', 'info');
     try {
       const res = await LP.post('/mongodb/backup', { database: database || undefined });
-      if (res?.success) { LP.toast(res?.message || 'Backup completed', 'success'); }
+      if (res?.success) {
+        if (res.data?.processId) {
+          LP.ProcessModal.open(res.data.processId, { title: `MongoDB Backup: ${database || 'all'}` });
+          LP.toast('MongoDB backup started...', 'info');
+        } else {
+          LP.toast(res?.message || 'Backup completed', 'success');
+        }
+      }
       else { LP.toast(res?.message || 'Backup failed', 'error'); }
     } catch { LP.toast('Backup error', 'error'); }
+  },
+
+  async startMongo() {
+    LP.toast('Starting MongoDB...', 'info');
+    try {
+      const res = await LP.post('/mongodb/service', { action: 'start' });
+      if (res?.success) {
+        LP.toast('MongoDB started', 'success');
+        this.refresh();
+      } else {
+        LP.toast(res?.message || 'Failed to start MongoDB', 'error');
+      }
+    } catch {
+      LP.toast('Error starting MongoDB', 'error');
+    }
   },
 
   async runRestore() {

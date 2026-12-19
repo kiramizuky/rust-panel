@@ -191,7 +191,7 @@ where
         .route("/api/python/pyenv/install", post(runtimes::install_pyenv))
         .route("/api/python/versions/local", get(runtimes::python_status))
         .route("/api/python/versions/remote", get(runtimes::python_remote_versions))
-        .route("/api/python/versions/global", post(runtimes::python_install_version))
+        .route("/api/python/versions/global", post(runtimes::python_set_global_version))
         .route("/api/python/versions/uninstall", post(runtimes::python_uninstall_version))
         .route("/api/python/venvs", get(runtimes::python_list_venvs).post(runtimes::python_create_venv))
         .route("/api/python/venvs/{name}", delete(runtimes::python_delete_venv))

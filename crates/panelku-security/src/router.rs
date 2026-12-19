@@ -145,7 +145,7 @@ where
         .route("/api/autoheal/incidents", get(autoheal::list_incidents))
         .route("/api/autoheal/status", get(autoheal::run_health_check))
         .route("/api/autoheal/services", get(autoheal::run_health_check))
-        .route("/api/autoheal/diagnose-all", post(autoheal::run_health_check))
+        .route("/api/autoheal/diagnose-all", post(autoheal::diagnose_all))
         .route("/api/autoheal/config", get(autoheal::get_config).post(autoheal::save_config))
         .route("/api/autoheal/heal", post(autoheal::heal_service))
         .route("/api/autoheal/heal-all", post(autoheal::heal_all))

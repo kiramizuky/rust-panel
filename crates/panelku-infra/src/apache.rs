@@ -35,8 +35,42 @@ pub async fn get_status(
 
     let (_unit, running, _state) = panelku_core::distro::service_is_active("apache").await;
     let bin = if has_apache2 { "apache2" } else { "httpd" };
+    let which = run_safe_command("which", &[bin], 2000).await;
+    let binary = if which.ok {
+        which.stdout.trim().to_string()
+    } else {
+        String::new()
+    };
     let ver = run_safe_command(bin, &["-v"], 3000).await;
     let version = ver.stdout.lines().next().unwrap_or("").trim().to_string();
+    let pid_out = run_safe_command("pgrep", &["-xo", bin], 2000).await;
+    let pid: Option<u32> = pid_out.stdout.trim().parse().ok();
+    let mut listening_ports: Vec<String> = Vec::new();
+    let ss_out = run_safe_command("ss", &["-tlnp"], 3000).await;
+    if ss_out.ok {
+        for line in ss_out.stdout.lines() {
+            if line.contains("\"apache2\"") || line.contains("\"httpd\"") {
+                if let Some(addr) = line.split_whitespace().nth(3) {
+                    if let Some(port) = addr.rsplit(':').next() {
+                        if !listening_ports.iter().any(|p| p == port) {
+                            listening_ports.push(port.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let ctl = if run_safe_command("which", &["apachectl"], 1500).await.ok {
+        "apachectl"
+    } else {
+        bin
+    };
+    let mods_out = run_safe_command(ctl, &["-M"], 3000).await;
+    let loaded_modules_count = mods_out
+        .stdout
+        .lines()
+        .filter(|l| l.contains("_module"))
+        .count();
 
     Ok(ok(
         json!({
@@ -47,6 +81,11 @@ pub async fn get_status(
                 "installed": true,
                 "running": running,
                 "version": version,
+                "binary": binary,
+                "service": _unit,
+                "pid": pid,
+                "listeningPorts": listening_ports,
+                "loadedModulesCount": loaded_modules_count,
             }
         }),
         "Status Apache berhasil diambil",
@@ -178,12 +217,30 @@ pub async fn list_vhosts(user: AuthUser) -> Result<impl IntoResponse, AppError> 
                 .unwrap_or("/var/www/html")
                 .trim()
                 .to_string();
+            let aliases: Vec<String> = content
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix("ServerAlias "))
+                .flat_map(|rest| rest.split_whitespace().map(str::to_string))
+                .collect();
+            let is_ssl = content.contains(":443>") || content.contains("SSLEngine on");
+            let is_php = content.contains(".php") || content.contains("php-fpm");
+            let proxy_target = content
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("ProxyPass "))
+                .and_then(|rest| rest.split_whitespace().nth(1))
+                .map(str::to_string)
+                .unwrap_or_default();
             vhosts.push(json!({
                 "name": display_name,
                 "enabled": enabled,
                 "serverName": server_name,
+                "aliases": aliases,
                 "rootDirectory": doc_root,
-                "port": if content.contains(":443>") { 443 } else { 80 },
+                "documentRoot": doc_root,
+                "ssl": is_ssl,
+                "php": is_php,
+                "proxyTarget": proxy_target,
+                "port": if is_ssl { 443 } else { 80 },
             }));
         }
     }
@@ -194,9 +251,27 @@ pub async fn list_vhosts(user: AuthUser) -> Result<impl IntoResponse, AppError> 
 #[serde(rename_all = "camelCase")]
 pub struct CreateVhostBody {
     pub server_name: String,
-    pub aliases: Option<String>,
+    pub aliases: Option<serde_json::Value>,
+    #[serde(rename = "type")]
+    pub site_type: Option<String>,
     pub root_directory: Option<String>,
-    pub port: Option<u16>,
+    pub port: Option<serde_json::Value>,
+    pub php_version: Option<String>,
+    pub ssl_cert: Option<String>,
+    pub ssl_key: Option<String>,
+}
+
+fn resolve_vhost_filename(avail_dir: &str, safe: &str) -> String {
+    if safe.ends_with(".conf") {
+        return safe.to_string();
+    }
+    let exact = format!("{avail_dir}/{safe}");
+    let exact_dis = format!("{avail_dir}/{safe}.disabled");
+    if std::path::Path::new(&exact).exists() || std::path::Path::new(&exact_dis).exists() {
+        safe.to_string()
+    } else {
+        format!("{safe}.conf")
+    }
 }
 
 pub async fn create_vhost(
@@ -205,29 +280,88 @@ pub async fn create_vhost(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "manage")?;
     let domain = sanitize_name(&body.server_name)?;
-    let port = body.port.unwrap_or(80);
+    let site_type = body
+        .site_type
+        .as_deref()
+        .unwrap_or("static")
+        .trim()
+        .to_lowercase();
+    let backend_port = body
+        .port
+        .as_ref()
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        })
+        .unwrap_or(if site_type == "proxy" { 3000 } else { 80 });
     let root = body
         .root_directory
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("/var/www/html");
-    let alias_line = body
-        .aliases
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|a| format!("    ServerAlias {a}\n"))
-        .unwrap_or_default();
+    let aliases_vec: Vec<String> = match &body.aliases {
+        Some(serde_json::Value::Array(arr)) => arr
+            .iter()
+            .filter_map(|v| v.as_str().map(str::trim))
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect(),
+        Some(serde_json::Value::String(s)) => s
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let alias_line = if aliases_vec.is_empty() {
+        String::new()
+    } else {
+        format!("    ServerAlias {}\n", aliases_vec.join(" "))
+    };
     let (avail_dir, enabled_opt, _) = panelku_core::distro::apache_vhost_dir();
     let log_dir_var = if std::path::Path::new("/var/log/apache2").exists() {
         "${APACHE_LOG_DIR}"
     } else {
         "/var/log/httpd"
     };
-    let conf = format!(
-        "<VirtualHost *:{port}>\n    ServerName {domain}\n{alias_line}    DocumentRoot {root}\n    ErrorLog {log_dir_var}/{domain}-error.log\n    CustomLog {log_dir_var}/{domain}-access.log combined\n</VirtualHost>\n"
-    );
+    let conf = match site_type.as_str() {
+        "proxy" => format!(
+            "<VirtualHost *:80>\n    ServerName {domain}\n{alias_line}    ProxyPreserveHost On\n    ProxyPass / http://127.0.0.1:{backend_port}/\n    ProxyPassReverse / http://127.0.0.1:{backend_port}/\n    ErrorLog {log_dir_var}/{domain}-error.log\n    CustomLog {log_dir_var}/{domain}-access.log combined\n</VirtualHost>\n"
+        ),
+        "php" => {
+            let php_ver = body
+                .php_version
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("8.2");
+            format!(
+                "<VirtualHost *:80>\n    ServerName {domain}\n{alias_line}    DocumentRoot {root}\n    <Directory {root}>\n        AllowOverride All\n        Require all granted\n    </Directory>\n    <FilesMatch \\.php$>\n        SetHandler \"proxy:unix:/run/php/php{php_ver}-fpm.sock|fcgi://localhost\"\n    </FilesMatch>\n    ErrorLog {log_dir_var}/{domain}-error.log\n    CustomLog {log_dir_var}/{domain}-access.log combined\n</VirtualHost>\n"
+            )
+        }
+        "ssl" => {
+            let cert = body
+                .ssl_cert
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("/etc/ssl/certs/ssl-cert-snakeoil.pem");
+            let key = body
+                .ssl_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("/etc/ssl/private/ssl-cert-snakeoil.key");
+            format!(
+                "<VirtualHost *:443>\n    ServerName {domain}\n{alias_line}    DocumentRoot {root}\n    SSLEngine on\n    SSLCertificateFile {cert}\n    SSLCertificateKeyFile {key}\n    ErrorLog {log_dir_var}/{domain}-error.log\n    CustomLog {log_dir_var}/{domain}-access.log combined\n</VirtualHost>\n"
+            )
+        }
+        _ => format!(
+            "<VirtualHost *:{backend_port}>\n    ServerName {domain}\n{alias_line}    DocumentRoot {root}\n    ErrorLog {log_dir_var}/{domain}-error.log\n    CustomLog {log_dir_var}/{domain}-access.log combined\n</VirtualHost>\n"
+        ),
+    };
     let fname = format!("{domain}.conf");
     let path = format!("{avail_dir}/{fname}");
     tokio::fs::create_dir_all(avail_dir)
@@ -248,8 +382,9 @@ pub async fn get_vhost(
     axum::extract::Path(name): axum::extract::Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "read")?;
-    let safe = sanitize_name(&name)?;
+    let safe_raw = sanitize_name(&name)?;
     let (avail_dir, _, _) = panelku_core::distro::apache_vhost_dir();
+    let safe = resolve_vhost_filename(avail_dir, &safe_raw);
     let path = format!("{avail_dir}/{safe}");
     let disabled_path = format!("{avail_dir}/{safe}.disabled");
     let content = match tokio::fs::read_to_string(&path).await {
@@ -266,8 +401,9 @@ pub async fn delete_vhost(
     axum::extract::Path(name): axum::extract::Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "manage")?;
-    let safe = sanitize_name(&name)?;
+    let safe_raw = sanitize_name(&name)?;
     let (avail_dir, enabled_opt, _) = panelku_core::distro::apache_vhost_dir();
+    let safe = resolve_vhost_filename(avail_dir, &safe_raw);
     if enabled_opt.is_some() {
         let _ = run_safe_command("a2dissite", &[&safe], 5000).await;
     }
@@ -288,8 +424,9 @@ pub async fn toggle_vhost(
     Json(body): Json<ToggleVhostBody>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "manage")?;
-    let safe = sanitize_name(&body.name)?;
+    let safe_raw = sanitize_name(&body.name)?;
     let (avail_dir, enabled_opt, _) = panelku_core::distro::apache_vhost_dir();
+    let safe = resolve_vhost_filename(avail_dir, &safe_raw);
     if enabled_opt.is_some() {
         let cmd = if body.enable { "a2ensite" } else { "a2dissite" };
         let out = run_safe_command(cmd, &[&safe], 5000).await;
@@ -422,6 +559,10 @@ pub async fn save_config(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "manage")?;
     let (_, _, path) = panelku_core::distro::apache_vhost_dir();
+    let prev = tokio::fs::read_to_string(path).await.ok();
+    if let Some(ref old) = prev {
+        let _ = tokio::fs::write(format!("{path}.bak"), old.as_bytes()).await;
+    }
     tokio::fs::write(path, &body.content)
         .await
         .map_err(|e| AppError::Internal(format!("Failed to write {path}: {e}")))?;
@@ -432,7 +573,13 @@ pub async fn save_config(
     };
     let test = run_safe_command(bin, &["-t"], 10_000).await;
     if !test.ok {
-        return Err(AppError::BadRequest(format!("Invalid Apache config: {}", test.stderr)));
+        if let Some(old) = prev {
+            let _ = tokio::fs::write(path, old.as_bytes()).await;
+        }
+        return Err(AppError::BadRequest(format!(
+            "Invalid Apache config (rolled back): {}",
+            test.stderr
+        )));
     }
     let _ = panelku_core::distro::service_control("apache", "reload").await;
     Ok(ok(json!({ "saved": true }), "Apache config saved and reloaded"))
@@ -442,6 +589,8 @@ pub async fn save_config(
 pub struct ApacheLogsQuery {
     #[serde(rename = "type")]
     pub log_type: Option<String>,
+    pub vhost: Option<String>,
+    pub lines: Option<usize>,
 }
 
 pub async fn get_logs(
@@ -449,13 +598,24 @@ pub async fn get_logs(
     axum::extract::Query(q): axum::extract::Query<ApacheLogsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("apache", "read")?;
+    let max_lines = q.lines.unwrap_or(150).clamp(10, 1000);
     let log_dir = if std::path::Path::new("/var/log/apache2").exists() {
         "/var/log/apache2"
     } else {
         "/var/log/httpd"
     };
-    let log_file = if q.log_type.as_deref() == Some("access") {
-        format!("{log_dir}/access.log")
+    let is_access = q.log_type.as_deref() == Some("access");
+    let log_file = if let Some(v) = q.vhost.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let base = v.trim_end_matches(".conf");
+        let safe_base = sanitize_name(base)?;
+        let suffix = if is_access { "access.log" } else { "error.log" };
+        format!("{log_dir}/{safe_base}-{suffix}")
+    } else if is_access {
+        if std::path::Path::new(&format!("{log_dir}/access.log")).exists() {
+            format!("{log_dir}/access.log")
+        } else {
+            format!("{log_dir}/access_log")
+        }
     } else if std::path::Path::new(&format!("{log_dir}/error.log")).exists() {
         format!("{log_dir}/error.log")
     } else {
@@ -465,7 +625,7 @@ pub async fn get_logs(
     let lines: Vec<String> = raw
         .lines()
         .rev()
-        .take(150)
+        .take(max_lines)
         .collect::<Vec<_>>()
         .into_iter()
         .rev()

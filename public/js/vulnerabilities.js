@@ -363,9 +363,9 @@ const VulnerabilitiesPage = {
                 <i class="bi bi-tag-fill me-1"></i>${this.escapeHtml(f.cve_id)}
               </span>
             ` : ''}
-            ${f.cvss_score ? `
+            ${(f.cvss_score ?? f.cvss) ? `
               <span class="lp-badge lp-badge-ghost" style="font-size: 11px;">
-                CVSS ${f.cvss_score}
+                CVSS ${f.cvss_score ?? f.cvss}
               </span>
             ` : ''}
             <span class="lp-badge lp-badge-ghost" style="font-size: 11px; text-transform: uppercase;">
@@ -547,12 +547,20 @@ const VulnerabilitiesPage = {
     try {
       const res = await LP.post(`/vulnerabilities/remediate/${this.selectedFindingForFix.id}`, { confirmed: true });
       if (res?.success) {
-        LP.toast(res.message || 'Remediation applied successfully!', 'success');
         if (this.remediateModalInstance) {
           this.remediateModalInstance.hide();
         }
-        await this.loadSummary();
-        await this.loadFindings();
+        if (res.data?.processId) {
+          LP.ProcessModal.open(res.data.processId, {
+            title: 'Applying Remediation',
+            onComplete: () => this.startScan('full'),
+          });
+          LP.toast('Remediation started...', 'info');
+        } else {
+          LP.toast(res.message || 'Remediation applied successfully!', 'success');
+          await this.loadSummary();
+          await this.loadFindings();
+        }
       } else {
         LP.toast(res?.message || 'Failed to apply remediation', 'error');
       }
@@ -626,8 +634,9 @@ const VulnerabilitiesPage = {
       };
 
       const res = await LP.post('/vulnerabilities/ask-ai', payload);
-      if (res?.success && res.data?.answer) {
-        const formatted = this.formatMarkdown(res.data.answer);
+      const aiText = res?.data?.answer || res?.data?.advice;
+      if (res?.success && aiText) {
+        const formatted = this.formatMarkdown(aiText);
         if (respArea) {
           respArea.innerHTML = `
             <div class="mb-3">

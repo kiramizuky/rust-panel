@@ -176,7 +176,7 @@ const DB = (() => {
     })}" title="Delete Database"><i class="bi bi-trash"></i></button>
         </td>
       </tr>
-    `, 'No ' + type + ' databases found', 2);
+    `, 'No ' + type + ' databases found', 3);
   }
 
   // ── DB CRUD ──────────────────────────────────────────
@@ -531,6 +531,7 @@ const DB = (() => {
           </span>
           <code class="text-secondary text-truncate" style="max-width:150px;font-size:11px;" title="${LP.escHtml(rawJsonStr)}">${LP.escHtml(compact)}</code>
           <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm py-0 px-1 text-info border-0"
+            data-json-raw="${encData}"
             data-lp-on-click="${LP.registerInlineHandler('click', function (event) { event.stopPropagation(); DB.openJsonModal((encCol), (encData))
             })}"
             title="Lihat Detail JSON / Object" style="font-size:11px;height:20px;line-height:1;">
@@ -700,16 +701,21 @@ const DB = (() => {
       const res = await LP.get('/database/query-history');
       const history = LP.asArray(res.data, 'history');
       if (res?.success && history.length > 0) {
-        document.getElementById('historyList').innerHTML = history.slice(0, 50).map(h => `
-          <div class="lp-glass-card" style="padding:10px;margin-bottom:5px;font-size:12px;cursor:pointer;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { document.getElementById('queryInput').value=(LP.escHtml(h.query).replace(/'/g, "\\'"));DB.switchExplorerTab('query')
+        document.getElementById('historyList').innerHTML = history.slice(0, 50).map(h => {
+          const hQuery = h.query || h.sql || '';
+          const hType = h.type || h.engine || '';
+          const hTime = h.timestamp || h.executedAt || '';
+          return `
+          <div class="lp-glass-card" style="padding:10px;margin-bottom:5px;font-size:12px;cursor:pointer;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { document.getElementById('queryInput').value = hQuery; DB.switchExplorerTab('query')
     })}">
             <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
-              <span class="text-info" style="font-size:10px;text-transform:uppercase;">${LP.escHtml(h.type)} / ${LP.escHtml(h.database)}</span>
-              <span style="color:var(--text-muted);font-size:10px;">${new Date(h.timestamp).toLocaleString()}</span>
+              <span class="text-info" style="font-size:10px;text-transform:uppercase;">${LP.escHtml(hType)} / ${LP.escHtml(h.database || '')}</span>
+              <span style="color:var(--text-muted);font-size:10px;">${hTime ? new Date(hTime).toLocaleString() : ''}</span>
             </div>
-            <code style="color:#e0e0e0;">${LP.escHtml(h.query.substring(0, 120))}${h.query.length > 120 ? '...' : ''}</code>
+            <code style="color:#e0e0e0;">${LP.escHtml(hQuery.substring(0, 120))}${hQuery.length > 120 ? '...' : ''}</code>
           </div>
-        `).join('');
+        `;
+        }).join('');
       } else {
         document.getElementById('historyList').innerHTML = '<p class="text-muted">No query history yet.</p>';
       }
@@ -832,15 +838,13 @@ const DB = (() => {
     if (td.querySelector('input, textarea')) return;
 
     // Check if cell has JSON data button
-    const btn = td.querySelector('button[onclick*="openJsonModal"]');
+    const btn = td.querySelector('button[data-json-raw]');
     let initialVal = '';
     let isJson = false;
     if (btn) {
       isJson = true;
-      const match = btn.getAttribute('onclick')?.match(/openJsonModal\('[^']*',\s*'([^']*)'\)/);
-      if (match && match[1]) {
-        try { initialVal = decodeURIComponent(match[1]); } catch (_) { initialVal = match[1]; }
-      }
+      const rawEnc = btn.getAttribute('data-json-raw') || '';
+      try { initialVal = decodeURIComponent(rawEnc); } catch (_) { initialVal = rawEnc; }
     } else {
       const oldText = td.textContent.trim();
       const isNull = oldText === 'NULL';

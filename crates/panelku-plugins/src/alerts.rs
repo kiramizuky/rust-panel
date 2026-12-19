@@ -62,18 +62,33 @@ pub async fn update_config(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("alerts", "manage")?;
 
+    let existing: Option<(String, String, String, String, String, String, String)> = sqlx::query_as(
+        "SELECT telegram, email, discord, slack, webhook, whatsapp, thresholds
+         FROM alert_configs WHERE singleton = 'global'",
+    )
+    .fetch_optional(&ctx.db)
+    .await?;
+    let (e_tg, e_em, e_dc, e_sl, e_wh, e_wa, e_th) = existing.unwrap_or_else(|| {
+        (
+            r#"{"enabled":false}"#.into(),
+            r#"{"enabled":false}"#.into(),
+            r#"{"enabled":false}"#.into(),
+            r#"{"enabled":false}"#.into(),
+            r#"{"enabled":false}"#.into(),
+            r#"{"enabled":false}"#.into(),
+            r#"{"cpuPercent":90,"ramPercent":90,"diskPercent":90}"#.into(),
+        )
+    });
+
     let id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
-    let tg = body.telegram.unwrap_or_else(|| json!({"enabled": false})).to_string();
-    let em = body.email.unwrap_or_else(|| json!({"enabled": false})).to_string();
-    let dc = body.discord.unwrap_or_else(|| json!({"enabled": false})).to_string();
-    let sl = body.slack.unwrap_or_else(|| json!({"enabled": false})).to_string();
-    let wh = body.webhook.unwrap_or_else(|| json!({"enabled": false})).to_string();
-    let wa = body.whatsapp.unwrap_or_else(|| json!({"enabled": false})).to_string();
-    let th = body
-        .thresholds
-        .unwrap_or_else(|| json!({"cpuPercent": 90, "ramPercent": 90, "diskPercent": 90}))
-        .to_string();
+    let tg = body.telegram.map(|v| v.to_string()).unwrap_or(e_tg);
+    let em = body.email.map(|v| v.to_string()).unwrap_or(e_em);
+    let dc = body.discord.map(|v| v.to_string()).unwrap_or(e_dc);
+    let sl = body.slack.map(|v| v.to_string()).unwrap_or(e_sl);
+    let wh = body.webhook.map(|v| v.to_string()).unwrap_or(e_wh);
+    let wa = body.whatsapp.map(|v| v.to_string()).unwrap_or(e_wa);
+    let th = body.thresholds.map(|v| v.to_string()).unwrap_or(e_th);
 
     sqlx::query(
         "INSERT INTO alert_configs (id, singleton, telegram, email, discord, slack, webhook, whatsapp, thresholds, created_at, updated_at)
@@ -183,11 +198,12 @@ pub async fn test_alert(
     .fetch_optional(&ctx.db)
     .await?;
 
-    let (tg_raw, _em_raw, dc_raw, sl_raw, wh_raw, _wa_raw) = row.ok_or_else(|| {
+    let (tg_raw, em_raw, dc_raw, sl_raw, wh_raw, _wa_raw) = row.ok_or_else(|| {
         AppError::BadRequest("No alert channels are enabled or configured".into())
     })?;
 
     let tg: Value = serde_json::from_str(&tg_raw).unwrap_or_else(|_| json!({}));
+    let em: Value = serde_json::from_str(&em_raw).unwrap_or_else(|_| json!({}));
     let dc: Value = serde_json::from_str(&dc_raw).unwrap_or_else(|_| json!({}));
     let sl: Value = serde_json::from_str(&sl_raw).unwrap_or_else(|_| json!({}));
     let wh: Value = serde_json::from_str(&wh_raw).unwrap_or_else(|_| json!({}));
@@ -219,6 +235,48 @@ pub async fn test_alert(
                 "ok": res.is_ok(),
                 "error": res.err(),
             }));
+        }
+    }
+
+    if em["enabled"].as_bool() == Some(true) {
+        let host = em["smtpHost"].as_str().unwrap_or("").trim();
+        let port = em["smtpPort"]
+            .as_u64()
+            .or_else(|| em["smtpPort"].as_str().and_then(|s| s.parse().ok()))
+            .unwrap_or(587);
+        let to_addr = em["toAddress"].as_str().unwrap_or("").trim();
+        if !host.is_empty() && !to_addr.is_empty() {
+            let addr = format!("{host}:{port}");
+            let reachable = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                tokio::net::TcpStream::connect(&addr),
+            )
+            .await;
+            match reachable {
+                Ok(Ok(_)) => {
+                    sent_count += 1;
+                    results.push(json!({
+                        "channel": "email",
+                        "ok": true,
+                        "note": format!("SMTP server {addr} reachable"),
+                        "error": Value::Null,
+                    }));
+                }
+                Ok(Err(e)) => {
+                    results.push(json!({
+                        "channel": "email",
+                        "ok": false,
+                        "error": format!("SMTP connect failed ({addr}): {e}"),
+                    }));
+                }
+                Err(_) => {
+                    results.push(json!({
+                        "channel": "email",
+                        "ok": false,
+                        "error": format!("SMTP connect timeout ({addr})"),
+                    }));
+                }
+            }
         }
     }
 

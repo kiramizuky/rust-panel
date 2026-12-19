@@ -23,7 +23,7 @@ const CaddyPage = {
         this._showNotInstalled();
         return;
       }
-      const { status } = res.data;
+      const status = res.data?.status || res.data || {};
       if (!status.installed) {
         this._showNotInstalled();
         return;
@@ -110,8 +110,13 @@ const CaddyPage = {
     try {
       const res = await LP.post('/caddy/uninstall');
       if (res?.success) {
-        LP.toast('Caddy uninstalled', 'success');
-        this.refresh();
+        if (res.data?.processId) {
+          LP.ProcessModal.open(res.data.processId, { title: 'Uninstalling Caddy Server', onComplete: () => this.refresh() });
+          LP.toast('Uninstalling Caddy...', 'info');
+        } else {
+          LP.toast('Caddy uninstalled', 'success');
+          this.refresh();
+        }
       } else {
         LP.toast(res?.message || 'Uninstall failed', 'error');
       }
@@ -165,9 +170,9 @@ const CaddyPage = {
           <td style="font-size:12px;color:var(--text-secondary);font-family:monospace;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${LP.escHtml(target)}">${LP.escHtml(target)}</td>
           <td><span class="lp-badge lp-badge-success"><i class="bi bi-lock-fill me-1"></i>${httpsLabel}</span></td>
           <td style="text-align:right;white-space:nowrap;">
-            <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('CaddyPage.viewSiteConfig', (LP.encJsArg(s.name)))
+            <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('CaddyPage.viewSiteConfig', (LP.encJsArg(s.name || s.domain)))
     })}" title="View Config"><i class="bi bi-file-earmark-text"></i></button>
-            <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('CaddyPage.deleteSite', (LP.encJsArg(s.name)))
+            <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('CaddyPage.deleteSite', (LP.encJsArg(s.name || s.domain)))
     })}" title="Delete"><i class="bi bi-trash"></i></button>
           </td>
         </tr>`;
@@ -324,9 +329,11 @@ const CaddyPage = {
 
   async formatCaddyfile() {
     try {
-      const res = await LP.post('/caddy/caddyfile/format');
-      if (res?.success && res.data?.content) {
-        document.getElementById('caddyfileEditor').value = res.data.content;
+      const content = document.getElementById('caddyfileEditor').value;
+      const res = await LP.post('/caddy/caddyfile/format', { content });
+      const formatted = res?.data?.content || res?.data?.formatted;
+      if (res?.success && formatted) {
+        document.getElementById('caddyfileEditor').value = formatted;
         LP.toast('Caddyfile formatted', 'success');
       } else {
         LP.toast(res?.message || 'Format failed', 'error');
@@ -372,7 +379,7 @@ const CaddyPage = {
         `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,0.04);">
           <div>
             <span style="font-weight:600;color:var(--text-primary);">${LP.escHtml(c.domain)}</span>
-            <span style="font-size:11px;color:var(--text-muted);margin-left:10px;">${c.fileCount} file(s)</span>
+            <span style="font-size:11px;color:var(--text-muted);margin-left:10px;">${c.validTo ? 'Expires: ' + LP.escHtml(c.validTo) : (c.fileCount ? c.fileCount + ' file(s)' : '')}</span>
           </div>
           <span class="lp-badge lp-badge-success"><i class="bi bi-lock-fill me-1"></i> Auto</span>
         </div>`

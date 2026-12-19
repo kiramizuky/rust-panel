@@ -129,7 +129,7 @@
     showError(msg) {
       document.getElementById('tailscaleInfoContent').innerHTML = `
         <div class="alert alert-danger" role="alert">
-          <i class="bi bi-exclamation-triangle-fill me-2"></i> ${msg}
+          <i class="bi bi-exclamation-triangle-fill me-2"></i> ${LP.escHtml(msg)}
         </div>
       `;
     },
@@ -174,24 +174,26 @@
         
         if (LP.asArray(this.status?.peers).length > 0) {
           peersHtml = LP.asArray(this.status?.peers).map(p => {
+            const osLower = String(p.os || '').toLowerCase();
             let osIcon = 'bi-laptop';
-            if (p.os === 'linux') osIcon = 'bi-ubuntu';
-            if (p.os === 'windows') osIcon = 'bi-windows';
-            if (p.os === 'apple' || p.os === 'macos' || p.os === 'ios') osIcon = 'bi-apple';
-            if (p.os === 'android') osIcon = 'bi-android2';
+            if (osLower === 'linux') osIcon = 'bi-ubuntu';
+            if (osLower === 'windows') osIcon = 'bi-windows';
+            if (osLower === 'apple' || osLower === 'macos' || osLower === 'ios') osIcon = 'bi-apple';
+            if (osLower === 'android') osIcon = 'bi-android2';
 
-            const isActive = p.status.includes('active') || p.status.includes('idle');
+            const statusStr = String(p.status || '');
+            const isActive = statusStr.includes('active') || statusStr.includes('idle');
             
             return `
               <tr style="border-bottom: 1px solid rgba(255,255,255,0.03); font-size:12.5px;">
                 <td style="padding: 10px 0;">
-                  <span class="text-white font-mono" style="font-weight:600;">${p.host}</span>
-                  <div style="font-size:10px; color:var(--text-muted);">${p.user || ''}</div>
+                  <span class="text-white font-mono" style="font-weight:600;">${LP.escHtml(p.host || '')}</span>
+                  <div style="font-size:10px; color:var(--text-muted);">${LP.escHtml(p.user || '')}</div>
                 </td>
-                <td class="font-monospace" style="padding: 10px 0; color:var(--text-secondary);">${p.ip}</td>
-                <td style="padding: 10px 0; text-transform:capitalize; color:var(--text-secondary);"><i class="bi ${osIcon} me-1"></i> ${p.os}</td>
+                <td class="font-monospace" style="padding: 10px 0; color:var(--text-secondary);">${LP.escHtml(p.ip || '')}</td>
+                <td style="padding: 10px 0; text-transform:capitalize; color:var(--text-secondary);"><i class="bi ${osIcon} me-1"></i> ${LP.escHtml(p.os || '')}</td>
                 <td class="text-end" style="padding: 10px 0;">
-                  <span class="lp-badge ${isActive ? 'lp-badge-success' : 'lp-badge-ghost'}" style="font-size:9.5px;">${p.status}</span>
+                  <span class="lp-badge ${isActive ? 'lp-badge-success' : 'lp-badge-ghost'}" style="font-size:9.5px;">${LP.escHtml(statusStr)}</span>
                 </td>
               </tr>`;
           }).join('');
@@ -202,7 +204,7 @@
             <div class="col-12 col-md-4 text-center border-end border-secondary" style="border-color: rgba(255,255,255,0.1) !important;">
               <i class="bi bi-shield-check text-success" style="font-size:4rem; filter: drop-shadow(0 0 10px rgba(16, 185, 129, 0.3));"></i>
               <h5 class="mt-3" style="color: var(--text-primary);">VPN Connected</h5>
-              <div class="text-success font-monospace mt-1" style="font-weight:600; font-size:15px;">${this.status.ip}</div>
+              <div class="text-success font-monospace mt-1" style="font-weight:600; font-size:15px;">${LP.escHtml(this.status.ip || 'N/A')}</div>
             </div>
             <div class="col-12 col-md-8 px-4">
               <h6 class="mb-3" style="font-weight:600; color: var(--text-primary);">Connection Details</h6>
@@ -213,7 +215,7 @@
                 </tr>
                 <tr style="background: transparent;">
                   <td style="padding: 6px 0; color: var(--text-muted);">IPv4 Address:</td>
-                  <td class="font-monospace" style="padding: 6px 0; color: var(--text-primary);">${this.status.ip}</td>
+                  <td class="font-monospace" style="padding: 6px 0; color: var(--text-primary);">${LP.escHtml(this.status.ip || 'N/A')}</td>
                 </tr>
                 <tr style="background: transparent;">
                   <td style="padding: 6px 0; color: var(--text-muted);">Secure Access:</td>
@@ -262,7 +264,7 @@
               
               <div id="authAlert" class="alert alert-info py-2" style="display: ${this.loginUrl ? 'block' : 'none'}; font-size:12.5px; background:rgba(14, 165, 233, 0.15); color:#bae6fd; border:1px solid rgba(14, 165, 233, 0.25);">
                 <i class="bi bi-info-circle-fill me-2"></i> Please authenticate using the URL below:
-                <div class="mt-2"><a id="authLink" href="${this.loginUrl || '#'}" target="_blank" class="btn btn-sm btn-info text-dark" style="font-size:11px; font-weight:600;">Log In / Authenticate</a></div>
+                <div class="mt-2"><a id="authLink" href="${LP.escHtml(this.loginUrl || '#')}" target="_blank" class="btn btn-sm btn-info text-dark" style="font-size:11px; font-weight:600;">Log In / Authenticate</a></div>
               </div>
  
               <div id="connectForm">
@@ -296,13 +298,24 @@
         const data = await LP.post('/system/tailscale/install');
 
         if (data && data.success) {
-          await LP.alert('Tailscale installation initiated successfully!', 'Tailscale');
+          if (data.data && data.data.processId) {
+            LP.ProcessModal.open(data.data.processId, {
+              title: 'Installing Tailscale VPN',
+              onComplete: () => this.refreshStatus(),
+            });
+          } else {
+            await LP.alert('Tailscale installation initiated successfully!', 'Tailscale');
+          }
         } else {
           await LP.alert('Error during installation: ' + ((data && data.message) || 'unknown error'), 'Tailscale Error');
         }
       } catch (err) {
         await LP.alert('Failed to connect to the server', 'Connection Error');
       } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="bi bi-cloud-arrow-down-fill me-2"></i> Install Tailscale';
+        }
         await this.refreshStatus();
       }
     },
@@ -361,8 +374,7 @@
       }
     }
   };
-
-  // Init page status
+  window.TailscalePage = TailscalePage;
   document.addEventListener('DOMContentLoaded', async () => {
     await LP.init();
     TailscalePage.init();

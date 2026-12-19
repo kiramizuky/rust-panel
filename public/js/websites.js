@@ -201,7 +201,7 @@ const WebsitesPage = (() => {
       deployBtn.style.display = 'inline-flex';
       if (w.autoDeploy && w.webhookToken) {
         webhookSection.style.display = 'block';
-        document.getElementById('editWebhookUrl').value = `${window.location.origin}/api/websites/${w._id}/deploy/${w.webhookToken}`;
+        document.getElementById('editWebhookUrl').value = `${window.location.origin}/api/gitops/webhook/${w.id || w._id}`;
       } else {
         webhookSection.style.display = 'none';
       }
@@ -736,7 +736,8 @@ const WebsitesPage = (() => {
       const rootDirectory = document.getElementById('cwRoot').value || undefined;
       const hostEl = document.getElementById('cwTargetHost');
       const targetHost = hostEl ? (hostEl.value.trim() || '127.0.0.1') : '127.0.0.1';
-      const port = document.getElementById('cwPort').value || undefined;
+      const rawPort = document.getElementById('cwPort').value;
+      const port = rawPort ? Number(rawPort) : undefined;
       const gitRepo = document.getElementById('cwGitRepo').value || undefined;
       const autoDeploy = document.getElementById('cwAutoDeploy').checked;
       const phpVersion = document.getElementById('cwPhpVersion').value;
@@ -766,7 +767,15 @@ const WebsitesPage = (() => {
       document.body.appendChild(spinner);
       try {
         const res = await LP.post('/system/install', { package: pkgName });
-        if (res?.success) { LP.toast(`${pkgName} installed!`, 'success'); loadWebsites(); }
+        if (res?.success) {
+          if (res.data?.processId) {
+            LP.ProcessModal.open(res.data.processId, { title: `Installing ${pkgName}`, onComplete: () => loadWebsites() });
+            LP.toast(`Installing ${pkgName}...`, 'info');
+          } else {
+            LP.toast(`${pkgName} installed!`, 'success');
+            loadWebsites();
+          }
+        }
         else LP.toast(`Failed: ${res?.message}`, 'error');
       } catch (e) { LP.toast('Error installing', 'error'); }
       finally { document.getElementById('installSpinner')?.remove(); }
@@ -825,8 +834,8 @@ const WebsitesPage = (() => {
       currentEditId = id;
       await deployFromDrawer();
     },
-    async showWebhook(id, token) {
-      const url = `${window.location.origin}/api/websites/${id}/deploy/${token}`;
+    async showWebhook(id, _token) {
+      const url = `${window.location.origin}/api/gitops/webhook/${id}`;
       LP.toast('Webhook: ' + url, 'info');
     }
   };

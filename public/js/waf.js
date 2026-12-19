@@ -119,7 +119,7 @@ const WAFPage = {
       const res = await LP.get('/waf/security/scan');
       if (res?.success && res.data) {
         const summary = res.data.summary || {};
-        const score = summary.score !== undefined ? summary.score : 100;
+        const score = res.data.score ?? summary.score ?? 100;
         const findings = LP.asArray(res.data, 'findings');
         
         const scoreTextEl = document.getElementById('securityScoreText');
@@ -154,10 +154,10 @@ const WAFPage = {
                     <strong style="font-size:12.5px; color:#fff;">${LP.escHtml(f.title)}</strong>
                   </div>
                   <small class="text-muted d-block" style="font-size:11px; margin-top:2px;">${LP.escHtml(f.description)}</small>
-                  ${f.recommendation ? `<small class="text-info d-block" style="font-size:10.5px; margin-top:2px;"><i class="bi bi-lightbulb me-1"></i>${LP.escHtml(f.recommendation)}</small>` : ''}
+                  ${(f.recommendation || f.remediation) ? `<small class="text-info d-block" style="font-size:10.5px; margin-top:2px;"><i class="bi bi-lightbulb me-1"></i>${LP.escHtml(f.recommendation || f.remediation)}</small>` : ''}
                 </div>
-                ${f.canAutoFix && f.fixAction ? `
-                  <button class="btn-lp btn-lp-primary btn-lp-sm" style="font-size:11px; padding:4px 10px; height:28px; white-space:nowrap;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('WAFPage.fixIssue', (LP.encJsArg(f.fixAction)))
+                ${((f.canAutoFix && f.fixAction) || (f.remediable && f.id)) ? `
+                  <button class="btn-lp btn-lp-primary btn-lp-sm" style="font-size:11px; padding:4px 10px; height:28px; white-space:nowrap;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('WAFPage.fixIssue', (LP.encJsArg(f.fixAction || f.id)))
     })}">
                     <i class="bi bi-magic me-1"></i> Auto Fix
                   </button>
@@ -179,7 +179,7 @@ const WAFPage = {
 
     LP.toast('Applying security remediation...', 'info');
     try {
-      const res = await LP.post('/waf/security/fix', { fixAction });
+      const res = await LP.post('/waf/security/fix', { findingId: fixAction, fixAction });
       if (res?.success) {
         LP.toast(res.message || 'Security fix applied successfully!', 'success');
         this.scanSecurity();
@@ -394,7 +394,7 @@ const WAFPage = {
       const detailDisplay = isOpen ? 'table-row' : 'none';
 
       return `
-        <tr class="threat-main-row" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { WAFPage.toggleThreatDetail((t.id))
+        <tr class="threat-main-row" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { if (_event?.target?.closest('button')) return; WAFPage.toggleThreatDetail((t.id))
     })}" style="cursor:pointer; transition: background .15s;">
           <td style="text-align:center; padding-left:12px; width:32px;">
             <i class="bi ${chevronClass}" id="threatChevron-${t.id}" style="font-size:12px;"></i>
@@ -744,7 +744,7 @@ const WAFPage = {
 
     LP.toast('Applying security hardening across firewall, fail2ban, and WAF CRS...', 'info');
     try {
-      const res = await LP.post('/waf/harden', {});
+      const res = await LP.post('/waf/harden', { profile: 'web' });
       if (res?.success) {
         LP.toast('System security hardened successfully!', 'success');
         await this.scanSecurity();
