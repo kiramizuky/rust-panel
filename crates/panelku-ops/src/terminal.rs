@@ -2,7 +2,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::Query;
 use axum::response::IntoResponse;
 use futures_util::{SinkExt, StreamExt};
-use panelku_auth::{verify_token, AuthUser};
+use panelku_auth::AuthUser;
 use panelku_core::response::ok;
 use panelku_core::AppError;
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};

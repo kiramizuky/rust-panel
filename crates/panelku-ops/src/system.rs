@@ -750,18 +750,19 @@ pub async fn cloudflare_status(
     let container_state = container_info
         .as_ref()
         .and_then(|c| c["state"].as_str())
-        .unwrap_or("");
+        .unwrap_or("")
+        .to_string();
     let running = svc_running || container_state == "running";
     let status = if running {
-        "running"
+        "running".to_string()
     } else if !docker_ok && !installed {
-        "docker_not_running"
+        "docker_not_running".to_string()
     } else if !container_state.is_empty() {
         container_state
     } else if installed {
-        "stopped"
+        "stopped".to_string()
     } else {
-        "not_installed"
+        "not_installed".to_string()
     };
     let version = if installed {
         run_safe_command("cloudflared", &["--version"], 2000)
@@ -919,19 +920,20 @@ pub async fn n8n_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     let container_state = container_info
         .as_ref()
         .and_then(|c| c["state"].as_str())
-        .unwrap_or("");
+        .unwrap_or("")
+        .to_string();
     let probe = panelku_core::http::probe_url("GET", "http://127.0.0.1:5678/healthz", 2).await;
     let running = svc_running || container_state == "running" || probe.is_ok();
     let status = if running {
-        "running"
+        "running".to_string()
     } else if !docker_ok && !bin_installed {
-        "docker_not_running"
+        "docker_not_running".to_string()
     } else if !container_state.is_empty() {
         container_state
     } else if bin_installed {
-        "stopped"
+        "stopped".to_string()
     } else {
-        "not_installed"
+        "not_installed".to_string()
     };
     let info_val = container_info.or_else(|| {
         if running {
