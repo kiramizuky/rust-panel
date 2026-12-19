@@ -550,6 +550,11 @@ const LP = {
     return el;
   },
 
+  success(msg, title = null) { return this.toast(msg, 'success', title); },
+  error(msg, title = null) { return this.toast(msg, 'error', title); },
+  warning(msg, title = null) { return this.toast(msg, 'warning', title); },
+  info(msg, title = null) { return this.toast(msg, 'info', title); },
+
   // ── Theme ─────────────────────────────────────────────
   initTheme() {
     const saved = localStorage.getItem('lp_theme') || 'dark';
