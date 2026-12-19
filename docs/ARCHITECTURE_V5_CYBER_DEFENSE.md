@@ -128,5 +128,5 @@ flowchart TB
 | **V2** | Anti-DDoS & Edge Security Gateway | `panelku-security/src/gateway.rs`, `middleware.rs` | Diimplementasikan |
 | **V3** | Anti-Ransomware & Real-Time EDR | `ransomware.rs`, `fim.rs`, `migrations/003_v5_edr_hijack.sql` | Diimplementasikan |
 | **V4** | Anti-Hijacking & Zero-Trust Access | `hijack.rs`, `security-center`, `migrations/003_v5_edr_hijack.sql` | Diimplementasikan |
-| **V5** | SOAR Playbooks, Deception & Full SOC | `soar.rs`, `deception.rs`, `/soc` | Rencana |
-| **V6** | Enterprise Fleet (`panelku-agent` v2) & Interop | `panelku-agent`, `cluster.rs`, `panelku-core` | Rencana |
+| **V5** | SOAR Playbooks, Deception & Full SOC | `soar.rs`, `security-center`, `migrations/004_v5_soar_fleet_interop.sql` | Diimplementasikan |
+| **V6** | Enterprise Fleet (`panelku-agent` v2) & Interop | `interop.rs`, `panelku-agent/src/main.rs`, `migrations/004_v5_soar_fleet_interop.sql` | Diimplementasikan |

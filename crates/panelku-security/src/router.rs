@@ -9,7 +9,7 @@ use sqlx::SqlitePool;
 
 use panelku_core::{ProcessRunner, ResourceLocks, SecretVault};
 
-use crate::{agent, autoheal, cluster, fim, firewall, gateway, hardening, hijack, ransomware, secops, updater, vulnerabilities, waf, xdr};
+use crate::{agent, autoheal, cluster, fim, firewall, gateway, hardening, hijack, interop, ransomware, secops, soar, updater, vulnerabilities, waf, xdr};
 
 #[derive(Clone)]
 pub struct SecurityCtx {
@@ -240,4 +240,36 @@ where
             "/api/hijack/sessions/revoke-all",
             post(hijack::revoke_all_sessions),
         )
+        // V5: SOAR Playbooks, Incident Cases & Panic Lockdown
+        .route("/api/soar/overview", get(soar::soar_overview))
+        .route(
+            "/api/soar/playbooks",
+            get(soar::list_playbooks).post(soar::create_playbook),
+        )
+        .route("/api/soar/playbooks/{id}", delete(soar::delete_playbook))
+        .route("/api/soar/playbooks/{id}/toggle", post(soar::toggle_playbook))
+        .route("/api/soar/playbooks/{id}/run", post(soar::run_playbook))
+        .route(
+            "/api/soar/cases",
+            get(soar::list_cases).post(soar::create_case),
+        )
+        .route("/api/soar/cases/{id}/status", post(soar::update_case_status))
+        .route("/api/soar/cases/{id}/notes", post(soar::add_case_note))
+        .route("/api/soar/cases/{id}/stix", get(soar::export_case_stix))
+        .route("/api/soar/panic-lockdown", post(soar::panic_lockdown))
+        // V6: Fleet Mesh Defense, Enterprise Interop & AI Co-Pilot
+        .route("/api/fleet/mesh-bans", get(interop::list_mesh_bans))
+        .route("/api/fleet/mesh-ban", post(interop::create_mesh_ban))
+        .route(
+            "/api/fleet/agent/telemetry",
+            post(interop::agent_telemetry_sync),
+        )
+        .route("/api/interop/export", get(interop::export_siem_format))
+        .route(
+            "/api/interop/sinks",
+            get(interop::list_sinks).post(interop::add_sink),
+        )
+        .route("/api/interop/sinks/{id}", delete(interop::delete_sink))
+        .route("/api/interop/sinks/{id}/test", post(interop::test_sink))
+        .route("/api/interop/ai-copilot", post(interop::ai_copilot))
 }

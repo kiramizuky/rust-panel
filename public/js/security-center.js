@@ -16,6 +16,8 @@ const SecurityCenter = {
       this.loadFeeds(),
       this.loadEdrAll(),
       this.loadHijackAll(),
+      this.loadSoarAll(),
+      this.loadInteropAll(),
     ]);
   },
 
@@ -672,6 +674,279 @@ const SecurityCenter = {
       LP.success(`Revoked ${res?.data?.revoked ?? 0} active session(s).`);
     } catch (err) {
       LP.error('Revoke failed: ' + (err.message || err));
+    }
+  },
+
+  // ── V5: SOAR Playbooks, Incident Cases & Panic Lockdown ────────────────────
+  async loadSoarAll() {
+    await Promise.allSettled([this.loadSoarOverview(), this.loadPlaybooks(), this.loadCases()]);
+  },
+
+  async loadSoarOverview() {
+    const badge = document.getElementById('soarPanicBadge');
+    if (!badge) return;
+    try {
+      const res = await LP.api('/api/soar/overview');
+      const active = !!res?.data?.panicLockdownActive;
+      badge.textContent = active ? 'LOCKDOWN ACTIVE' : 'Standby';
+      badge.className = 'badge ' + (active ? 'bg-danger' : 'bg-success');
+    } catch (_) {}
+  },
+
+  async panicAction(action) {
+    const msg = action === 'engage'
+      ? 'ENGAGE Emergency Panic Lockdown? Under-Attack Mode will activate and ALL active sessions will be revoked.'
+      : 'Release Emergency Panic Lockdown and disable Under-Attack Mode?';
+    if (!(await LP.confirm(msg, 'Panic Lockdown'))) return;
+    try {
+      await LP.api('/api/soar/panic-lockdown', 'POST', { action });
+      LP.success(action === 'engage' ? 'Panic Lockdown ENGAGED!' : 'Panic Lockdown released.');
+      await Promise.all([this.loadSoarAll(), this.loadGatewayStatus()]);
+    } catch (err) {
+      LP.error('Panic lockdown failed: ' + (err.message || err));
+    }
+  },
+
+  async loadPlaybooks() {
+    const tbody = document.getElementById('scPlaybooksBody');
+    if (!tbody) return;
+    try {
+      const res = await LP.api('/api/soar/playbooks');
+      const items = LP.asArray(res?.data, 'playbooks');
+      tbody.innerHTML = items.map(p => {
+        const runH = LP.registerInlineHandler('click', () => SecurityCenter.runPlaybook(p.id));
+        const togH = LP.registerInlineHandler('click', () => SecurityCenter.togglePlaybook(p.id, !p.enabled));
+        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12px;">
+          <td><strong>${LP.escHtml(p.name)}</strong><div class="small text-muted">${LP.escHtml(p.triggerType)}</div></td>
+          <td>${p.runCount ?? 0}</td>
+          <td class="text-end">
+            <button class="btn btn-sm ${p.enabled ? 'btn-outline-success' : 'btn-outline-secondary'} py-0 px-2 me-1" data-lp-on-click="${togH}">${p.enabled ? 'On' : 'Off'}</button>
+            <button class="btn btn-sm btn-outline-info py-0 px-2" data-lp-on-click="${runH}">Run</button>
+          </td>
+        </tr>`;
+      }).join('');
+    } catch (_) {}
+  },
+
+  async togglePlaybook(id, enabled) {
+    try {
+      await LP.api(`/api/soar/playbooks/${encodeURIComponent(id)}/toggle`, 'POST', { enabled });
+      await this.loadPlaybooks();
+    } catch (err) {
+      LP.error('Toggle playbook failed: ' + (err.message || err));
+    }
+  },
+
+  async runPlaybook(id) {
+    try {
+      await LP.api(`/api/soar/playbooks/${encodeURIComponent(id)}/run`, 'POST', {});
+      LP.success('SOAR playbook executed.');
+      await this.loadSoarAll();
+    } catch (err) {
+      LP.error('Run playbook failed: ' + (err.message || err));
+    }
+  },
+
+  async loadCases() {
+    const tbody = document.getElementById('scCasesBody');
+    if (!tbody) return;
+    try {
+      const res = await LP.api('/api/soar/cases');
+      const items = LP.asArray(res?.data, 'cases');
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3">No incident cases opened.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map(c => {
+        const resH = LP.registerInlineHandler('click', () => SecurityCenter.setCaseStatus(c.id, 'resolved'));
+        const stixH = LP.registerInlineHandler('click', () => SecurityCenter.downloadCaseStix(c.id));
+        const sevCls = c.severity === 'critical' ? 'bg-danger' : c.severity === 'high' ? 'bg-warning text-dark' : 'bg-info text-dark';
+        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12px;">
+          <td><span class="badge ${sevCls} me-1">${LP.escHtml(c.severity)}</span>${LP.escHtml(c.title)}</td>
+          <td class="font-monospace">${LP.escHtml(c.srcIp || '-')}</td>
+          <td><span class="badge bg-secondary">${LP.escHtml(c.status)}</span></td>
+          <td class="text-end">
+            <button class="btn btn-sm btn-outline-info py-0 px-2 me-1" data-lp-on-click="${stixH}">STIX</button>
+            ${c.status !== 'resolved' ? `<button class="btn btn-sm btn-outline-success py-0 px-2" data-lp-on-click="${resH}">Close</button>` : ''}
+          </td>
+        </tr>`;
+      }).join('');
+    } catch (_) {}
+  },
+
+  async createCase() {
+    const title = document.getElementById('soarCaseTitle').value.trim();
+    const severity = document.getElementById('soarCaseSev').value;
+    const srcIp = document.getElementById('soarCaseIp').value.trim() || null;
+    if (!title) return LP.warning('Enter a case title.');
+    try {
+      await LP.api('/api/soar/cases', 'POST', { title, severity, srcIp });
+      document.getElementById('soarCaseTitle').value = '';
+      document.getElementById('soarCaseIp').value = '';
+      LP.success('Incident case created.');
+      await this.loadCases();
+    } catch (err) {
+      LP.error('Create case failed: ' + (err.message || err));
+    }
+  },
+
+  async setCaseStatus(id, status) {
+    try {
+      await LP.api(`/api/soar/cases/${encodeURIComponent(id)}/status`, 'POST', { status });
+      await this.loadCases();
+    } catch (err) {
+      LP.error('Update case failed: ' + (err.message || err));
+    }
+  },
+
+  async downloadCaseStix(id) {
+    try {
+      const res = await LP.api(`/api/soar/cases/${encodeURIComponent(id)}/stix`);
+      const blob = new Blob([JSON.stringify(res?.data || {}, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `case-${id}.stix.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      LP.error('STIX export failed: ' + (err.message || err));
+    }
+  },
+
+  // ── V6: Fleet Mesh Bans, Interop & AI Co-Pilot ─────────────────────────────
+  async loadInteropAll() {
+    await Promise.allSettled([this.loadMeshBans(), this.loadSinks()]);
+  },
+
+  async loadMeshBans() {
+    const tbody = document.getElementById('scMeshBansBody');
+    if (!tbody) return;
+    try {
+      const res = await LP.api('/api/fleet/mesh-bans');
+      const items = LP.asArray(res?.data, 'bans');
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="3" class="text-center text-muted py-2">No fleet mesh bans yet.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map(b => `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12px;">
+        <td class="font-monospace">${LP.escHtml(b.target)}</td>
+        <td class="small text-muted">${LP.escHtml(b.originNode)}</td>
+        <td>${b.propagatedCount ?? 0}</td>
+      </tr>`).join('');
+    } catch (_) {}
+  },
+
+  async createMeshBan() {
+    const target = document.getElementById('meshBanTarget').value.trim();
+    const reason = document.getElementById('meshBanReason').value.trim();
+    if (!target) return LP.warning('Enter a public IPv4 or CIDR.');
+    try {
+      const res = await LP.api('/api/fleet/mesh-ban', 'POST', { target, reason });
+      document.getElementById('meshBanTarget').value = '';
+      document.getElementById('meshBanReason').value = '';
+      LP.success(`Mesh ban propagated to ${res?.data?.propagatedNodes ?? 0} peer node(s).`);
+      await Promise.all([this.loadMeshBans(), this.loadBlocklist()]);
+    } catch (err) {
+      LP.error('Mesh ban failed: ' + (err.message || err));
+    }
+  },
+
+  async exportSiem(format) {
+    try {
+      const res = await LP.api(`/api/interop/export?format=${encodeURIComponent(format)}&limit=100`);
+      const payload = res?.data?.payload;
+      const text = typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2);
+      const ext = format === 'cef' ? 'cef.log' : `${format}.json`;
+      const blob = new Blob([text], { type: format === 'cef' ? 'text/plain' : 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `panelku-xdr-${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      LP.success(`Exported ${format.toUpperCase()} bundle.`);
+    } catch (err) {
+      LP.error('Export failed: ' + (err.message || err));
+    }
+  },
+
+  async loadSinks() {
+    const tbody = document.getElementById('scSinksBody');
+    if (!tbody) return;
+    try {
+      const res = await LP.api('/api/interop/sinks');
+      const items = LP.asArray(res?.data, 'sinks');
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-2">No external SIEM sinks configured.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map(s => {
+        const tstH = LP.registerInlineHandler('click', () => SecurityCenter.testSink(s.id));
+        const delH = LP.registerInlineHandler('click', () => SecurityCenter.deleteSink(s.id));
+        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:11.5px;">
+          <td>${LP.escHtml(s.name)}</td>
+          <td><code>${LP.escHtml(s.sinkType)}</code></td>
+          <td class="small text-muted">${LP.escHtml(s.lastStatus || 'idle')}</td>
+          <td class="text-end">
+            <button class="btn btn-sm btn-outline-info py-0 px-2 me-1" data-lp-on-click="${tstH}">Test</button>
+            <button class="btn btn-sm btn-outline-danger py-0 px-2" data-lp-on-click="${delH}">&times;</button>
+          </td>
+        </tr>`;
+      }).join('');
+    } catch (_) {}
+  },
+
+  async addSink() {
+    const name = document.getElementById('sinkName').value.trim();
+    const sinkType = document.getElementById('sinkType').value;
+    const endpoint = document.getElementById('sinkEndpoint').value.trim();
+    if (!name || !endpoint) return LP.warning('Enter sink name and endpoint.');
+    try {
+      await LP.api('/api/interop/sinks', 'POST', { name, sinkType, endpoint, format: 'ecs' });
+      document.getElementById('sinkName').value = '';
+      document.getElementById('sinkEndpoint').value = '';
+      LP.success('Interop sink added.');
+      await this.loadSinks();
+    } catch (err) {
+      LP.error('Add sink failed: ' + (err.message || err));
+    }
+  },
+
+  async testSink(id) {
+    try {
+      const res = await LP.api(`/api/interop/sinks/${encodeURIComponent(id)}/test`, 'POST');
+      if (res?.data?.ok) LP.success('Sink connectivity test passed.');
+      else LP.warning('Sink test result: ' + (res?.data?.status || 'failed'));
+      await this.loadSinks();
+    } catch (err) {
+      LP.error('Sink test failed: ' + (err.message || err));
+    }
+  },
+
+  async deleteSink(id) {
+    try {
+      await LP.api(`/api/interop/sinks/${encodeURIComponent(id)}`, 'DELETE');
+      await this.loadSinks();
+    } catch (err) {
+      LP.error('Delete sink failed: ' + (err.message || err));
+    }
+  },
+
+  async askCopilot() {
+    const prompt = document.getElementById('aiCopilotPrompt').value.trim();
+    const out = document.getElementById('aiCopilotOut');
+    if (!prompt) return LP.warning('Enter a security question.');
+    out.textContent = 'Analyzing XDR context (secrets redacted)...';
+    try {
+      const res = await LP.api('/api/interop/ai-copilot', 'POST', { prompt });
+      out.textContent = res?.data?.answer || 'No response.';
+    } catch (err) {
+      out.textContent = 'Co-Pilot error: ' + (err.message || err);
     }
   },
 };

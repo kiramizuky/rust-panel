@@ -55,6 +55,8 @@
   <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="feeds" data-lp-click="SecurityCenter.switchTab" data-lp-arg="feeds"><i class="bi bi-globe2 me-1"></i> Threat Intel Feeds</button>
   <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="edr" data-lp-click="SecurityCenter.switchTab" data-lp-arg="edr"><i class="bi bi-bug-fill me-1"></i> Anti-Ransomware EDR</button>
   <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="hijack" data-lp-click="SecurityCenter.switchTab" data-lp-arg="hijack"><i class="bi bi-key-fill me-1"></i> Anti-Hijacking &amp; Zero-Trust</button>
+  <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="soar" data-lp-click="SecurityCenter.switchTab" data-lp-arg="soar"><i class="bi bi-diagram-3-fill me-1"></i> SOAR &amp; Cases</button>
+  <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="interop" data-lp-click="SecurityCenter.switchTab" data-lp-arg="interop"><i class="bi bi-share-fill me-1"></i> Fleet &amp; Interop</button>
 </div>
 
 <!-- Tab 1: XDR Alerts -->
@@ -348,6 +350,115 @@
         <div id="scPersistenceOut" class="small text-muted">Loading host persistence audit...</div>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- Tab 7: SOAR Playbooks, Incident Cases & Panic Lockdown -->
+<div id="scTab-soar" class="sc-tab-pane" style="display:none;">
+  <div class="lp-glass-card p-3 mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2" style="border:1px solid rgba(239,68,68,0.35);">
+    <div>
+      <strong class="text-danger"><i class="bi bi-exclamation-octagon-fill me-1"></i>Emergency Panic Lockdown</strong>
+      <div class="small text-muted">Engages Under-Attack Mode (PoW diff 5), revokes all active sessions, and logs a Critical SOC case.</div>
+    </div>
+    <div class="d-flex gap-2 align-items-center">
+      <span id="soarPanicBadge" class="badge bg-success">Standby</span>
+      <button class="btn-lp btn-lp-danger" data-lp-click="SecurityCenter.panicAction" data-lp-arg="engage">Engage Lockdown</button>
+      <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.panicAction" data-lp-arg="release">Release</button>
+    </div>
+  </div>
+  <div class="row g-3">
+    <div class="col-12 col-lg-5">
+      <div class="lp-glass-card p-4 h-100">
+        <h5 class="fw-bold mb-3"><i class="bi bi-play-circle text-info me-2"></i>SOAR Playbooks</h5>
+        <div class="table-responsive">
+          <table class="table table-dark table-borderless table-sm m-0" style="background:transparent; --bs-table-bg:transparent;">
+            <thead><tr class="text-muted small"><th>Playbook</th><th>Runs</th><th></th></tr></thead>
+            <tbody id="scPlaybooksBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-lg-7">
+      <div class="lp-glass-card p-4 h-100">
+        <h5 class="fw-bold mb-3"><i class="bi bi-briefcase-fill text-warning me-2"></i>Incident Case Management</h5>
+        <div class="d-flex gap-2 mb-3 flex-wrap">
+          <input type="text" id="soarCaseTitle" class="lp-input flex-grow-1" placeholder="Case title...">
+          <select id="soarCaseSev" class="lp-input" style="width:auto;">
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+            <option value="critical">Critical</option>
+            <option value="low">Low</option>
+          </select>
+          <input type="text" id="soarCaseIp" class="lp-input" style="width:140px;" placeholder="Source IP">
+          <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.createCase">New Case</button>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-dark table-borderless table-sm m-0" style="background:transparent; --bs-table-bg:transparent;">
+            <thead><tr class="text-muted small"><th>Title / Sev</th><th>IP</th><th>Status</th><th></th></tr></thead>
+            <tbody id="scCasesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Tab 8: Fleet Mesh, Enterprise Interop & AI Co-Pilot -->
+<div id="scTab-interop" class="sc-tab-pane" style="display:none;">
+  <div class="row g-3 mb-3">
+    <div class="col-12 col-lg-6">
+      <div class="lp-glass-card p-4 h-100">
+        <h5 class="fw-bold mb-3"><i class="bi bi-hdd-network-fill text-danger me-2"></i>Fleet-Wide Mesh Ban</h5>
+        <div class="d-flex gap-2 mb-3">
+          <input type="text" id="meshBanTarget" class="lp-input" placeholder="203.0.113.10 or CIDR">
+          <input type="text" id="meshBanReason" class="lp-input" placeholder="Reason">
+          <button class="btn-lp btn-lp-danger" data-lp-click="SecurityCenter.createMeshBan">Ban Fleet</button>
+        </div>
+        <div class="table-responsive" style="max-height:220px; overflow-y:auto;">
+          <table class="table table-dark table-borderless table-sm m-0" style="background:transparent; --bs-table-bg:transparent;">
+            <thead><tr class="text-muted small"><th>Target</th><th>Origin</th><th>Nodes</th></tr></thead>
+            <tbody id="scMeshBansBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-lg-6">
+      <div class="lp-glass-card p-4 h-100">
+        <h5 class="fw-bold mb-3"><i class="bi bi-box-arrow-up-right text-info me-2"></i>SIEM Export &amp; External Sinks</h5>
+        <div class="d-flex gap-2 mb-3 flex-wrap">
+          <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.exportSiem" data-lp-arg="cef" style="font-size:12px;">Export CEF</button>
+          <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.exportSiem" data-lp-arg="ecs" style="font-size:12px;">Export ECS</button>
+          <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.exportSiem" data-lp-arg="stix" style="font-size:12px;">Export STIX 2.1</button>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-4"><input type="text" id="sinkName" class="lp-input" placeholder="Sink name"></div>
+          <div class="col-3">
+            <select id="sinkType" class="lp-input">
+              <option value="webhook_ecs">Webhook</option>
+              <option value="clickhouse">ClickHouse</option>
+              <option value="opensearch">OpenSearch</option>
+              <option value="syslog_udp">Syslog UDP</option>
+            </select>
+          </div>
+          <div class="col-5"><input type="text" id="sinkEndpoint" class="lp-input" placeholder="https://... or host:514"></div>
+        </div>
+        <button class="btn-lp btn-lp-primary mb-2" data-lp-click="SecurityCenter.addSink" style="font-size:12px;">Add Sink</button>
+        <div class="table-responsive" style="max-height:150px; overflow-y:auto;">
+          <table class="table table-dark table-borderless table-sm m-0" style="background:transparent; --bs-table-bg:transparent;">
+            <thead><tr class="text-muted small"><th>Name</th><th>Type</th><th>Status</th><th></th></tr></thead>
+            <tbody id="scSinksBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="lp-glass-card p-4">
+    <h5 class="fw-bold mb-2"><i class="bi bi-robot text-primary me-2"></i>AI Blue-Team Co-Pilot <span class="badge bg-info text-dark ms-1" style="font-size:9px;">Secret-Redacted</span></h5>
+    <div class="d-flex gap-2 mb-2">
+      <input type="text" id="aiCopilotPrompt" class="lp-input flex-grow-1" placeholder="Ask about recent XDR alerts, Sigma rules, or nftables mitigation...">
+      <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.askCopilot">Analyze</button>
+    </div>
+    <pre id="aiCopilotOut" class="small text-light p-3 rounded m-0" style="background:rgba(0,0,0,0.28); white-space:pre-wrap; min-height:60px;">Ask the Blue-Team Co-Pilot to correlate alerts or suggest remediations (uses your Settings -&gt; Profile AI provider / Ollama).</pre>
   </div>
 </div>
 

@@ -18,7 +18,8 @@ ENV / FLAGS:
   --interval <SECS>    Heartbeat interval seconds (env: PANELKU_HEARTBEAT_INTERVAL, default: 30)
   --ca-cert <PATH>     Optional mTLS CA cert (env: PANELKU_CA_CERT)
   --client-cert <PATH> Optional mTLS client cert (env: PANELKU_CLIENT_CERT)
-  --client-key <PATH>  Optional mTLS client key (env: PANELKU_CLIENT_KEY)",
+  --client-key <PATH>  Optional mTLS client key (env: PANELKU_CLIENT_KEY)
+  --security-sync      Stream auth log telemetry & pull fleet mesh bans (env: PANELKU_SECURITY_SYNC=1)",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -98,6 +99,9 @@ async fn main() -> Result<()> {
     let mut ca_cert = env::var("PANELKU_CA_CERT").ok().filter(|s| !s.is_empty()).map(PathBuf::from);
     let mut client_cert = env::var("PANELKU_CLIENT_CERT").ok().filter(|s| !s.is_empty()).map(PathBuf::from);
     let mut client_key = env::var("PANELKU_CLIENT_KEY").ok().filter(|s| !s.is_empty()).map(PathBuf::from);
+    let mut security_sync = env::var("PANELKU_SECURITY_SYNC")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
 
     let args: Vec<String> = env::args().skip(1).collect();
     let mut i = 0;
@@ -110,6 +114,7 @@ async fn main() -> Result<()> {
             "--ca-cert" if i + 1 < args.len() => { ca_cert = Some(PathBuf::from(&args[i + 1])); i += 2; }
             "--client-cert" if i + 1 < args.len() => { client_cert = Some(PathBuf::from(&args[i + 1])); i += 2; }
             "--client-key" if i + 1 < args.len() => { client_key = Some(PathBuf::from(&args[i + 1])); i += 2; }
+            "--security-sync" => { security_sync = true; i += 1; }
             "-h" | "--help" => { print_usage(); return Ok(()); }
             other => return Err(anyhow!("Unknown argument: {other}")),
         }
@@ -123,13 +128,11 @@ async fn main() -> Result<()> {
     }
 
     let client = build_http_client(ca_cert.as_ref(), client_cert.as_ref(), client_key.as_ref())?;
-    let endpoint = format!(
-        "{}/api/cluster/nodes/{}/heartbeat",
-        controller_url.trim().trim_end_matches('/'),
-        node_id.trim()
-    );
+    let base_url = controller_url.trim().trim_end_matches('/').to_string();
+    let endpoint = format!("{base_url}/api/cluster/nodes/{}/heartbeat", node_id.trim());
+    let telemetry_endpoint = format!("{base_url}/api/fleet/agent/telemetry");
 
-    println!("panelku-agent started: sending heartbeats to {endpoint} every {interval_secs}s");
+    println!("panelku-agent started: sending heartbeats to {endpoint} every {interval_secs}s (security_sync={security_sync})");
     let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
     loop {
         ticker.tick().await;
@@ -150,6 +153,47 @@ async fn main() -> Result<()> {
             }
             Err(err) => {
                 eprintln!("Heartbeat failed: {err}");
+            }
+        }
+
+        if security_sync {
+            let log_lines: Vec<String> = tokio::task::spawn_blocking(|| {
+                for p in ["/var/log/auth.log", "/var/log/secure"] {
+                    if let Ok(content) = std::fs::read_to_string(p) {
+                        let mut lines: Vec<String> = content
+                            .lines()
+                            .rev()
+                            .take(40)
+                            .map(|s| s.to_string())
+                            .collect();
+                        lines.reverse();
+                        return lines;
+                    }
+                }
+                Vec::new()
+            })
+            .await
+            .unwrap_or_default();
+
+            if !log_lines.is_empty() {
+                let sec_payload = json!({
+                    "nodeId": node_id.trim(),
+                    "source": "auth",
+                    "lines": log_lines,
+                });
+                if let Ok(resp) = client
+                    .post(&telemetry_endpoint)
+                    .header("X-API-Key", api_key.trim())
+                    .json(&sec_payload)
+                    .send()
+                    .await
+                {
+                    if let Ok(body) = resp.json::<serde_json::Value>().await {
+                        if let Some(bans) = body["data"]["activeMeshBans"].as_array() {
+                            println!("security-sync: {} active fleet mesh bans received", bans.len());
+                        }
+                    }
+                }
             }
         }
     }
