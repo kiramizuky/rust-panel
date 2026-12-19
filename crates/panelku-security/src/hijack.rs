@@ -679,7 +679,7 @@ async fn fetch_monitor_state(kind: &str, target: &str) -> Result<Value, String> 
                 let parts: Vec<&str> = line.split_whitespace().collect();
                 if parts.len() >= 5 {
                     let ip = parts[0].to_string();
-                    if let Some(mac) = parts.iter().skip_while(|t| *t != "lladdr").nth(1) {
+                    if let Some(mac) = parts.iter().skip_while(|t| **t != "lladdr").nth(1) {
                         if ip == gw_ip {
                             gw_mac = (*mac).to_string();
                         }
