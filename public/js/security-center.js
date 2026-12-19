@@ -1,0 +1,682 @@
+/**
+ * PanelKu v5 Security Center Controller (XDR/SIEM + Anti-DDoS Gateway)
+ */
+const SecurityCenter = {
+  activeTab: 'alerts',
+
+  async refreshAll() {
+    await Promise.allSettled([
+      this.loadOverview(),
+      this.loadAlerts(),
+      this.loadMitre(),
+      this.loadRules(),
+      this.loadEvents(),
+      this.loadGatewayStatus(),
+      this.loadBlocklist(),
+      this.loadFeeds(),
+      this.loadEdrAll(),
+      this.loadHijackAll(),
+    ]);
+  },
+
+  switchTab(targetArg) {
+    const target = typeof targetArg === 'string' && targetArg ? targetArg : 'alerts';
+    this.activeTab = target;
+    document.querySelectorAll('.sc-tab-pane').forEach(el => {
+      el.style.display = el.id === `scTab-${target}` ? 'block' : 'none';
+    });
+    document.querySelectorAll('.sc-tab-btn').forEach(btn => {
+      const active = btn.dataset.tab === target;
+      btn.classList.toggle('btn-lp-primary', active);
+      btn.classList.toggle('btn-lp-ghost', !active);
+    });
+  },
+
+  async collectLogs() {
+    try {
+      const res = await LP.api('/api/xdr/collect', 'POST');
+      const d = res?.data || {};
+      const alerts = LP.asArray(d.newAlerts).length;
+      LP.success(`Collected ${d.ingested || 0} new event(s), triggered ${alerts} alert(s).`);
+      await this.refreshAll();
+    } catch (err) {
+      LP.error('Log collection failed: ' + (err.message || err));
+    }
+  },
+
+  async loadOverview() {
+    try {
+      const res = await LP.api('/api/xdr/overview');
+      const d = res?.data || {};
+      document.getElementById('kpiOpenAlerts').textContent = d.openAlerts ?? 0;
+      document.getElementById('kpiCriticalAlerts').textContent = d.criticalAlerts ?? 0;
+      document.getElementById('kpiTotalEvents').textContent = d.totalEvents ?? 0;
+      document.getElementById('kpiRulesLoaded').textContent = d.rulesLoaded ?? 0;
+      document.getElementById('kpiBlockedIps').textContent = d.blockedIps ?? 0;
+      document.getElementById('kpiAutoBans').textContent = d.autoBans ?? 0;
+      const badge = document.getElementById('scThreatBadge');
+      const level = d.threatLevel || 'NORMAL';
+      badge.textContent = level;
+      badge.className = 'badge d-inline-flex align-items-center px-3 py-2 ' + (
+        level === 'CRITICAL' ? 'bg-danger' :
+        level === 'HIGH' ? 'bg-warning text-dark' :
+        level === 'ELEVATED' ? 'bg-info text-dark' : 'bg-success'
+      );
+    } catch (_) {}
+  },
+
+  async loadAlerts() {
+    const tbody = document.getElementById('scAlertsBody');
+    try {
+      const st = document.getElementById('scAlertStatusFilter')?.value || '';
+      const q = st ? `?status=${encodeURIComponent(st)}` : '';
+      const res = await LP.api('/api/xdr/alerts' + q);
+      const alerts = LP.asArray(res?.data, 'alerts');
+      if (!alerts.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">No correlated XDR alerts recorded.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = alerts.map(a => {
+        const sevClass = a.severity === 'critical' ? 'bg-danger' : a.severity === 'high' ? 'bg-warning text-dark' : 'bg-info text-dark';
+        const btnResolve = LP.registerInlineHandler('click', () => SecurityCenter.setAlertStatus(a.id, 'resolved'));
+        const btnInvest = LP.registerInlineHandler('click', () => SecurityCenter.setAlertStatus(a.id, 'investigating'));
+        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.05); font-size:12.5px;">
+          <td><span class="badge ${sevClass}">${LP.escHtml(a.severity)}</span><div class="small text-muted font-monospace mt-1">${LP.escHtml(a.ruleId)}</div></td>
+          <td><strong>${LP.escHtml(a.title)}</strong></td>
+          <td><span class="badge bg-dark border border-secondary">${LP.escHtml(a.mitreTechnique || '-')}</span><div class="small text-muted">${LP.escHtml(a.mitreTactic || '')}</div></td>
+          <td class="font-monospace">${LP.escHtml(a.srcIp || 'host')}</td>
+          <td>${a.eventCount ?? 0}</td>
+          <td class="small text-info">${LP.escHtml(a.activeResponse || '-')}</td>
+          <td>
+            <div class="d-flex align-items-center gap-1 flex-wrap">
+              <span class="badge bg-secondary">${LP.escHtml(a.status)}</span>
+              ${a.status === 'open' ? `<button class="btn btn-sm btn-outline-info py-0 px-2" data-lp-on-click="${btnInvest}">Triage</button>` : ''}
+              ${a.status !== 'resolved' ? `<button class="btn btn-sm btn-outline-success py-0 px-2" data-lp-on-click="${btnResolve}">Resolve</button>` : ''}
+            </div>
+          </td>
+        </tr>`;
+      }).join('');
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="7" class="text-danger text-center py-3">${LP.escHtml(err.message || err)}</td></tr>`;
+    }
+  },
+
+  async setAlertStatus(id, status) {
+    try {
+      await LP.api(`/api/xdr/alerts/${encodeURIComponent(id)}/status`, 'POST', { status });
+      LP.success(`Alert marked as ${status}`);
+      await Promise.all([this.loadAlerts(), this.loadOverview()]);
+    } catch (err) {
+      LP.error('Failed updating alert: ' + (err.message || err));
+    }
+  },
+
+  async loadMitre() {
+    const tbody = document.getElementById('scMitreBody');
+    try {
+      const res = await LP.api('/api/xdr/mitre');
+      const items = LP.asArray(res?.data, 'techniques');
+      tbody.innerHTML = items.map(t => `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12px;">
+        <td>${LP.escHtml(t.tactic)}</td>
+        <td><code class="text-info">${LP.escHtml(t.technique)}</code></td>
+        <td class="text-end">${t.events ?? 0}</td>
+        <td class="text-end fw-bold ${t.alerts > 0 ? 'text-danger' : 'text-muted'}">${t.alerts ?? 0}</td>
+      </tr>`).join('');
+    } catch (_) {}
+  },
+
+  async loadRules() {
+    const tbody = document.getElementById('scRulesBody');
+    try {
+      const res = await LP.api('/api/xdr/rules');
+      const rules = LP.asArray(res?.data, 'rules');
+      tbody.innerHTML = rules.map(r => `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12px;">
+        <td class="font-monospace text-warning">${LP.escHtml(r.id)}</td>
+        <td>${LP.escHtml(r.title)}</td>
+        <td>${r.minCount} / ${r.windowSecs}s</td>
+        <td><code>${LP.escHtml(r.mitreTechnique)}</code></td>
+        <td>${r.autoBan ? '<span class="badge bg-danger">Auto-Ban</span>' : '<span class="text-muted">Alert</span>'}</td>
+      </tr>`).join('');
+    } catch (_) {}
+  },
+
+  async loadEvents() {
+    const tbody = document.getElementById('scEventsBody');
+    try {
+      const search = document.getElementById('scEventSearch')?.value?.trim() || '';
+      const q = search ? `?q=${encodeURIComponent(search)}&limit=50` : '?limit=50';
+      const res = await LP.api('/api/xdr/events' + q);
+      const events = LP.asArray(res?.data, 'events');
+      if (!events.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">No matching SIEM events.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = events.map(ev => `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12px;">
+        <td class="text-muted small">${LP.escHtml((ev.createdAt || '').replace('T', ' ').slice(0, 19))}</td>
+        <td>${LP.escHtml(ev.source)}</td>
+        <td><span class="badge ${ev.ruleLevel >= 12 ? 'bg-danger' : ev.ruleLevel >= 7 ? 'bg-warning text-dark' : 'bg-secondary'}">${ev.ruleLevel}</span></td>
+        <td><code>${LP.escHtml(ev.mitreTechnique || '-')}</code></td>
+        <td class="font-monospace">${LP.escHtml(ev.srcIp || '-')}</td>
+        <td>${LP.escHtml(ev.summary)}</td>
+      </tr>`).join('');
+    } catch (_) {}
+  },
+
+  async loadGatewayStatus() {
+    try {
+      const res = await LP.api('/api/gateway/status');
+      const d = res?.data || {};
+      const c = d.config || {};
+      document.getElementById('gwUnderAttack').checked = !!c.underAttackMode;
+      document.getElementById('gwApiLimit').value = c.apiRateLimitPerMin ?? 300;
+      document.getElementById('gwAuthLimit').value = c.authRateLimitPerMin ?? 15;
+      document.getElementById('gwSubnetLimit').value = c.subnetRateLimitPerMin ?? 600;
+      document.getElementById('gwAutoBan').value = c.autoBan429Threshold ?? 20;
+      document.getElementById('gwPowDiff').value = c.powDifficulty ?? 4;
+      document.getElementById('gwAutoRps').value = c.autoUnderAttackRps ?? 120;
+      document.getElementById('kpiShieldMode').textContent = c.underAttackMode ? 'UNDER ATTACK' : 'Standard';
+      document.getElementById('kpiShieldMode').className = 'fs-5 fw-bold ' + (c.underAttackMode ? 'text-danger' : 'text-success');
+      document.getElementById('kpiNftStatus').textContent = `nftables: ${d.nftablesAvailable ? 'ready' : 'unavailable'} (${d.syncedNftCount ?? 0} synced)`;
+    } catch (_) {}
+  },
+
+  async saveGatewayConfig() {
+    try {
+      const payload = {
+        underAttackMode: document.getElementById('gwUnderAttack').checked,
+        apiRateLimitPerMin: parseInt(document.getElementById('gwApiLimit').value, 10) || 300,
+        authRateLimitPerMin: parseInt(document.getElementById('gwAuthLimit').value, 10) || 15,
+        subnetRateLimitPerMin: parseInt(document.getElementById('gwSubnetLimit').value, 10) || 600,
+        autoBan429Threshold: parseInt(document.getElementById('gwAutoBan').value, 10) || 20,
+        powDifficulty: parseInt(document.getElementById('gwPowDiff').value, 10) || 4,
+        autoUnderAttackRps: parseInt(document.getElementById('gwAutoRps').value, 10) || 120,
+      };
+      await LP.api('/api/gateway/config', 'POST', payload);
+      LP.success('Gateway Anti-DDoS config saved.');
+      await this.loadGatewayStatus();
+    } catch (err) {
+      LP.error('Failed saving config: ' + (err.message || err));
+    }
+  },
+
+  async hardenKernel() {
+    try {
+      const res = await LP.api('/api/gateway/kernel-harden', 'POST');
+      const okCount = LP.asArray(res?.data, 'applied').filter(x => x.ok).length;
+      LP.success(`Applied ${okCount} kernel Anti-DDoS sysctl parameter(s).`);
+      await this.loadGatewayStatus();
+    } catch (err) {
+      LP.error('Kernel hardening failed: ' + (err.message || err));
+    }
+  },
+
+  async syncNftables() {
+    try {
+      const res = await LP.api('/api/gateway/nftables/sync', 'POST');
+      const d = res?.data || {};
+      if (d.available) {
+        LP.success(`Synced ${d.synced ?? 0} entries to nftables inet panelku_shield.`);
+      } else {
+        LP.warning(d.message || 'nftables is not installed.');
+      }
+      await this.loadGatewayStatus();
+      await this.loadBlocklist();
+    } catch (err) {
+      LP.error('nftables sync failed: ' + (err.message || err));
+    }
+  },
+
+  async loadBlocklist() {
+    const tbody = document.getElementById('scBlocklistBody');
+    try {
+      const res = await LP.api('/api/gateway/blocklist');
+      const entries = LP.asArray(res?.data, 'entries');
+      if (!entries.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3">Blocklist is empty.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = entries.map(e => {
+        const delH = LP.registerInlineHandler('click', () => SecurityCenter.removeBlockEntry(e.id));
+        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12px;">
+          <td class="font-monospace">${LP.escHtml(e.target)}</td>
+          <td class="small text-muted">${LP.escHtml(e.source)}</td>
+          <td>${e.syncedNft ? '<span class="badge bg-success">yes</span>' : '<span class="badge bg-secondary">no</span>'}</td>
+          <td class="text-end"><button class="btn btn-sm btn-outline-danger py-0 px-2" data-lp-on-click="${delH}">&times;</button></td>
+        </tr>`;
+      }).join('');
+    } catch (_) {}
+  },
+
+  async addBlockEntry() {
+    const target = document.getElementById('gwBlockTarget').value.trim();
+    const reason = document.getElementById('gwBlockReason').value.trim();
+    if (!target) return LP.warning('Enter an IPv4 or CIDR to block.');
+    try {
+      await LP.api('/api/gateway/blocklist', 'POST', { target, reason, hours: 24 });
+      document.getElementById('gwBlockTarget').value = '';
+      document.getElementById('gwBlockReason').value = '';
+      LP.success(`Blocked ${target}`);
+      await Promise.all([this.loadBlocklist(), this.loadGatewayStatus(), this.loadOverview()]);
+    } catch (err) {
+      LP.error('Block failed: ' + (err.message || err));
+    }
+  },
+
+  async removeBlockEntry(id) {
+    try {
+      await LP.api(`/api/gateway/blocklist/${encodeURIComponent(id)}`, 'DELETE');
+      await Promise.all([this.loadBlocklist(), this.loadGatewayStatus(), this.loadOverview()]);
+    } catch (err) {
+      LP.error('Delete failed: ' + (err.message || err));
+    }
+  },
+
+  async loadFeeds() {
+    const tbody = document.getElementById('scFeedsBody');
+    try {
+      const res = await LP.api('/api/gateway/feeds');
+      const feeds = LP.asArray(res?.data, 'feeds');
+      tbody.innerHTML = feeds.map(f => {
+        const togH = LP.registerInlineHandler('click', () => SecurityCenter.toggleFeed(f.id, !f.enabled));
+        const delH = LP.registerInlineHandler('click', () => SecurityCenter.deleteFeed(f.id));
+        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12.5px;">
+          <td><strong>${LP.escHtml(f.name)}</strong></td>
+          <td class="small text-muted font-monospace" style="max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${LP.escHtml(f.url)}</td>
+          <td>${f.entryCount ?? 0}</td>
+          <td class="small text-muted">${LP.escHtml(f.lastStatus || 'never')}</td>
+          <td><button class="btn btn-sm ${f.enabled ? 'btn-success' : 'btn-outline-secondary'} py-0 px-2" data-lp-on-click="${togH}">${f.enabled ? 'On' : 'Off'}</button></td>
+          <td class="text-end"><button class="btn btn-sm btn-outline-danger py-0 px-2" data-lp-on-click="${delH}">&times;</button></td>
+        </tr>`;
+      }).join('');
+    } catch (_) {}
+  },
+
+  async addFeed() {
+    const name = document.getElementById('feedName').value.trim();
+    const url = document.getElementById('feedUrl').value.trim();
+    if (!name || !url) return LP.warning('Enter feed name and URL.');
+    try {
+      await LP.api('/api/gateway/feeds', 'POST', { name, url, enabled: true });
+      document.getElementById('feedName').value = '';
+      document.getElementById('feedUrl').value = '';
+      LP.success('Threat feed added.');
+      await this.loadFeeds();
+    } catch (err) {
+      LP.error('Add feed failed: ' + (err.message || err));
+    }
+  },
+
+  async toggleFeed(id, enabled) {
+    try {
+      await LP.api(`/api/gateway/feeds/${encodeURIComponent(id)}/toggle`, 'POST', { enabled });
+      await this.loadFeeds();
+    } catch (err) {
+      LP.error('Toggle failed: ' + (err.message || err));
+    }
+  },
+
+  async deleteFeed(id) {
+    try {
+      await LP.api(`/api/gateway/feeds/${encodeURIComponent(id)}`, 'DELETE');
+      await this.loadFeeds();
+    } catch (err) {
+      LP.error('Delete failed: ' + (err.message || err));
+    }
+  },
+
+  async syncFeeds() {
+    try {
+      const res = await LP.api('/api/gateway/feeds/sync', 'POST');
+      const d = res?.data || {};
+      LP.success(`Synced feeds: +${d.totalAdded ?? 0} new blocked entries.`);
+      await Promise.all([this.loadFeeds(), this.loadBlocklist(), this.loadGatewayStatus(), this.loadOverview()]);
+    } catch (err) {
+      LP.error('Feed sync failed: ' + (err.message || err));
+    }
+  },
+
+  // ── V3: Anti-Ransomware EDR ────────────────────────────────────────────────
+  async loadEdrAll() {
+    await Promise.allSettled([this.loadCanaries(), this.loadEdrIncidents()]);
+  },
+
+  async loadCanaries() {
+    const tbody = document.getElementById('scCanariesBody');
+    if (!tbody) return;
+    try {
+      const res = await LP.api('/api/edr/canaries');
+      const items = LP.asArray(res?.data, 'canaries');
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3">No ransomware canaries armed yet.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map(c => {
+        const delH = LP.registerInlineHandler('click', () => SecurityCenter.disarmCanary(c.id));
+        const stCls = c.status === 'triggered' ? 'bg-danger' : 'bg-success';
+        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12px;">
+          <td class="font-monospace">${LP.escHtml(c.filePath)}</td>
+          <td><span class="badge ${stCls}">${LP.escHtml(c.status)}</span></td>
+          <td>${c.autoKill ? '<span class="badge bg-warning text-dark">on</span>' : '<span class="text-muted">off</span>'}</td>
+          <td class="text-end"><button class="btn btn-sm btn-outline-danger py-0 px-2" data-lp-on-click="${delH}">&times;</button></td>
+        </tr>`;
+      }).join('');
+    } catch (_) {}
+  },
+
+  async armCanary() {
+    const directory = document.getElementById('edrCanaryDir').value.trim();
+    const autoKill = document.getElementById('edrCanaryAutoKill').checked;
+    if (!directory) return LP.warning('Enter a directory path to arm.');
+    try {
+      await LP.api('/api/edr/canaries', 'POST', { directory, autoKill });
+      document.getElementById('edrCanaryDir').value = '';
+      LP.success(`Canary trap armed in ${directory}`);
+      await this.loadCanaries();
+    } catch (err) {
+      LP.error('Arm canary failed: ' + (err.message || err));
+    }
+  },
+
+  async disarmCanary(id) {
+    try {
+      await LP.api(`/api/edr/canaries/${encodeURIComponent(id)}`, 'DELETE');
+      await this.loadCanaries();
+    } catch (err) {
+      LP.error('Disarm failed: ' + (err.message || err));
+    }
+  },
+
+  async checkCanaries() {
+    try {
+      const res = await LP.api('/api/edr/canaries/check', 'POST');
+      const d = res?.data || {};
+      const trig = LP.asArray(d.triggered).length;
+      if (trig > 0) LP.error(`ALERT: ${trig} canary trap(s) triggered!`);
+      else LP.success(`Checked ${d.checked ?? 0} canary trap(s) — all intact.`);
+      await this.loadEdrAll();
+    } catch (err) {
+      LP.error('Canary check failed: ' + (err.message || err));
+    }
+  },
+
+  async runEntropyScan() {
+    const directory = document.getElementById('edrScanDir').value.trim();
+    const out = document.getElementById('edrScanResult');
+    if (!directory) return LP.warning('Enter a directory path to scan.');
+    out.textContent = 'Scanning directory entropy...';
+    try {
+      const res = await LP.api('/api/edr/entropy-scan', 'POST', { directory, maxFiles: 500 });
+      const d = res?.data || {};
+      const flagged = LP.asArray(d.flagged);
+      out.innerHTML = `Scanned <strong>${d.scannedFiles ?? 0}</strong> file(s), modified &lt;60s: <strong>${d.recentModified60s ?? 0}</strong>, flagged: <strong class="${flagged.length ? 'text-danger' : 'text-success'}">${flagged.length}</strong>`;
+      if (flagged.length) await this.loadEdrIncidents();
+    } catch (err) {
+      out.textContent = 'Scan error: ' + (err.message || err);
+    }
+  },
+
+  async wormLock(action) {
+    const path = document.getElementById('edrWormPath').value.trim();
+    if (!path) return LP.warning('Enter a backup path under /var/backups/ or /opt/panelku-rust/storage/.');
+    try {
+      await LP.api('/api/edr/worm/lock', 'POST', { path, lock: action === 'lock' });
+      LP.success(action === 'lock' ? 'Backup locked (immutable +i).' : 'Backup unlocked (-i).');
+    } catch (err) {
+      LP.error('WORM lock failed: ' + (err.message || err));
+    }
+  },
+
+  async loadEdrIncidents() {
+    const tbody = document.getElementById('scEdrIncidentsBody');
+    if (!tbody) return;
+    try {
+      const res = await LP.api('/api/edr/incidents');
+      const items = LP.asArray(res?.data, 'incidents');
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">No EDR incidents recorded.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map(i => {
+        const resH = LP.registerInlineHandler('click', () => SecurityCenter.resolveEdrIncident(i.id));
+        const sevCls = i.severity === 'critical' ? 'bg-danger' : 'bg-warning text-dark';
+        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12px;">
+          <td><span class="badge ${sevCls}">${LP.escHtml(i.severity)}</span> <span class="small text-muted">${LP.escHtml(i.incidentType)}</span></td>
+          <td class="font-monospace small">${LP.escHtml(i.targetPath)}</td>
+          <td>${i.pid ?? '-'}</td>
+          <td class="small text-info">${LP.escHtml(i.actionTaken || '-')}</td>
+          <td>${i.status === 'resolved' ? '<span class="badge bg-success">resolved</span>' : `<button class="btn btn-sm btn-outline-success py-0 px-2" data-lp-on-click="${resH}">Resolve</button>`}</td>
+        </tr>`;
+      }).join('');
+    } catch (_) {}
+  },
+
+  async resolveEdrIncident(id) {
+    try {
+      await LP.api(`/api/edr/incidents/${encodeURIComponent(id)}/resolve`, 'POST');
+      await this.loadEdrIncidents();
+    } catch (err) {
+      LP.error('Resolve failed: ' + (err.message || err));
+    }
+  },
+
+  // ── V4: Anti-Hijacking & Zero-Trust ────────────────────────────────────────
+  async loadHijackAll() {
+    await Promise.allSettled([
+      this.loadSshCa(),
+      this.loadEgress(),
+      this.loadPersistence(),
+      this.loadMonitors(),
+      this.loadSessionPolicy(),
+    ]);
+  },
+
+  async loadSshCa() {
+    const wrap = document.getElementById('hjCaPubWrap');
+    const tbody = document.getElementById('scSshCertsBody');
+    if (!wrap || !tbody) return;
+    try {
+      const res = await LP.api('/api/hijack/ssh-ca');
+      const d = res?.data || {};
+      wrap.innerHTML = d.initialized
+        ? `<div class="text-success mb-1"><i class="bi bi-check-circle me-1"></i>CA Ready (add to <code>TrustedUserCAKeys</code>)</div><code class="d-block p-2 rounded" style="background:rgba(0,0,0,0.25); font-size:10px; word-break:break-all;">${LP.escHtml(d.publicKey || '')}</code>`
+        : '<span class="text-warning">SSH CA not initialized yet. Click Init CA.</span>';
+      const certs = LP.asArray(d.certs);
+      if (!certs.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-2">No ephemeral certs issued.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = certs.map(c => {
+        const revH = LP.registerInlineHandler('click', () => SecurityCenter.revokeSshCert(c.id));
+        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:11.5px;">
+          <td>${LP.escHtml(c.principal)}</td>
+          <td class="text-muted">${LP.escHtml((c.validUntil || '').replace('T', ' ').slice(0, 16))}</td>
+          <td>${c.revoked ? '<span class="badge bg-danger">revoked</span>' : '<span class="badge bg-success">active</span>'}</td>
+          <td class="text-end">${c.revoked ? '' : `<button class="btn btn-sm btn-outline-danger py-0 px-2" data-lp-on-click="${revH}">Revoke</button>`}</td>
+        </tr>`;
+      }).join('');
+    } catch (_) {}
+  },
+
+  async initSshCa() {
+    try {
+      await LP.api('/api/hijack/ssh-ca/init', 'POST');
+      LP.success('Ephemeral SSH CA initialized.');
+      await this.loadSshCa();
+    } catch (err) {
+      LP.error('Init CA failed: ' + (err.message || err));
+    }
+  },
+
+  async signSshCert() {
+    const principal = document.getElementById('hjSshPrincipal').value.trim();
+    const publicKey = document.getElementById('hjSshPubKey').value.trim();
+    const ttlHours = parseInt(document.getElementById('hjSshTtl').value, 10) || 2;
+    if (!principal || !publicKey) return LP.warning('Enter principal and SSH public key.');
+    try {
+      const res = await LP.api('/api/hijack/ssh-ca/sign', 'POST', { principal, publicKey, ttlHours });
+      document.getElementById('hjSignedCertOut').textContent = res?.data?.certificate || '';
+      LP.success(`Issued ${ttlHours}h SSH certificate for ${principal}`);
+      await this.loadSshCa();
+    } catch (err) {
+      LP.error('Sign cert failed: ' + (err.message || err));
+    }
+  },
+
+  async revokeSshCert(id) {
+    try {
+      await LP.api(`/api/hijack/ssh-ca/revoke/${encodeURIComponent(id)}`, 'POST');
+      await this.loadSshCa();
+    } catch (err) {
+      LP.error('Revoke failed: ' + (err.message || err));
+    }
+  },
+
+  async loadEgress() {
+    const tbody = document.getElementById('scEgressBody');
+    if (!tbody) return;
+    try {
+      const res = await LP.api('/api/hijack/egress');
+      const conns = LP.asArray(res?.data, 'connections');
+      if (!conns.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-2">No established public egress connections.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = conns.map(c => {
+        const killH = LP.registerInlineHandler('click', () => SecurityCenter.containEgress(c.pid, c.remoteIp));
+        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:11.5px;">
+          <td>${LP.escHtml(c.process || 'unknown')} <span class="text-muted">(${c.pid ?? '-'})</span></td>
+          <td class="font-monospace">${LP.escHtml(c.remote)}</td>
+          <td>${c.suspicious ? '<span class="badge bg-danger">high</span>' : '<span class="badge bg-secondary">low</span>'}</td>
+          <td class="text-end"><button class="btn btn-sm btn-outline-danger py-0 px-2" data-lp-on-click="${killH}">Block</button></td>
+        </tr>`;
+      }).join('');
+    } catch (_) {}
+  },
+
+  async containEgress(pid, remoteIp) {
+    if (!(await LP.confirm(`Block egress IP ${remoteIp}${pid ? ` and kill PID ${pid}` : ''}?`, 'Contain Egress'))) return;
+    try {
+      await LP.api('/api/hijack/egress/contain', 'POST', { pid: pid || null, remoteIp });
+      LP.success(`Contained egress to ${remoteIp}`);
+      await this.loadEgress();
+    } catch (err) {
+      LP.error('Containment failed: ' + (err.message || err));
+    }
+  },
+
+  async loadPersistence() {
+    const out = document.getElementById('scPersistenceOut');
+    if (!out) return;
+    try {
+      const res = await LP.api('/api/hijack/persistence');
+      const d = res?.data || {};
+      const ld = LP.asArray(d.ldSoPreload);
+      const u0 = LP.asArray(d.uid0NonRoot);
+      out.innerHTML = `
+        <div class="mb-1">Risk Flags: <strong class="${d.riskFlags > 0 ? 'text-danger' : 'text-success'}">${d.riskFlags ?? 0}</strong></div>
+        <div class="mb-1"><code>/etc/ld.so.preload</code>: ${ld.length ? `<span class="text-danger">${LP.escHtml(ld.join(', '))}</span>` : '<span class="text-success">clean</span>'}</div>
+        <div class="mb-1">Non-root UID 0: ${u0.length ? `<span class="text-danger">${LP.escHtml(u0.join(', '))}</span>` : '<span class="text-success">none</span>'}</div>
+        <div class="mb-1"><code>ptrace_scope</code>: <strong>${LP.escHtml(String(d.ptraceScope ?? 'unknown'))}</strong></div>
+        <div class="mb-1">Root authorized_keys: <strong>${d.rootAuthorizedKeysCount ?? 0}</strong></div>
+        <div><code>cron.d</code>: ${LP.asArray(d.cronD).length} file(s) &middot; <code>sudoers.d</code>: ${LP.asArray(d.sudoersD).length} file(s)</div>`;
+    } catch (_) {}
+  },
+
+  async loadMonitors() {
+    const tbody = document.getElementById('scMonitorsBody');
+    if (!tbody) return;
+    try {
+      const res = await LP.api('/api/hijack/monitors');
+      const items = LP.asArray(res?.data, 'monitors');
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-2">No DNS/CT/ARP monitors configured.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map(m => {
+        const delH = LP.registerInlineHandler('click', () => SecurityCenter.deleteMonitor(m.id));
+        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12px;">
+          <td><code>${LP.escHtml(m.kind)}</code></td>
+          <td>${LP.escHtml(m.target)}</td>
+          <td><span class="badge ${m.status === 'drift' ? 'bg-danger' : 'bg-success'}">${LP.escHtml(m.status)}</span></td>
+          <td class="text-end"><button class="btn btn-sm btn-outline-danger py-0 px-2" data-lp-on-click="${delH}">&times;</button></td>
+        </tr>`;
+      }).join('');
+    } catch (_) {}
+  },
+
+  async addMonitor() {
+    const kind = document.getElementById('hjMonKind').value;
+    const target = document.getElementById('hjMonTarget').value.trim() || 'default-gateway';
+    try {
+      await LP.api('/api/hijack/monitors', 'POST', { kind, target });
+      document.getElementById('hjMonTarget').value = '';
+      LP.success('Anti-hijacking monitor added.');
+      await this.loadMonitors();
+    } catch (err) {
+      LP.error('Add monitor failed: ' + (err.message || err));
+    }
+  },
+
+  async deleteMonitor(id) {
+    try {
+      await LP.api(`/api/hijack/monitors/${encodeURIComponent(id)}`, 'DELETE');
+      await this.loadMonitors();
+    } catch (err) {
+      LP.error('Delete monitor failed: ' + (err.message || err));
+    }
+  },
+
+  async checkMonitors() {
+    try {
+      const res = await LP.api('/api/hijack/monitors/check', 'POST');
+      const d = res?.data || {};
+      if ((d.drifts ?? 0) > 0) LP.error(`ALERT: ${d.drifts} hijacking drift(s) detected!`);
+      else LP.success(`Checked ${d.checked ?? 0} monitor(s) — no drift.`);
+      await this.loadMonitors();
+    } catch (err) {
+      LP.error('Monitor check failed: ' + (err.message || err));
+    }
+  },
+
+  async loadSessionPolicy() {
+    try {
+      const res = await LP.api('/api/hijack/session-policy');
+      const p = res?.data || {};
+      document.getElementById('hjBindSubnet').checked = !!p.bindIpSubnet;
+      document.getElementById('hjBindUa').checked = !!p.bindUserAgent;
+      document.getElementById('hjStepUp').checked = !!p.stepUpDestructiveActions;
+      document.getElementById('hjTravel').checked = !!p.impossibleTravelAlert;
+      document.getElementById('hjMaxSess').value = p.maxConcurrentSessions ?? 5;
+    } catch (_) {}
+  },
+
+  async saveSessionPolicy() {
+    try {
+      await LP.api('/api/hijack/session-policy', 'POST', {
+        bindIpSubnet: document.getElementById('hjBindSubnet').checked,
+        bindUserAgent: document.getElementById('hjBindUa').checked,
+        stepUpDestructiveActions: document.getElementById('hjStepUp').checked,
+        impossibleTravelAlert: document.getElementById('hjTravel').checked,
+        maxConcurrentSessions: parseInt(document.getElementById('hjMaxSess').value, 10) || 5,
+      });
+      LP.success('Session anti-hijacking policy saved.');
+    } catch (err) {
+      LP.error('Save policy failed: ' + (err.message || err));
+    }
+  },
+
+  async revokeAllSessions() {
+    if (!(await LP.confirm('Revoke ALL active sessions across all users? Everyone will have to log in again.', 'Revoke All Sessions'))) return;
+    try {
+      const res = await LP.api('/api/hijack/sessions/revoke-all', 'POST', {});
+      LP.success(`Revoked ${res?.data?.revoked ?? 0} active session(s).`);
+    } catch (err) {
+      LP.error('Revoke failed: ' + (err.message || err));
+    }
+  },
+};
+
+window.SecurityCenter = SecurityCenter;
+document.addEventListener('DOMContentLoaded', () => {
+  SecurityCenter.refreshAll();
+});

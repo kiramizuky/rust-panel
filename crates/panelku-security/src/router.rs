@@ -9,11 +9,12 @@ use sqlx::SqlitePool;
 
 use panelku_core::{ProcessRunner, ResourceLocks, SecretVault};
 
-use crate::{agent, autoheal, cluster, fim, firewall, hardening, secops, updater, vulnerabilities, waf};
+use crate::{agent, autoheal, cluster, fim, firewall, gateway, hardening, hijack, ransomware, secops, updater, vulnerabilities, waf, xdr};
 
 #[derive(Clone)]
 pub struct SecurityCtx {
     pub db: SqlitePool,
+    pub app_secret: String,
     pub locks: Arc<ResourceLocks>,
     pub processes: ProcessRunner,
     pub vault: Arc<SecretVault>,
@@ -168,4 +169,75 @@ where
         .route("/api/updater/rollback", post(updater::rollback_update))
         .route("/api/updater/rebuild-native", post(updater::rebuild_native))
         .route("/api/updater/run", post(updater::run_update))
+        // V1: Unified XDR & Stateful SIEM
+        .route("/api/xdr/overview", get(xdr::xdr_overview))
+        .route("/api/xdr/events", get(xdr::list_events))
+        .route("/api/xdr/ingest", post(xdr::ingest_events))
+        .route("/api/xdr/collect", post(xdr::collect_host_logs))
+        .route("/api/xdr/alerts", get(xdr::list_alerts))
+        .route("/api/xdr/alerts/{id}/status", post(xdr::update_alert_status))
+        .route("/api/xdr/rules", get(xdr::list_rules))
+        .route("/api/xdr/mitre", get(xdr::mitre_matrix))
+        // V2: Anti-DDoS & Edge Security Gateway
+        .route("/api/gateway/status", get(gateway::gateway_status))
+        .route(
+            "/api/gateway/config",
+            get(gateway::get_gateway_config).post(gateway::update_gateway_config),
+        )
+        .route("/api/gateway/kernel-harden", post(gateway::kernel_harden))
+        .route("/api/gateway/nftables/sync", post(gateway::sync_nftables))
+        .route(
+            "/api/gateway/blocklist",
+            get(gateway::list_blocklist).post(gateway::add_blocklist_entry),
+        )
+        .route("/api/gateway/blocklist/{id}", delete(gateway::delete_blocklist_entry))
+        .route(
+            "/api/gateway/feeds",
+            get(gateway::list_feeds).post(gateway::add_feed),
+        )
+        .route("/api/gateway/feeds/{id}", delete(gateway::delete_feed))
+        .route("/api/gateway/feeds/{id}/toggle", post(gateway::toggle_feed))
+        .route("/api/gateway/feeds/sync", post(gateway::sync_feeds))
+        .route("/api/gateway/pow/verify", post(gateway::verify_pow_endpoint))
+        // V3: Anti-Ransomware & Real-Time EDR
+        .route("/api/edr/overview", get(ransomware::edr_overview))
+        .route(
+            "/api/edr/canaries",
+            get(ransomware::list_canaries).post(ransomware::arm_canary),
+        )
+        .route("/api/edr/canaries/check", post(ransomware::check_canaries_now))
+        .route("/api/edr/canaries/{id}", delete(ransomware::disarm_canary))
+        .route("/api/edr/entropy-scan", post(ransomware::run_entropy_scan))
+        .route("/api/edr/incidents", get(ransomware::list_incidents))
+        .route(
+            "/api/edr/incidents/{id}/resolve",
+            post(ransomware::resolve_incident),
+        )
+        .route("/api/edr/worm/lock", post(ransomware::worm_lock_endpoint))
+        // V4: Anti-Hijacking & Zero-Trust Access
+        .route("/api/hijack/overview", get(hijack::hijack_overview))
+        .route("/api/hijack/ssh-ca", get(hijack::ssh_ca_status))
+        .route("/api/hijack/ssh-ca/init", post(hijack::init_ssh_ca))
+        .route("/api/hijack/ssh-ca/sign", post(hijack::sign_ssh_cert))
+        .route(
+            "/api/hijack/ssh-ca/revoke/{id}",
+            post(hijack::revoke_ssh_cert),
+        )
+        .route("/api/hijack/egress", get(hijack::egress_scan))
+        .route("/api/hijack/egress/contain", post(hijack::contain_egress))
+        .route("/api/hijack/persistence", get(hijack::persistence_audit))
+        .route(
+            "/api/hijack/monitors",
+            get(hijack::list_monitors).post(hijack::add_monitor),
+        )
+        .route("/api/hijack/monitors/check", post(hijack::check_monitors_now))
+        .route("/api/hijack/monitors/{id}", delete(hijack::delete_monitor))
+        .route(
+            "/api/hijack/session-policy",
+            get(hijack::get_session_policy).post(hijack::save_session_policy),
+        )
+        .route(
+            "/api/hijack/sessions/revoke-all",
+            post(hijack::revoke_all_sessions),
+        )
 }

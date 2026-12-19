@@ -138,6 +138,7 @@ page_route!(page_power, "power/index.html", "Power Manager");
 page_route!(page_mail, "mail/index.html", "Mail Server");
 page_route!(page_cdn, "cdn/index.html", "CDN Manager");
 page_route!(page_iot, "iot/index.html", "IoT Manager");
+page_route!(page_security_center, "security-center/index.html", "Security Center v5");
 
 async fn page_plugin_view(
     State(ctx): State<UiCtx>,
@@ -259,4 +260,5 @@ where
         .route("/mail", get(page_mail))
         .route("/cdn", get(page_cdn))
         .route("/iot", get(page_iot))
+        .route("/security-center", get(page_security_center))
 }

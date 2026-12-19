@@ -13,7 +13,8 @@ use panelku_infra::{infra_router, InfraCtx};
 use panelku_ops::{ops_router, OpsCtx};
 use panelku_plugins::{plugins_router, PluginsCtx};
 use panelku_security::{
-    security_router, start_fim_watcher, waf_and_rate_limit, SecurityCtx, SecurityMiddlewareState,
+    security_router, start_edr_watcher, start_fim_watcher, waf_and_rate_limit, SecurityCtx,
+    SecurityMiddlewareState,
 };
 use panelku_ui::{init_socketio, ui_router, CspNonce, UiCtx};
 use panelku_core::response::ok;
@@ -97,6 +98,7 @@ impl FromRef<AppState> for SecurityCtx {
     fn from_ref(state: &AppState) -> Self {
         Self {
             db: state.db.clone(),
+            app_secret: state.config.app_secret.clone(),
             locks: state.locks.clone(),
             processes: state.processes.clone(),
             vault: state.vault.clone(),
@@ -210,8 +212,9 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let socketio_layer = init_socketio(state.processes.clone(), config.app_secret.clone());
-    let sec_mw_state = SecurityMiddlewareState::new(state.db.clone());
+    let sec_mw_state = SecurityMiddlewareState::new(state.db.clone(), config.app_secret.clone());
     start_fim_watcher(state.db.clone());
+    start_edr_watcher(state.db.clone());
     jobs::start_background_jobs(
         state.db.clone(),
         state.config.storage_dir.clone(),

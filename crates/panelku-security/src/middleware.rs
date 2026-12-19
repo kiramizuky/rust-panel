@@ -1,49 +1,70 @@
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::{
     extract::{ConnectInfo, Request, State},
-    http::StatusCode,
+    http::{header, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     Json,
 };
-use chrono::Utc;
+use chrono::{Duration as ChronoDuration, Utc};
 use dashmap::DashMap;
 use serde_json::json;
 use sqlx::SqlitePool;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+use crate::gateway::{
+    create_pow_challenge, load_gateway_config, render_pow_challenge_html, verify_clearance,
+    GatewayConfig,
+};
+use crate::xdr::is_private_or_loopback_ip;
+
 #[derive(Clone)]
 pub struct SecurityMiddlewareState {
     pub db: SqlitePool,
+    pub app_secret: String,
     pub rate_buckets: Arc<DashMap<String, (Instant, u32)>>,
+    pub subnet_buckets: Arc<DashMap<String, (Instant, u32)>>,
+    pub violation_counts: Arc<DashMap<String, (Instant, u32)>>,
     pub waf_cache: Arc<RwLock<(Instant, Vec<(String, String)>)>>,
+    pub gateway_cfg_cache: Arc<RwLock<(Instant, GatewayConfig)>>,
+    pub blocked_ip_cache: Arc<RwLock<(Instant, HashSet<String>)>>,
 }
 
 impl SecurityMiddlewareState {
-    pub fn new(db: SqlitePool) -> Self {
+    pub fn new(db: SqlitePool, app_secret: String) -> Self {
         let rate_buckets = Arc::new(DashMap::<String, (Instant, u32)>::new());
-        // M3: periodic eviction of expired rate-limit buckets
+        let subnet_buckets = Arc::new(DashMap::<String, (Instant, u32)>::new());
+        let violation_counts = Arc::new(DashMap::<String, (Instant, u32)>::new());
+
         let buckets_gc = Arc::clone(&rate_buckets);
+        let subnet_gc = Arc::clone(&subnet_buckets);
+        let viol_gc = Arc::clone(&violation_counts);
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(60));
             loop {
                 interval.tick().await;
                 let now = Instant::now();
                 buckets_gc.retain(|_, (ts, _)| now.duration_since(*ts) <= Duration::from_secs(60));
+                subnet_gc.retain(|_, (ts, _)| now.duration_since(*ts) <= Duration::from_secs(60));
+                viol_gc.retain(|_, (ts, _)| now.duration_since(*ts) <= Duration::from_secs(300));
             }
         });
 
+        let expired = Instant::now() - Duration::from_secs(60);
         Self {
             db,
+            app_secret,
             rate_buckets,
-            waf_cache: Arc::new(RwLock::new((
-                Instant::now() - Duration::from_secs(60),
-                Vec::new(),
-            ))),
+            subnet_buckets,
+            violation_counts,
+            waf_cache: Arc::new(RwLock::new((expired, Vec::new()))),
+            gateway_cfg_cache: Arc::new(RwLock::new((expired, GatewayConfig::default()))),
+            blocked_ip_cache: Arc::new(RwLock::new((expired, HashSet::new()))),
         }
     }
 }
@@ -63,8 +84,30 @@ fn is_static_asset(path: &str) -> bool {
         || path.starts_with("/js/")
         || path.starts_with("/images/")
         || path.starts_with("/img/")
+        || path.starts_with("/fonts/")
         || path == "/favicon.png"
         || path == "/socket.io/socket.io.js"
+}
+
+fn ipv4_subnet24(ip: &str) -> Option<String> {
+    let parts: Vec<&str> = ip.split('.').collect();
+    if parts.len() == 4 {
+        Some(format!("{}.{}.{}.0/24", parts[0], parts[1], parts[2]))
+    } else {
+        None
+    }
+}
+
+fn extract_cookie<'a>(req: &'a Request, name: &str) -> Option<&'a str> {
+    let hdr = req.headers().get(header::COOKIE)?.to_str().ok()?;
+    for pair in hdr.split(';') {
+        if let Some((k, v)) = pair.trim().split_once('=') {
+            if k.trim() == name {
+                return Some(v.trim());
+            }
+        }
+    }
+    None
 }
 
 // M1: Only trust proxy headers when the peer socket is loopback (reverse proxy)
@@ -100,16 +143,51 @@ async fn get_waf_block_rules(state: &SecurityMiddlewareState) -> Vec<(String, St
             return guard.1.clone();
         }
     }
-
     let fresh: Vec<(String, String)> =
         sqlx::query_as("SELECT type, value FROM waf_rules WHERE action = 'block'")
             .fetch_all(&state.db)
             .await
             .unwrap_or_default();
-
     let mut guard = state.waf_cache.write().await;
     *guard = (Instant::now(), fresh.clone());
     fresh
+}
+
+async fn get_gateway_cfg_cached(state: &SecurityMiddlewareState) -> GatewayConfig {
+    {
+        let guard = state.gateway_cfg_cache.read().await;
+        if guard.0.elapsed() < Duration::from_secs(5) {
+            return guard.1.clone();
+        }
+    }
+    let fresh = load_gateway_config(&state.db).await;
+    let mut guard = state.gateway_cfg_cache.write().await;
+    *guard = (Instant::now(), fresh.clone());
+    fresh
+}
+
+async fn is_ip_gateway_blocked(state: &SecurityMiddlewareState, ip: &str) -> bool {
+    {
+        let guard = state.blocked_ip_cache.read().await;
+        if guard.0.elapsed() < Duration::from_secs(10) {
+            return guard.1.contains(ip);
+        }
+    }
+    let now = Utc::now().to_rfc3339();
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT ip FROM gateway_blocked_ips
+         WHERE ip != '' AND (expires_at IS NULL OR expires_at = '' OR expires_at >= ?1)
+         LIMIT 5000",
+    )
+    .bind(&now)
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default();
+    let set: HashSet<String> = rows.into_iter().map(|(ip,)| ip).collect();
+    let hit = set.contains(ip);
+    let mut guard = state.blocked_ip_cache.write().await;
+    *guard = (Instant::now(), set);
+    hit
 }
 
 fn check_rate_limit(
@@ -135,12 +213,46 @@ fn check_rate_limit(
         )
             .into_response();
         resp.headers_mut().insert(
-            axum::http::header::RETRY_AFTER,
+            header::RETRY_AFTER,
             axum::http::HeaderValue::from_static("60"),
         );
         return Some(resp);
     }
     None
+}
+
+async fn record_429_violation(state: &SecurityMiddlewareState, ip: &str, threshold: u32) {
+    if is_private_or_loopback_ip(ip) {
+        return;
+    }
+    let count = {
+        let now = Instant::now();
+        let mut entry = state.violation_counts.entry(ip.to_string()).or_insert((now, 0));
+        if now.duration_since(entry.0) > Duration::from_secs(300) {
+            *entry = (now, 1);
+        } else {
+            entry.1 += 1;
+        }
+        entry.1
+    };
+    if count >= threshold {
+        let now = Utc::now();
+        let exp = (now + ChronoDuration::hours(24)).to_rfc3339();
+        let now_s = now.to_rfc3339();
+        let _ = sqlx::query(
+            "INSERT INTO gateway_blocked_ips (id, ip, cidr, source, reason, expires_at, synced_nft, created_at)
+             VALUES (?1, ?2, '', 'auto:ddos_429', 'Auto-banned after repeated HTTP 429 rate-limit violations', ?3, 0, ?4)
+             ON CONFLICT(ip, cidr) DO UPDATE SET expires_at = excluded.expires_at, synced_nft = 0",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(ip)
+        .bind(&exp)
+        .bind(&now_s)
+        .execute(&state.db)
+        .await;
+        let mut guard = state.blocked_ip_cache.write().await;
+        guard.1.insert(ip.to_string());
+    }
 }
 
 pub async fn waf_and_rate_limit(
@@ -150,25 +262,48 @@ pub async fn waf_and_rate_limit(
 ) -> Response {
     let path = req.uri().path().to_string();
 
-    // M2: Skip WAF/DB overhead for static assets
-    if is_static_asset(&path) {
+    if is_static_asset(&path)
+        || path == "/health"
+        || path == "/api/health"
+        || path == "/api/gateway/pow/verify"
+    {
         return next.run(req).await;
     }
 
     let ip = extract_client_ip(&req);
     let ua = req
         .headers()
-        .get(axum::http::header::USER_AGENT)
+        .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
 
-    // 1. Adaptive sliding-window rate limit per IP
+    // 0. Fast O(1) Gateway blocklist check
+    if !is_private_or_loopback_ip(&ip) && is_ip_gateway_blocked(&state, &ip).await {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "success": false,
+                "message": "Blocked by PanelKu Edge Security Gateway",
+                "timestamp": Utc::now().to_rfc3339(),
+            })),
+        )
+            .into_response();
+    }
+
+    let gw_cfg = get_gateway_cfg_cached(&state).await;
+
+    // 1. Adaptive sliding-window rate limit per IP & per /24 subnet
     if matches!(
         path.as_str(),
         "/api/auth/login" | "/api/auth/2fa/verify" | "/api/auth/ldap/login"
     ) {
-        if let Some(resp) = check_rate_limit(&state.rate_buckets, format!("auth:{ip}"), 15) {
+        if let Some(resp) = check_rate_limit(
+            &state.rate_buckets,
+            format!("auth:{ip}"),
+            gw_cfg.auth_rate_limit_per_min,
+        ) {
+            record_429_violation(&state, &ip, gw_cfg.auto_ban_429_threshold).await;
             return resp;
         }
     } else if path.starts_with("/api/agent/") {
@@ -176,12 +311,43 @@ pub async fn waf_and_rate_limit(
             return resp;
         }
     } else if path.starts_with("/api/") {
-        if let Some(resp) = check_rate_limit(&state.rate_buckets, ip.clone(), 300) {
+        if let Some(resp) = check_rate_limit(
+            &state.rate_buckets,
+            ip.clone(),
+            gw_cfg.api_rate_limit_per_min,
+        ) {
+            record_429_violation(&state, &ip, gw_cfg.auto_ban_429_threshold).await;
             return resp;
+        }
+        if !is_private_or_loopback_ip(&ip) {
+            if let Some(subnet) = ipv4_subnet24(&ip) {
+                if let Some(resp) = check_rate_limit(
+                    &state.subnet_buckets,
+                    subnet,
+                    gw_cfg.subnet_rate_limit_per_min,
+                ) {
+                    record_429_violation(&state, &ip, gw_cfg.auto_ban_429_threshold).await;
+                    return resp;
+                }
+            }
         }
     }
 
-    // 2. Honeypot trap & auto-ban
+    // 2. Under-Attack Mode SHA-256 Proof-of-Work challenge for browser routes
+    if gw_cfg.under_attack_mode
+        && !path.starts_with("/api/")
+        && !matches!(path.as_str(), "/" | "/login/2fa" | "/metrics")
+    {
+        let valid_clr = extract_cookie(&req, "pk_clearance")
+            .map(|c| verify_clearance(&state.app_secret, &ip, c))
+            .unwrap_or(false);
+        if !valid_clr {
+            let challenge = create_pow_challenge(&state.app_secret);
+            return render_pow_challenge_html(&challenge, gw_cfg.pow_difficulty);
+        }
+    }
+
+    // 3. Honeypot trap & auto-ban
     let lower_path = path.to_lowercase();
     if HONEYPOT_PATHS.iter().any(|hp| lower_path.starts_with(hp)) {
         let now = Utc::now().to_rfc3339();
@@ -209,7 +375,6 @@ pub async fn waf_and_rate_limit(
         .execute(&state.db)
         .await;
 
-        // Invalidate WAF cache immediately
         let mut guard = state.waf_cache.write().await;
         guard.0 = Instant::now() - Duration::from_secs(60);
 
@@ -220,7 +385,7 @@ pub async fn waf_and_rate_limit(
             .into_response();
     }
 
-    // 3. Cached WAF block rules check
+    // 4. Cached WAF block rules check
     let rules = get_waf_block_rules(&state).await;
     for (rtype, rval) in rules {
         let blocked = match rtype.as_str() {

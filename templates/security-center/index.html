@@ -1,0 +1,355 @@
+{% extends "layout.html" %}
+{% block body %}
+<div class="lp-hero-header">
+  <div class="lp-hero-title-wrap">
+    <div class="lp-hero-icon"><i class="bi bi-shield-fill-check text-danger"></i></div>
+    <div>
+      <h1 class="lp-page-title">Security Center <span class="badge bg-danger ms-1" style="font-size:10px; vertical-align:middle;">v5 XDR</span></h1>
+      <p class="lp-page-subtitle">Unified Wazuh-class SIEM/XDR Correlation, MITRE ATT&amp;CK Matrix &amp; Anti-DDoS Edge Gateway</p>
+    </div>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <span id="scThreatBadge" class="badge bg-success d-inline-flex align-items-center px-3 py-2" style="font-size:12px;">NORMAL</span>
+    <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.collectLogs"><i class="bi bi-radar me-1"></i> Collect Host Logs</button>
+    <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.refreshAll"><i class="bi bi-arrow-clockwise"></i></button>
+  </div>
+</div>
+
+<!-- KPI Summary Strip -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-3">
+    <div class="lp-glass-card p-3">
+      <div class="small text-muted">Open XDR Alerts</div>
+      <div class="fs-4 fw-bold text-warning" id="kpiOpenAlerts">0</div>
+      <div class="small text-muted"><span id="kpiCriticalAlerts">0</span> critical</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="lp-glass-card p-3">
+      <div class="small text-muted">Correlated SIEM Events</div>
+      <div class="fs-4 fw-bold text-info" id="kpiTotalEvents">0</div>
+      <div class="small text-muted"><span id="kpiRulesLoaded">0</span> rules active</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="lp-glass-card p-3">
+      <div class="small text-muted">Gateway Blocked IPs</div>
+      <div class="fs-4 fw-bold text-danger" id="kpiBlockedIps">0</div>
+      <div class="small text-muted"><span id="kpiAutoBans">0</span> XDR auto-bans</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="lp-glass-card p-3">
+      <div class="small text-muted">Edge Shield Status</div>
+      <div class="fs-5 fw-bold" id="kpiShieldMode">Standard</div>
+      <div class="small text-muted" id="kpiNftStatus">nftables: checking...</div>
+    </div>
+  </div>
+</div>
+
+<!-- Navigation Tabs -->
+<div class="d-flex gap-2 flex-wrap mb-3">
+  <button class="btn-lp btn-lp-primary sc-tab-btn" data-tab="alerts" data-lp-click="SecurityCenter.switchTab" data-lp-arg="alerts"><i class="bi bi-exclamation-diamond me-1"></i> XDR Alerts</button>
+  <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="mitre" data-lp-click="SecurityCenter.switchTab" data-lp-arg="mitre"><i class="bi bi-grid-3x3-gap me-1"></i> MITRE &amp; SIEM Events</button>
+  <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="gateway" data-lp-click="SecurityCenter.switchTab" data-lp-arg="gateway"><i class="bi bi-shield-shaded me-1"></i> Anti-DDoS Gateway</button>
+  <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="feeds" data-lp-click="SecurityCenter.switchTab" data-lp-arg="feeds"><i class="bi bi-globe2 me-1"></i> Threat Intel Feeds</button>
+  <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="edr" data-lp-click="SecurityCenter.switchTab" data-lp-arg="edr"><i class="bi bi-bug-fill me-1"></i> Anti-Ransomware EDR</button>
+  <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="hijack" data-lp-click="SecurityCenter.switchTab" data-lp-arg="hijack"><i class="bi bi-key-fill me-1"></i> Anti-Hijacking &amp; Zero-Trust</button>
+</div>
+
+<!-- Tab 1: XDR Alerts -->
+<div id="scTab-alerts" class="sc-tab-pane">
+  <div class="lp-glass-card p-4">
+    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+      <h5 class="m-0 fw-bold"><i class="bi bi-exclamation-triangle text-warning me-2"></i>Correlated Security Alerts</h5>
+      <div class="d-flex gap-2">
+        <select id="scAlertStatusFilter" class="lp-input" style="width:auto; height:34px; font-size:12px;">
+          <option value="">All Status</option>
+          <option value="open">Open</option>
+          <option value="investigating">Investigating</option>
+          <option value="contained">Contained</option>
+          <option value="resolved">Resolved</option>
+          <option value="false_positive">False Positive</option>
+        </select>
+        <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.loadAlerts" style="height:34px; font-size:12px;">Filter</button>
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-dark table-borderless align-middle m-0" style="background:transparent; --bs-table-bg:transparent;">
+        <thead>
+          <tr style="border-bottom:1px solid rgba(255,255,255,0.08); font-size:11px; color:var(--text-muted); text-transform:uppercase;">
+            <th>Rule / Severity</th>
+            <th>Alert</th>
+            <th>MITRE</th>
+            <th>Source IP</th>
+            <th>Events</th>
+            <th>Response</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="scAlertsBody">
+          <tr><td colspan="7" class="text-center text-muted py-4">Loading alerts...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Tab 2: MITRE & SIEM Events -->
+<div id="scTab-mitre" class="sc-tab-pane" style="display:none;">
+  <div class="row g-3 mb-3">
+    <div class="col-12 col-lg-5">
+      <div class="lp-glass-card p-4 h-100">
+        <h5 class="fw-bold mb-3"><i class="bi bi-grid-3x3-gap text-danger me-2"></i>MITRE ATT&amp;CK Matrix</h5>
+        <div class="table-responsive">
+          <table class="table table-dark table-borderless table-sm m-0" style="background:transparent; --bs-table-bg:transparent;">
+            <thead><tr class="text-muted small"><th>Tactic</th><th>Technique</th><th class="text-end">Events</th><th class="text-end">Alerts</th></tr></thead>
+            <tbody id="scMitreBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-lg-7">
+      <div class="lp-glass-card p-4 h-100">
+        <h5 class="fw-bold mb-3"><i class="bi bi-list-check text-info me-2"></i>Correlation Ruleset</h5>
+        <div class="table-responsive">
+          <table class="table table-dark table-borderless table-sm m-0" style="background:transparent; --bs-table-bg:transparent;">
+            <thead><tr class="text-muted small"><th>ID</th><th>Rule</th><th>Threshold</th><th>MITRE</th><th>Auto-Ban</th></tr></thead>
+            <tbody id="scRulesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="lp-glass-card p-4">
+    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+      <h5 class="m-0 fw-bold"><i class="bi bi-terminal text-info me-2"></i>SIEM Event Explorer</h5>
+      <div class="d-flex gap-2">
+        <input type="text" id="scEventSearch" class="lp-input" placeholder="Search IP, summary, raw log..." style="height:34px; width:240px; font-size:12px;">
+        <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.loadEvents" style="height:34px; font-size:12px;">Search</button>
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-dark table-borderless table-sm m-0" style="background:transparent; --bs-table-bg:transparent;">
+        <thead><tr class="text-muted small"><th>Time</th><th>Source</th><th>Lvl</th><th>MITRE</th><th>IP</th><th>Summary</th></tr></thead>
+        <tbody id="scEventsBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Tab 3: Anti-DDoS Gateway -->
+<div id="scTab-gateway" class="sc-tab-pane" style="display:none;">
+  <div class="row g-3">
+    <div class="col-12 col-lg-6">
+      <div class="lp-glass-card p-4">
+        <h5 class="fw-bold mb-3"><i class="bi bi-sliders text-info me-2"></i>Edge Shield &amp; Rate Limits</h5>
+        <div class="form-check form-switch mb-3">
+          <input class="form-check-input" type="checkbox" id="gwUnderAttack">
+          <label class="form-check-label fw-semibold text-warning" for="gwUnderAttack">Under-Attack Mode (SHA-256 PoW Challenge)</label>
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-6"><label class="lp-label small">API Limit / min</label><input type="number" id="gwApiLimit" class="lp-input" value="300"></div>
+          <div class="col-6"><label class="lp-label small">Auth Limit / min</label><input type="number" id="gwAuthLimit" class="lp-input" value="15"></div>
+          <div class="col-6"><label class="lp-label small">/24 Subnet Limit / min</label><input type="number" id="gwSubnetLimit" class="lp-input" value="600"></div>
+          <div class="col-6"><label class="lp-label small">Auto-Ban 429 Threshold</label><input type="number" id="gwAutoBan" class="lp-input" value="20"></div>
+          <div class="col-6"><label class="lp-label small">PoW Difficulty (2-6)</label><input type="number" id="gwPowDiff" class="lp-input" min="2" max="6" value="4"></div>
+          <div class="col-6"><label class="lp-label small">Auto Under-Attack RPS</label><input type="number" id="gwAutoRps" class="lp-input" value="120"></div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+          <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.saveGatewayConfig"><i class="bi bi-save me-1"></i> Save Config</button>
+          <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.hardenKernel"><i class="bi bi-cpu me-1"></i> Apply Sysctl Anti-DDoS</button>
+          <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.syncNftables"><i class="bi bi-arrow-repeat me-1"></i> Sync nftables</button>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-lg-6">
+      <div class="lp-glass-card p-4">
+        <h5 class="fw-bold mb-3"><i class="bi bi-slash-circle text-danger me-2"></i>Gateway Blocklist (IP / CIDR)</h5>
+        <div class="d-flex gap-2 mb-3">
+          <input type="text" id="gwBlockTarget" class="lp-input" placeholder="e.g. 203.0.113.5 or 198.51.100.0/24">
+          <input type="text" id="gwBlockReason" class="lp-input" placeholder="Reason">
+          <button class="btn-lp btn-lp-danger" data-lp-click="SecurityCenter.addBlockEntry">Block</button>
+        </div>
+        <div class="table-responsive" style="max-height:300px; overflow-y:auto;">
+          <table class="table table-dark table-borderless table-sm m-0" style="background:transparent; --bs-table-bg:transparent;">
+            <thead><tr class="text-muted small"><th>Target</th><th>Source</th><th>nft</th><th></th></tr></thead>
+            <tbody id="scBlocklistBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Tab 4: Threat Intel Feeds -->
+<div id="scTab-feeds" class="sc-tab-pane" style="display:none;">
+  <div class="lp-glass-card p-4">
+    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+      <h5 class="m-0 fw-bold"><i class="bi bi-globe2 text-info me-2"></i>Threat Intelligence Blocklist Feeds</h5>
+      <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.syncFeeds"><i class="bi bi-cloud-download me-1"></i> Sync Enabled Feeds</button>
+    </div>
+    <div class="row g-2 mb-3">
+      <div class="col-12 col-md-4"><input type="text" id="feedName" class="lp-input" placeholder="Feed Name (e.g. Custom Drop List)"></div>
+      <div class="col-12 col-md-6"><input type="text" id="feedUrl" class="lp-input" placeholder="https://example.com/blocklist.txt"></div>
+      <div class="col-12 col-md-2"><button class="btn-lp btn-lp-ghost w-100" data-lp-click="SecurityCenter.addFeed"><i class="bi bi-plus-lg me-1"></i> Add</button></div>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-dark table-borderless align-middle m-0" style="background:transparent; --bs-table-bg:transparent;">
+        <thead><tr class="text-muted small"><th>Name</th><th>URL</th><th>Entries</th><th>Last Sync</th><th>Enabled</th><th></th></tr></thead>
+        <tbody id="scFeedsBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Tab 5: Anti-Ransomware EDR -->
+<div id="scTab-edr" class="sc-tab-pane" style="display:none;">
+  <div class="row g-3 mb-3">
+    <div class="col-12 col-lg-7">
+      <div class="lp-glass-card p-4 h-100">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+          <h5 class="m-0 fw-bold"><i class="bi bi-shield-exclamation text-warning me-2"></i>Ransomware Canary Traps</h5>
+          <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.checkCanaries" style="font-size:12px;"><i class="bi bi-check2-shield me-1"></i> Check Now</button>
+        </div>
+        <div class="d-flex gap-2 mb-2 flex-wrap">
+          <input type="text" id="edrCanaryDir" class="lp-input flex-grow-1" placeholder="/var/www or /home">
+          <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.armCanary"><i class="bi bi-plus-circle me-1"></i> Arm Canary</button>
+        </div>
+        <div class="form-check form-switch mb-3">
+          <input class="form-check-input" type="checkbox" id="edrCanaryAutoKill" checked>
+          <label class="form-check-label small text-muted" for="edrCanaryAutoKill">Auto-Kill offending PID (SIGKILL) when triggered</label>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-dark table-borderless table-sm m-0" style="background:transparent; --bs-table-bg:transparent;">
+            <thead><tr class="text-muted small"><th>Canary File</th><th>Status</th><th>Auto-Kill</th><th></th></tr></thead>
+            <tbody id="scCanariesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-lg-5">
+      <div class="lp-glass-card p-4 mb-3">
+        <h5 class="fw-bold mb-3"><i class="bi bi-activity text-info me-2"></i>Entropy &amp; Velocity Scanner</h5>
+        <div class="d-flex gap-2 mb-2">
+          <input type="text" id="edrScanDir" class="lp-input" placeholder="/var/www">
+          <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.runEntropyScan">Scan</button>
+        </div>
+        <div id="edrScanResult" class="small text-muted">Checks Shannon entropy &ge; 7.5 &amp; ransomware extensions.</div>
+      </div>
+      <div class="lp-glass-card p-4">
+        <h5 class="fw-bold mb-3"><i class="bi bi-lock-fill text-success me-2"></i>Immutable WORM Backup Lock</h5>
+        <div class="d-flex gap-2 flex-wrap">
+          <input type="text" id="edrWormPath" class="lp-input flex-grow-1" placeholder="/var/backups/archive.tar.gz">
+          <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.wormLock" data-lp-arg="lock">Lock</button>
+          <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.wormLock" data-lp-arg="unlock">Unlock</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="lp-glass-card p-4">
+    <h5 class="fw-bold mb-3"><i class="bi bi-journal-medical text-danger me-2"></i>EDR Incidents</h5>
+    <div class="table-responsive">
+      <table class="table table-dark table-borderless table-sm m-0" style="background:transparent; --bs-table-bg:transparent;">
+        <thead><tr class="text-muted small"><th>Type / Sev</th><th>Target</th><th>PID</th><th>Action</th><th>Status</th></tr></thead>
+        <tbody id="scEdrIncidentsBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Tab 6: Anti-Hijacking & Zero-Trust -->
+<div id="scTab-hijack" class="sc-tab-pane" style="display:none;">
+  <div class="row g-3 mb-3">
+    <div class="col-12 col-lg-6">
+      <div class="lp-glass-card p-4 h-100">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h5 class="m-0 fw-bold"><i class="bi bi-key-fill text-warning me-2"></i>Ephemeral SSH CA</h5>
+          <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.initSshCa" style="font-size:12px;">Init CA</button>
+        </div>
+        <div id="hjCaPubWrap" class="small text-muted mb-3">CA status loading...</div>
+        <div class="row g-2 mb-2">
+          <div class="col-8"><input type="text" id="hjSshPrincipal" class="lp-input" placeholder="Principal (e.g. ubuntu)"></div>
+          <div class="col-4"><input type="number" id="hjSshTtl" class="lp-input" min="1" max="24" value="2" title="TTL Hours"></div>
+        </div>
+        <textarea id="hjSshPubKey" class="lp-input font-mono mb-2" rows="2" placeholder="ssh-ed25519 AAAA..."></textarea>
+        <button class="btn-lp btn-lp-primary w-100 mb-3" data-lp-click="SecurityCenter.signSshCert">Sign Ephemeral Cert</button>
+        <div id="hjSignedCertOut" class="small font-monospace text-info mb-2" style="word-break:break-all; max-height:90px; overflow-y:auto;"></div>
+        <div class="table-responsive" style="max-height:180px; overflow-y:auto;">
+          <table class="table table-dark table-borderless table-sm m-0" style="background:transparent; --bs-table-bg:transparent;">
+            <thead><tr class="text-muted small"><th>Principal</th><th>Expires</th><th>Status</th><th></th></tr></thead>
+            <tbody id="scSshCertsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-lg-6">
+      <div class="lp-glass-card p-4 mb-3">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h5 class="m-0 fw-bold"><i class="bi bi-broadcast-pin text-danger me-2"></i>C2 &amp; Reverse-Shell Egress</h5>
+          <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.loadEgress" style="font-size:12px;">Scan</button>
+        </div>
+        <div class="table-responsive" style="max-height:190px; overflow-y:auto;">
+          <table class="table table-dark table-borderless table-sm m-0" style="background:transparent; --bs-table-bg:transparent;">
+            <thead><tr class="text-muted small"><th>Process / PID</th><th>Remote</th><th>Risk</th><th></th></tr></thead>
+            <tbody id="scEgressBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="lp-glass-card p-4">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h5 class="m-0 fw-bold"><i class="bi bi-person-lock text-info me-2"></i>Session Protection</h5>
+          <button class="btn-lp btn-lp-danger" data-lp-click="SecurityCenter.revokeAllSessions" style="font-size:11px;">Revoke All Sessions</button>
+        </div>
+        <div class="row g-2 small mb-2">
+          <div class="col-6"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="hjBindSubnet"><label class="form-check-label" for="hjBindSubnet">Bind IP Subnet</label></div></div>
+          <div class="col-6"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="hjBindUa"><label class="form-check-label" for="hjBindUa">Bind User-Agent</label></div></div>
+          <div class="col-6"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="hjStepUp"><label class="form-check-label" for="hjStepUp">Step-Up Auth</label></div></div>
+          <div class="col-6"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="hjTravel"><label class="form-check-label" for="hjTravel">Impossible Travel</label></div></div>
+        </div>
+        <div class="d-flex gap-2 align-items-center">
+          <label class="small text-muted mb-0">Max Sessions:</label>
+          <input type="number" id="hjMaxSess" class="lp-input" style="width:80px; height:32px;" min="1" max="50" value="5">
+          <button class="btn-lp btn-lp-primary ms-auto" data-lp-click="SecurityCenter.saveSessionPolicy" style="font-size:12px;">Save Policy</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="row g-3">
+    <div class="col-12 col-lg-7">
+      <div class="lp-glass-card p-4 h-100">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+          <h5 class="m-0 fw-bold"><i class="bi bi-radar text-info me-2"></i>DNS, CT Log &amp; ARP Monitors</h5>
+          <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.checkMonitors" style="font-size:12px;">Check All</button>
+        </div>
+        <div class="d-flex gap-2 mb-3 flex-wrap">
+          <select id="hjMonKind" class="lp-input" style="width:auto; height:34px; font-size:12px;">
+            <option value="dns_domain">DNS A Records</option>
+            <option value="ct_domain">CT Log (crt.sh)</option>
+            <option value="arp_gateway">LAN ARP Gateway</option>
+          </select>
+          <input type="text" id="hjMonTarget" class="lp-input flex-grow-1" placeholder="example.com (ignored for ARP)" style="height:34px; font-size:12px;">
+          <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.addMonitor" style="height:34px; font-size:12px;">Add</button>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-dark table-borderless table-sm m-0" style="background:transparent; --bs-table-bg:transparent;">
+            <thead><tr class="text-muted small"><th>Kind</th><th>Target</th><th>Status</th><th></th></tr></thead>
+            <tbody id="scMonitorsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-lg-5">
+      <div class="lp-glass-card p-4 h-100">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h5 class="m-0 fw-bold"><i class="bi bi-shield-lock text-warning me-2"></i>Persistence Hijack Audit</h5>
+          <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.loadPersistence" style="font-size:12px;">Refresh</button>
+        </div>
+        <div id="scPersistenceOut" class="small text-muted">Loading host persistence audit...</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/js/security-center.js"></script>
+{% endblock %}

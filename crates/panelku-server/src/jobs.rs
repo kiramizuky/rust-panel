@@ -625,4 +625,34 @@ pub fn start_background_jobs(
             .await;
         }
     });
+
+    // 7. V1 Unified XDR Host Log Collector & Stateful Correlator (every 60s)
+    let db_xdr = db.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(60));
+        let mut xdr_cooldowns: HashMap<String, Instant> = HashMap::new();
+        loop {
+            interval.tick().await;
+            let (_ingested, alerts) = panelku_security::xdr::run_scheduled_xdr_sweep(&db_xdr).await;
+            for alert in alerts {
+                let sev = alert["severity"].as_str().unwrap_or("");
+                if sev == "critical" || sev == "high" {
+                    let rule_id = alert["ruleId"].as_str().unwrap_or("XDR");
+                    let src_ip = alert["srcIp"].as_str().unwrap_or("host");
+                    let key = format!("xdr:{rule_id}:{src_ip}");
+                    if should_alert(&mut xdr_cooldowns, &key) {
+                        let title = alert["title"].as_str().unwrap_or("Security Alert");
+                        let tech = alert["mitreTechnique"].as_str().unwrap_or("-");
+                        dispatch_alerts(
+                            &db_xdr,
+                            &format!(
+                                "[PanelKu XDR {sev}] {rule_id} ({tech}): {title} | source={src_ip}"
+                            ),
+                        )
+                        .await;
+                    }
+                }
+            }
+        }
+    });
 }
