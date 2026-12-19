@@ -357,7 +357,7 @@ pub fn start_background_jobs(
     let db_ssl = db.clone();
     let db_dr = db.clone();
     let storage_dr = storage_dir.clone();
-    let db_bak = db;
+    let db_bak = db.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
         interval.tick().await;
