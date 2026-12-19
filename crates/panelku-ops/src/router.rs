@@ -87,6 +87,8 @@ where
         .route("/api/monitor/history", get(monitor::get_history))
         .route("/api/monitor/processes", get(monitor::get_processes))
         .route("/api/monitor/processes/{pid}/kill", post(monitor::kill_process))
+        .route("/api/monitor/cleanup/preview", get(monitor::cleanup_preview))
+        .route("/api/monitor/cleanup/run", post(monitor::run_cleanup))
         // System Services
         .route("/api/system/services", get(system::get_services_status).post(system::manage_service))
         .route("/api/system/services/status", get(system::get_services_status))

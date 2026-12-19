@@ -198,6 +198,25 @@ pub async fn pkg_clean_cmd() -> String {
     }
 }
 
+pub async fn clean_pkg_cache() -> CommandOutput {
+    match detect_pm().await {
+        PackageManager::Apt => run_safe_command("apt-get", &["clean"], 30_000).await,
+        PackageManager::Dnf => run_safe_command("dnf", &["clean", "all"], 30_000).await,
+        PackageManager::Yum => run_safe_command("yum", &["clean", "all"], 30_000).await,
+        PackageManager::Pacman => {
+            run_safe_command("pacman", &["-Sc", "--noconfirm"], 30_000).await
+        }
+        PackageManager::Apk => run_safe_command("apk", &["cache", "clean"], 30_000).await,
+        PackageManager::Zypper => run_safe_command("zypper", &["clean", "--all"], 30_000).await,
+        PackageManager::Unknown => CommandOutput {
+            ok: false,
+            stdout: String::new(),
+            stderr: "Package manager tidak dikenali".into(),
+            exit_code: 1,
+        },
+    }
+}
+
 pub async fn pkg_upgradable_count() -> usize {
     match detect_pm().await {
         PackageManager::Apt => {

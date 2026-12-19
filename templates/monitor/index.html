@@ -8,7 +8,13 @@
       <p class="lp-page-subtitle" style="color:var(--text-muted);margin:0;font-size:13px;">Real-time CPU, memory, load average &amp; process telemetry</p>
     </div>
   </div>
-  <div class="d-flex align-items-center gap-3">
+  <div class="d-flex align-items-center gap-2 flex-wrap">
+    <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-warning" data-lp-click="MonitorPage.openCleanerModal" title="Pembersihan RAM, Cache, Swap, Log &amp; Disk">
+      <i class="bi bi-stars me-1"></i> RAM &amp; Cleaner
+    </button>
+    <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="MonitorPage.openProcessesModal" data-lp-arg="mem" title="Kelola &amp; hentikan proses tidak terpakai">
+      <i class="bi bi-cpu me-1"></i> Processes
+    </button>
     <div class="d-flex align-items-center" style="background: rgba(16,185,129,0.1); padding: 6px 14px; border-radius: 20px; font-size: 12.5px; border: 1px solid rgba(16,185,129,0.3);">
       <span class="spinner-grow spinner-grow-sm text-success me-2" id="streamStatusBadge" role="status" style="width: 8px; height: 8px;"></span>
       <span id="streamStatusText" style="color: #34d399; font-weight: 600; letter-spacing: 0.04em;">LIVE</span>
@@ -126,37 +132,43 @@
 
 <!-- Processes Modal -->
 <div class="modal fade" id="processesModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-lg modal-dialog-centered">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
     <div class="modal-content lp-glass-card">
       <div class="modal-header">
-        <h5 class="modal-title" id="processesModalTitle"><i class="bi bi-cpu text-primary me-2"></i> System Processes</h5>
+        <h5 class="modal-title" id="processesModalTitle"><i class="bi bi-cpu text-primary me-2"></i> System Processes &amp; Smart Kill</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
-      <div class="modal-body" style="max-height: 500px; overflow-y: auto; padding: 20px;">
-        <div class="d-flex justify-content-between align-items-center mb-3">
-          <div class="d-flex gap-2 align-items-center">
-            <input type="text" id="processSearch" class="form-control form-control-sm" placeholder="Search processes..." data-lp-input="MonitorPage.filterProcesses" style="background-color: var(--glass-bg); border-color: var(--glass-border); color: var(--text-primary); width: 220px;">
-            <div class="form-check form-switch ms-2 mb-0">
+      <div class="modal-body" style="max-height: 540px; overflow-y: auto; padding: 20px;">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <div class="d-flex gap-2 align-items-center flex-wrap">
+            <input type="text" id="processSearch" class="form-control form-control-sm" placeholder="Cari nama / PID / command..." data-lp-input="MonitorPage.filterProcesses" style="background-color: var(--glass-bg); border-color: var(--glass-border); color: var(--text-primary); width: 220px;">
+            <div class="btn-group btn-group-sm" id="processFilterGroup">
+              <button type="button" class="btn btn-primary btn-sm" data-filter="all" data-lp-click="MonitorPage.setProcessFilter" data-lp-arg="all">Semua</button>
+              <button type="button" class="btn btn-outline-warning btn-sm" data-filter="unused" data-lp-click="MonitorPage.setProcessFilter" data-lp-arg="unused">Idle / Berat</button>
+              <button type="button" class="btn btn-outline-danger btn-sm" data-filter="zombie" data-lp-click="MonitorPage.setProcessFilter" data-lp-arg="zombie">Zombie</button>
+              <button type="button" class="btn btn-outline-secondary btn-sm" data-filter="protected" data-lp-click="MonitorPage.setProcessFilter" data-lp-arg="protected">Dilindungi</button>
+            </div>
+            <div class="form-check form-switch ms-1 mb-0">
               <input class="form-check-input" type="checkbox" id="memFormatToggle" data-lp-change="MonitorPage.toggleMemFormat">
-              <label class="form-check-label" for="memFormatToggle" style="font-size: 13px; color: var(--text-muted);">MB</label>
+              <label class="form-check-label" for="memFormatToggle" style="font-size: 12.5px; color: var(--text-muted);">MB</label>
             </div>
           </div>
           <div class="btn-group btn-group-sm">
-            <button class="btn btn-outline-light btn-sm" id="btnSortCpu" data-lp-click="MonitorPage.sortProcesses" data-lp-arg="cpu">Sort by CPU</button>
-            <button class="btn btn-outline-light btn-sm" id="btnSortMem" data-lp-click="MonitorPage.sortProcesses" data-lp-arg="mem">Sort by RAM</button>
+            <button type="button" class="btn btn-outline-light btn-sm" id="btnSortCpu" data-lp-click="MonitorPage.sortProcesses" data-lp-arg="cpu">Sort CPU</button>
+            <button type="button" class="btn btn-outline-light btn-sm" id="btnSortMem" data-lp-click="MonitorPage.sortProcesses" data-lp-arg="mem">Sort RAM</button>
           </div>
         </div>
         <div class="table-responsive">
-          <table class="table table-dark table-borderless" style="background:transparent; --bs-table-bg:transparent; margin:0; font-size: 13px;">
+          <table class="table table-dark table-borderless" style="background:transparent; --bs-table-bg:transparent; margin:0; font-size: 12.5px;">
             <thead>
               <tr style="border-bottom: 1px solid rgba(255,255,255,0.08); color: var(--text-muted); font-weight: 600;">
-                <th style="padding: 10px;">PID</th>
-                <th style="padding: 10px;">Name</th>
-                <th style="cursor:pointer; padding: 10px;" data-lp-click="MonitorPage.sortProcesses" data-lp-arg="cpu">CPU % <i class="bi bi-arrow-down-up ms-1" style="font-size: 10px;"></i></th>
-                <th style="cursor:pointer; padding: 10px;" data-lp-click="MonitorPage.sortProcesses" data-lp-arg="mem">RAM % <i class="bi bi-arrow-down-up ms-1" style="font-size: 10px;"></i></th>
-                <th style="padding: 10px;">User</th>
-                <th style="padding: 10px;">State</th>
-                <th style="padding: 10px; text-align: right;">Action</th>
+                <th style="padding: 8px;">PID</th>
+                <th style="padding: 8px;">Name &amp; Command</th>
+                <th style="padding: 8px;">Kategori</th>
+                <th style="cursor:pointer; padding: 8px;" data-lp-click="MonitorPage.sortProcesses" data-lp-arg="cpu">CPU % <i class="bi bi-arrow-down-up ms-1" style="font-size: 10px;"></i></th>
+                <th style="cursor:pointer; padding: 8px;" data-lp-click="MonitorPage.sortProcesses" data-lp-arg="mem">RAM <i class="bi bi-arrow-down-up ms-1" style="font-size: 10px;"></i></th>
+                <th style="padding: 8px;">User</th>
+                <th style="padding: 8px; text-align: right; min-width: 140px;">Action</th>
               </tr>
             </thead>
             <tbody id="processesTableBody">
@@ -166,6 +178,57 @@
             </tbody>
           </table>
         </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- RAM & System Cleaner Modal -->
+<div class="modal fade" id="cleanerModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content lp-glass-card">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-stars text-warning me-2"></i> Pembersihan RAM &amp; Sistem</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body" style="padding: 20px;">
+        <div class="row g-3 mb-3" id="cleanerSummaryCards">
+          <div class="col-6 col-md-3">
+            <div class="p-2 rounded text-center" style="background:rgba(255,255,255,0.04);border:1px solid var(--glass-border);">
+              <div class="text-muted" style="font-size:11px;">RAM Terpakai</div>
+              <div class="fw-bold text-info font-mono" id="clMemUsed">-</div>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="p-2 rounded text-center" style="background:rgba(255,255,255,0.04);border:1px solid var(--glass-border);">
+              <div class="text-muted" style="font-size:11px;">PageCache (Dapat Dilepas)</div>
+              <div class="fw-bold text-success font-mono" id="clMemCached">-</div>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="p-2 rounded text-center" style="background:rgba(255,255,255,0.04);border:1px solid var(--glass-border);">
+              <div class="text-muted" style="font-size:11px;">Swap Terpakai</div>
+              <div class="fw-bold text-warning font-mono" id="clSwapUsed">-</div>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="p-2 rounded text-center" style="background:rgba(255,255,255,0.04);border:1px solid var(--glass-border);">
+              <div class="text-muted" style="font-size:11px;">Zombie / Idle Berat</div>
+              <div class="fw-bold text-danger font-mono" id="clProcCounts">-</div>
+            </div>
+          </div>
+        </div>
+        <div class="alert alert-dark py-2 px-3 mb-3" style="font-size:12px;border:1px solid rgba(255,255,255,0.08);">
+          <i class="bi bi-info-circle text-info me-1"></i>
+          Setiap tindakan pembersihan akan menampilkan <strong>konfirmasi lengkap beserta penjelasan risiko dan dampaknya</strong> sebelum dijalankan.
+        </div>
+        <div id="cleanerActionsList">
+          <div class="text-center text-muted py-4">Memuat analisis sistem...</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm me-auto" data-lp-click="MonitorPage.loadCleanerPreview"><i class="bi bi-arrow-clockwise me-1"></i> Scan Ulang</button>
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Tutup</button>
       </div>
     </div>
   </div>

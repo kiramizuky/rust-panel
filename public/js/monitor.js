@@ -202,11 +202,28 @@ const MonitorPage = (() => {
   let processesList = [];
   let currentSortField = 'cpu';
   let processesModalInstance = null;
+  let cleanerModalInstance = null;
+  let cleanerActions = [];
   let searchTerm = '';
   let showMemMB = false;
+  let processFilter = 'all';
 
   function filterProcesses() {
     searchTerm = (document.getElementById('processSearch').value || '').toLowerCase();
+    renderProcessesTable();
+  }
+
+  function setProcessFilter(mode = 'all') {
+    processFilter = String(mode || 'all');
+    const grp = document.getElementById('processFilterGroup');
+    if (grp) {
+      grp.querySelectorAll('button[data-filter]').forEach((btn) => {
+        const f = btn.dataset.filter;
+        const active = f === processFilter;
+        const base = f === 'unused' ? 'warning' : f === 'zombie' ? 'danger' : f === 'protected' ? 'secondary' : 'primary';
+        btn.className = `btn btn-${active ? '' : 'outline-'}${base} btn-sm`;
+      });
+    }
     renderProcessesTable();
   }
 
@@ -215,14 +232,58 @@ const MonitorPage = (() => {
     renderProcessesTable();
   }
 
+  function _categoryBadge(cat) {
+    switch (cat) {
+      case 'critical':
+        return '<span class="badge bg-secondary" style="font-size:10px;"><i class="bi bi-shield-lock me-1"></i>Kritis</span>';
+      case 'zombie':
+        return '<span class="badge bg-danger" style="font-size:10px;">Zombie</span>';
+      case 'idle_heavy':
+        return '<span class="badge bg-warning text-dark" style="font-size:10px;">Idle / Berat</span>';
+      case 'service':
+        return '<span class="badge bg-info text-dark" style="font-size:10px;">Service</span>';
+      default:
+        return '<span class="badge bg-dark border border-secondary text-light" style="font-size:10px;">App</span>';
+    }
+  }
+
   async function killProcess(pid, signal = 'SIGTERM') {
-    if (!(await LP.confirm(`Are you sure you want to send ${signal} to process ${pid}?`, 'Terminate Process'))) return;
-    
+    const proc = processesList.find((p) => Number(p.pid) === Number(pid));
+    if (proc?.protected) {
+      LP.toast(`Proses kritis '${proc.name}' (PID ${pid}) dilindungi dan tidak dapat dihentikan.`, 'warning');
+      return;
+    }
+    const safeName = LP.escHtml(proc?.name || `PID ${pid}`);
+    const safeUser = LP.escHtml(proc?.user || '-');
+    const safeCmd = LP.escHtml(proc?.cmd || '-');
+    const memMb = proc?.memRss ? `${(proc.memRss / 1024).toFixed(1)} MB (${(proc.mem || 0).toFixed(1)}%)` : '-';
+    const cpuStr = proc ? `${(proc.cpu || 0).toFixed(1)}%` : '-';
+    const expl = LP.escHtml(proc?.explanation || 'Menghentikan proses ini akan menutup tugas yang sedang berjalan.');
+    const sigDesc = signal === 'SIGKILL'
+      ? '<strong class="text-danger">SIGKILL (-9) — Paksa Berhenti Seketika</strong>: Kernel langsung membunuh proses tanpa kesempatan menyimpan data/cache. Berisiko corrupt file jika proses sedang menulis.'
+      : '<strong class="text-warning">SIGTERM (-15) — Hentikan Secara Halus</strong>: Meminta proses berhenti dengan rapi agar sempat menyimpan data dan menutup koneksi.';
+
+    const html = `
+      <div style="text-align:left;font-size:12.5px;line-height:1.55;">
+        <div class="p-2 mb-2 rounded" style="background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);">
+          <div><strong>Proses:</strong> ${safeName} <code class="ms-1">PID ${Number(pid)}</code></div>
+          <div><strong>User:</strong> ${safeUser} &middot; <strong>CPU:</strong> ${cpuStr} &middot; <strong>RAM:</strong> ${memMb}</div>
+          <div class="text-muted text-break font-mono mt-1" style="font-size:11px;"><strong>Cmd:</strong> ${safeCmd}</div>
+        </div>
+        <div class="mb-2"><strong>Penjelasan &amp; Dampak:</strong><br><span class="text-light opacity-75">${expl}</span></div>
+        <div class="p-2 rounded" style="background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.28);font-size:11.5px;">
+          ${sigDesc}
+        </div>
+      </div>`;
+
+    const confirmed = await LP.confirm(html, signal === 'SIGKILL' ? `Force Kill Proses (PID ${pid})` : `Hentikan Proses (PID ${pid})`);
+    if (!confirmed) return;
+
     try {
       const res = await LP.post(`/monitor/processes/${pid}/kill`, { signal });
       if (res?.success) {
-        LP.toast(res.message || `Process ${pid} killed`, 'success');
-        setTimeout(fetchProcesses, 1000);
+        LP.toast(res.message || `Process ${pid} (${signal}) berhasil dijalankan`, 'success');
+        setTimeout(fetchProcesses, 800);
       } else {
         LP.toast(res?.message || 'Failed to kill process', 'error');
       }
@@ -267,12 +328,23 @@ const MonitorPage = (() => {
     }
 
     let filtered = processesList;
+    if (processFilter === 'unused') {
+      filtered = filtered.filter((p) => p.unusedCandidate || p.category === 'idle_heavy');
+    } else if (processFilter === 'zombie') {
+      filtered = filtered.filter((p) => p.category === 'zombie' || p.state === 'zombie');
+    } else if (processFilter === 'protected') {
+      filtered = filtered.filter((p) => p.protected);
+    }
     if (searchTerm) {
-      filtered = filtered.filter(p => p.name.toLowerCase().includes(searchTerm) || String(p.pid).includes(searchTerm));
+      filtered = filtered.filter((p) =>
+        (p.name || '').toLowerCase().includes(searchTerm)
+        || (p.cmd || '').toLowerCase().includes(searchTerm)
+        || String(p.pid).includes(searchTerm)
+      );
     }
 
     if (!filtered.length) {
-      tbody.innerHTML = `<tr><td colspan="7" class="text-center py-4 text-muted">No matching processes found</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="text-center py-4 text-muted">Tidak ada proses yang cocok dengan filter</td></tr>`;
       return;
     }
 
@@ -294,26 +366,33 @@ const MonitorPage = (() => {
       }
     }
 
-    tbody.innerHTML = sorted.map(p => {
+    tbody.innerHTML = sorted.map((p) => {
       let memDisplay = (p.mem || 0).toFixed(1) + '%';
       if (showMemMB && p.memRss) {
         memDisplay = (p.memRss / 1024).toFixed(1) + ' MB';
       }
+      const actionsHtml = p.protected
+        ? `<span class="text-muted" style="font-size:11px;" title="${LP.escHtml(p.explanation || '')}"><i class="bi bi-lock-fill me-1"></i>Dilindungi</span>`
+        : `<button type="button" class="btn btn-sm btn-outline-warning py-0 px-2 me-1 mon-kill-btn" data-pid="${Number(p.pid)}" data-sig="SIGTERM" style="font-size: 11px;" title="Hentikan halus (SIGTERM)"><i class="bi bi-stop-circle"></i> Stop</button>
+           <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 mon-kill-btn" data-pid="${Number(p.pid)}" data-sig="SIGKILL" style="font-size: 11px;" title="Paksa berhenti (SIGKILL)"><i class="bi bi-x-circle"></i> Kill</button>`;
       return `
       <tr style="border-bottom: 1px solid rgba(255,255,255,0.03); vertical-align: middle;">
-        <td style="font-family: monospace; font-weight: 600; color: var(--text-muted);">${p.pid}</td>
-        <td style="font-weight: 600; color: var(--text-primary); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; max-width: 180px;" title="${LP.escHtml(p.name)}">${LP.escHtml(p.name)}</td>
-        <td class="font-mono ${currentSortField === 'cpu' ? 'text-success font-weight-bold' : ''}">${(p.cpu || 0).toFixed(1)}%</td>
-        <td class="font-mono ${currentSortField === 'mem' ? 'text-info font-weight-bold' : ''}">${memDisplay}</td>
-        <td style="color: var(--text-muted);">${LP.escHtml(p.user || 'root')}</td>
-        <td><span class="badge bg-dark text-muted" style="font-size:10px;">${p.state || 'running'}</span></td>
-        <td class="text-end">
-          <button class="btn btn-sm btn-outline-danger py-0 px-2" style="font-size: 11px;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { MonitorPage.killProcess((p.pid))
-    })}" title="Kill Process"><i class="bi bi-x-circle"></i></button>
+        <td style="font-family: monospace; font-weight: 600; color: var(--text-muted);">${Number(p.pid)}</td>
+        <td style="max-width: 260px;" title="${LP.escHtml(p.cmd || p.name)}">
+          <div style="font-weight: 600; color: var(--text-primary); text-overflow: ellipsis; overflow: hidden; white-space: nowrap;">${LP.escHtml(p.name)}</div>
+          ${p.cmd ? `<div class="font-mono text-muted" style="font-size:10.5px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;">${LP.escHtml(p.cmd)}</div>` : ''}
         </td>
+        <td title="${LP.escHtml(p.explanation || '')}">${_categoryBadge(p.category)}</td>
+        <td class="font-mono ${currentSortField === 'cpu' ? 'text-success fw-bold' : ''}">${(p.cpu || 0).toFixed(1)}%</td>
+        <td class="font-mono ${currentSortField === 'mem' ? 'text-info fw-bold' : ''}">${memDisplay}</td>
+        <td style="color: var(--text-muted);">${LP.escHtml(p.user || 'root')}</td>
+        <td class="text-end" style="white-space:nowrap;">${actionsHtml}</td>
       </tr>
       `;
     }).join('');
+    tbody.querySelectorAll('.mon-kill-btn').forEach((btn) => {
+      btn.addEventListener('click', () => killProcess(Number(btn.dataset.pid), btn.dataset.sig || 'SIGTERM'));
+    });
   }
 
   function sortProcesses(field) {
@@ -467,7 +546,113 @@ const MonitorPage = (() => {
     startUpdates();
   }
 
-  return { init, openProcessesModal, sortProcesses, setRefreshInterval, filterProcesses, toggleMemFormat, killProcess };
+  async function openCleanerModal() {
+    const modalEl = document.getElementById('cleanerModal');
+    if (!modalEl) return;
+    if (!cleanerModalInstance) {
+      cleanerModalInstance = bootstrap.Modal.getOrCreateInstance(modalEl);
+    }
+    cleanerModalInstance.show();
+    await loadCleanerPreview();
+  }
+
+  async function loadCleanerPreview() {
+    const listEl = document.getElementById('cleanerActionsList');
+    if (listEl) listEl.innerHTML = '<div class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Menganalisis RAM, cache &amp; proses...</div>';
+    try {
+      const res = await LP.get('/monitor/cleanup/preview');
+      if (!res?.success || !res.data) {
+        if (listEl) listEl.innerHTML = `<div class="text-center text-danger py-4">${LP.escHtml(res?.message || 'Gagal memuat preview pembersihan')}</div>`;
+        return;
+      }
+      const m = res.data.memory || {};
+      const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+      setTxt('clMemUsed', `${LP.formatBytes(Number(m.used || 0))} / ${LP.formatBytes(Number(m.total || 0))}`);
+      setTxt('clMemCached', LP.formatBytes(Number(m.cached || 0)));
+      setTxt('clSwapUsed', `${LP.formatBytes(Number(m.swapUsed || 0))} / ${LP.formatBytes(Number(m.swapTotal || 0))}`);
+      setTxt('clProcCounts', `${Number(res.data.zombieCount || 0)} / ${Number(res.data.idleHeavyCount || 0)}`);
+
+      cleanerActions = Array.isArray(res.data.actions) ? res.data.actions : [];
+      if (listEl) {
+        listEl.innerHTML = cleanerActions.map((a) => {
+          const riskClass = a.risk === 'Aman' ? 'bg-success' : 'bg-warning text-dark';
+          const est = Number(a.reclaimableBytes || 0) > 0
+            ? `<span class="badge bg-info text-dark font-mono" style="font-size:10.5px;">Estimasi: ${LP.formatBytes(Number(a.reclaimableBytes))}</span>`
+            : '';
+          return `
+          <div class="p-3 mb-2 rounded d-flex flex-wrap justify-content-between align-items-center gap-2" style="background:rgba(255,255,255,0.03);border:1px solid var(--glass-border);">
+            <div style="flex:1;min-width:220px;">
+              <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
+                <strong class="text-white" style="font-size:13.5px;">${LP.escHtml(a.title || a.id)}</strong>
+                <span class="badge ${riskClass}" style="font-size:10px;">Risiko: ${LP.escHtml(a.risk || 'Sedang')}</span>
+                ${est}
+              </div>
+              <div class="text-muted" style="font-size:12px;">${LP.escHtml(a.description || '')}</div>
+            </div>
+            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm mon-clean-btn" data-action="${LP.escHtml(a.id || '')}">
+              <i class="bi bi-stars me-1"></i> Bersihkan
+            </button>
+          </div>`;
+        }).join('');
+        listEl.querySelectorAll('.mon-clean-btn').forEach((btn) => {
+          btn.addEventListener('click', () => runCleanupAction(btn.dataset.action));
+        });
+      }
+    } catch {
+      if (listEl) listEl.innerHTML = '<div class="text-center text-danger py-4">Gagal menghubungi API pembersihan sistem.</div>';
+    }
+  }
+
+  async function runCleanupAction(actionId) {
+    const act = cleanerActions.find((a) => a.id === actionId);
+    if (!act) return;
+    const estText = Number(act.reclaimableBytes || 0) > 0
+      ? `<div><strong>Estimasi ruang/RAM:</strong> ${LP.formatBytes(Number(act.reclaimableBytes))}</div>`
+      : '';
+    const html = `
+      <div style="text-align:left;font-size:12.5px;line-height:1.55;">
+        <div class="mb-2"><strong>Tindakan:</strong> ${LP.escHtml(act.title)}</div>
+        <div class="mb-2"><strong>Tingkat Risiko:</strong> <span class="badge ${act.risk === 'Aman' ? 'bg-success' : 'bg-warning text-dark'}">${LP.escHtml(act.risk)}</span></div>
+        ${estText}
+        <div class="p-2 mt-2 rounded" style="background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);">
+          <strong>Penjelasan &amp; Dampak:</strong><br>
+          <span class="text-light opacity-75">${LP.escHtml(act.confirmExplanation || act.description || '')}</span>
+        </div>
+      </div>`;
+    const confirmed = await LP.confirm(html, `Konfirmasi: ${act.title}`);
+    if (!confirmed) return;
+
+    LP.toast(`Menjalankan ${act.title}...`, 'info');
+    try {
+      const res = await LP.post('/monitor/cleanup/run', { action: actionId });
+      if (res?.success) {
+        const freed = Number(res.data?.freedBytes || 0);
+        const msg = freed > 0
+          ? `${act.title} selesai! RAM tersedia bertambah ${LP.formatBytes(freed)}.`
+          : (res.data?.output || res.message || `${act.title} selesai.`);
+        LP.toast(msg, 'success');
+        await loadCleanerPreview();
+      } else {
+        LP.toast(res?.message || `Gagal menjalankan ${act.title}`, 'error');
+      }
+    } catch {
+      LP.toast(`Error menjalankan ${act.title}`, 'error');
+    }
+  }
+
+  return {
+    init,
+    openProcessesModal,
+    sortProcesses,
+    setRefreshInterval,
+    filterProcesses,
+    setProcessFilter,
+    toggleMemFormat,
+    killProcess,
+    openCleanerModal,
+    loadCleanerPreview,
+    runCleanupAction,
+  };
 })();
 
 // [FIX] Expose to window for LP.call() resolution
