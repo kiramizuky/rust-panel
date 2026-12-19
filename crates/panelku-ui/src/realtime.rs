@@ -274,8 +274,13 @@ pub fn init_socketio(
                                     && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
                             });
                         if let Some(os_user) = target_user {
-                            let mut c = CommandBuilder::new("su");
-                            c.args(["-", os_user]);
+                            let mut c = CommandBuilder::new("sh");
+                            c.args([
+                                "-c",
+                                "if su --help 2>&1 | grep -q -- --pty; then exec su -P - \"$1\"; else exec su - \"$1\"; fi",
+                                "_",
+                                os_user,
+                            ]);
                             c
                         } else {
                             let req_user = payload
@@ -297,7 +302,7 @@ pub fn init_socketio(
                                     "/bin/sh",
                                     "nobody",
                                     "-c",
-                                    "exec su - \"$1\"",
+                                    "if su --help 2>&1 | grep -q -- --pty; then exec su -P - \"$1\"; else exec su - \"$1\"; fi",
                                     "_",
                                     u,
                                 ]);
@@ -307,7 +312,7 @@ pub fn init_socketio(
                                     "/bin/sh",
                                     "nobody",
                                     "-c",
-                                    "printf 'PanelKu OS Login (non-root user)\\nUsername: '; read -r u; case \"$u\" in ''|root|*[!a-zA-Z0-9_-]*) echo 'Login root langsung dinonaktifkan. Masukkan username Linux non-root lalu gunakan sudo.'; exit 1;; esac; exec su - \"$u\"",
+                                    "printf 'PanelKu OS Login (non-root user)\\nUsername: '; read -r u; case \"$u\" in ''|root|*[!a-zA-Z0-9_-]*) echo 'Login root langsung dinonaktifkan. Masukkan username Linux non-root lalu gunakan sudo.'; exit 1;; esac; if su --help 2>&1 | grep -q -- --pty; then exec su -P - \"$u\"; else exec su - \"$u\"; fi",
                                 ]);
                             }
                             c

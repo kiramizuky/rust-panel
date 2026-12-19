@@ -166,8 +166,13 @@ async fn handle_pty_socket(
     } else if let Ok(os_user) = std::env::var("PANELKU_TERMINAL_USER") {
         let u = os_user.trim();
         if !u.is_empty() && u != "root" && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-            let mut c = CommandBuilder::new("su");
-            c.args(["-", u]);
+            let mut c = CommandBuilder::new("sh");
+            c.args([
+                "-c",
+                "if su --help 2>&1 | grep -q -- --pty; then exec su -P - \"$1\"; else exec su - \"$1\"; fi",
+                "_",
+                u,
+            ]);
             c
         } else {
             let mut c = CommandBuilder::new("su");
@@ -176,7 +181,7 @@ async fn handle_pty_socket(
                 "/bin/sh",
                 "nobody",
                 "-c",
-                "printf 'PanelKu OS Login (non-root user)\\nUsername: '; read -r u; case \"$u\" in ''|root|*[!a-zA-Z0-9_-]*) echo 'Login root langsung dinonaktifkan. Masukkan username Linux non-root lalu gunakan sudo.'; exit 1;; esac; exec su - \"$u\"",
+                "printf 'PanelKu OS Login (non-root user)\\nUsername: '; read -r u; case \"$u\" in ''|root|*[!a-zA-Z0-9_-]*) echo 'Login root langsung dinonaktifkan. Masukkan username Linux non-root lalu gunakan sudo.'; exit 1;; esac; if su --help 2>&1 | grep -q -- --pty; then exec su -P - \"$u\"; else exec su - \"$u\"; fi",
             ]);
             c
         }
@@ -187,7 +192,7 @@ async fn handle_pty_socket(
             "/bin/sh",
             "nobody",
             "-c",
-            "printf 'PanelKu OS Login (non-root user)\\nUsername: '; read -r u; case \"$u\" in ''|root|*[!a-zA-Z0-9_-]*) echo 'Login root langsung dinonaktifkan. Masukkan username Linux non-root lalu gunakan sudo.'; exit 1;; esac; exec su - \"$u\"",
+            "printf 'PanelKu OS Login (non-root user)\\nUsername: '; read -r u; case \"$u\" in ''|root|*[!a-zA-Z0-9_-]*) echo 'Login root langsung dinonaktifkan. Masukkan username Linux non-root lalu gunakan sudo.'; exit 1;; esac; if su --help 2>&1 | grep -q -- --pty; then exec su -P - \"$u\"; else exec su - \"$u\"; fi",
         ]);
         c
     };
