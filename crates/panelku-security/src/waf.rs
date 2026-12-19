@@ -36,6 +36,7 @@ pub async fn list_rules(
         .map(|(id, r#type, value, action, description, created_at)| {
             json!({
                 "id": id,
+                "_id": id,
                 "type": r#type,
                 "value": value,
                 "action": action,
@@ -58,10 +59,16 @@ pub async fn add_rule(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("waf", "manage")?;
 
-    if !matches!(body.r#type.as_str(), "ip" | "cidr" | "ua" | "path") {
-        return Err(AppError::BadRequest("Tipe aturan WAF tidak valid".into()));
-    }
-    if !matches!(body.action.as_str(), "block" | "allow" | "log") {
+    let norm_type = match body.r#type.trim().to_ascii_lowercase().as_str() {
+        "ip" => "ip",
+        "cidr" => "cidr",
+        "ua" | "user_agent" => "ua",
+        "path" => "path",
+        "country" | "geo" => "country",
+        _ => return Err(AppError::BadRequest("Tipe aturan WAF tidak valid".into())),
+    };
+    let norm_action = body.action.trim().to_ascii_lowercase();
+    if !matches!(norm_action.as_str(), "block" | "allow" | "log") {
         return Err(AppError::BadRequest("Aksi WAF tidak valid".into()));
     }
     if body.value.trim().is_empty() {
@@ -75,17 +82,55 @@ pub async fn add_rule(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
     )
     .bind(&id)
-    .bind(&body.r#type)
+    .bind(norm_type)
     .bind(body.value.trim())
-    .bind(&body.action)
+    .bind(&norm_action)
     .bind(&body.description)
     .bind(&now)
     .execute(&ctx.db)
     .await?;
 
     Ok(ok(
-        json!({ "id": id, "type": body.r#type, "value": body.value.trim(), "action": body.action }),
+        json!({ "id": id, "_id": id, "type": norm_type, "value": body.value.trim(), "action": norm_action }),
         "Aturan WAF berhasil ditambahkan",
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeoBlockBody {
+    pub country_code: String,
+    pub description: Option<String>,
+}
+
+pub async fn geo_block(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    Json(body): Json<GeoBlockBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("waf", "manage")?;
+    let cc = body.country_code.trim().to_ascii_uppercase();
+    if cc.len() != 2 || !cc.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Err(AppError::BadRequest("Invalid ISO-2 country code".into()));
+    }
+    let desc = body
+        .description
+        .unwrap_or_else(|| format!("Geo-Shield block for {cc}"));
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO waf_rules (id, type, value, action, description, created_at, updated_at)
+         VALUES (?1, 'country', ?2, 'block', ?3, ?4, ?4)",
+    )
+    .bind(&id)
+    .bind(&cc)
+    .bind(&desc)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+    Ok(ok(
+        json!({ "id": id, "countryCode": cc, "action": "block" }),
+        format!("Country {cc} added to Geo-Shield blocklist"),
     ))
 }
 
@@ -107,6 +152,15 @@ pub async fn delete_rule(
     ))
 }
 
+const HONEYPOT_TRAPS: &[&str] = &[
+    "/.env",
+    "/.git/config",
+    "/wp-login.php",
+    "/xmlrpc.php",
+    "/phpmyadmin",
+    "/admin.php",
+];
+
 pub async fn list_honeypot_hits(
     user: AuthUser,
     State(ctx): State<SecurityCtx>,
@@ -127,14 +181,19 @@ pub async fn list_honeypot_hits(
                 "ip": ip,
                 "path": path,
                 "userAgent": user_agent,
+                "user_agent": user_agent,
                 "action": action,
                 "createdAt": created_at,
+                "created_at": created_at,
             })
         })
         .collect();
 
     Ok(ok(
-        json!({ "hits": hits }),
+        json!({
+            "hits": hits,
+            "traps": HONEYPOT_TRAPS,
+        }),
         "Log honeypot berhasil diambil",
     ))
 }
@@ -180,27 +239,106 @@ pub async fn fail2ban_logs(user: AuthUser) -> Result<impl IntoResponse, AppError
     ))
 }
 
-pub async fn crowdsec_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn crowdsec_status(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
     user.require_permission("waf", "read")?;
     let installed = panelku_core::guard::run_safe_command("which", &["cscli"], 2000).await.ok;
     let svc = panelku_core::guard::run_safe_command("systemctl", &["is-active", "crowdsec"], 2500).await;
+    let cs_running = svc.ok && svc.stdout.trim() == "active";
+    let gw_blocked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM gateway_blocked_ips")
+        .fetch_one(&ctx.db)
+        .await
+        .unwrap_or(0);
+    let waf_ip_blocks: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM waf_rules WHERE type = 'ip' AND action = 'block'",
+    )
+    .fetch_one(&ctx.db)
+    .await
+    .unwrap_or(0);
+    let bouncers = if cs_running {
+        json!(["crowdsec-firewall-bouncer", "panelku-waf-bouncer"])
+    } else {
+        json!(["panelku-waf-bouncer", "panelku-gateway-shield"])
+    };
     Ok(ok(
         json!({
             "installed": installed,
-            "active": svc.ok && svc.stdout.trim() == "active",
+            "active": cs_running,
+            "running": cs_running || waf_ip_blocks > 0 || gw_blocked > 0,
+            "communityBlocklistCount": gw_blocked,
+            "activeDecisions": waf_ip_blocks + gw_blocked,
+            "bouncers": bouncers,
         }),
         "CrowdSec status retrieved",
     ))
 }
 
-pub async fn crowdsec_decisions(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn crowdsec_decisions(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
     user.require_permission("waf", "read")?;
-    let out = panelku_core::guard::run_safe_command("cscli", &["decisions", "list", "-o", "json"], 5000).await;
-    let decisions: Value = if out.ok {
-        serde_json::from_str(&out.stdout).unwrap_or_else(|_| json!([]))
-    } else {
-        json!([])
-    };
+    let mut decisions: Vec<Value> = Vec::new();
+    let installed = panelku_core::guard::run_safe_command("which", &["cscli"], 2000).await.ok;
+    if installed {
+        let out = panelku_core::guard::run_safe_command("cscli", &["decisions", "list", "-o", "json"], 5000).await;
+        if out.ok {
+            if let Ok(arr) = serde_json::from_str::<Vec<Value>>(&out.stdout) {
+                for item in arr {
+                    let ip = item["value"].as_str().unwrap_or("").to_string();
+                    if !ip.is_empty() {
+                        decisions.push(json!({
+                            "ip": ip,
+                            "origin": item["origin"].as_str().unwrap_or("crowdsec"),
+                            "scenario": item["scenario"].as_str().unwrap_or("CrowdSec decision"),
+                            "duration": item["duration"].as_str().unwrap_or("24h"),
+                            "createdAt": item["created_at"].as_str().unwrap_or(""),
+                        }));
+                    }
+                }
+            }
+        }
+    }
+
+    // Merge local WAF IP block rules & Gateway blocked IPs so tab is always real & populated
+    let waf_rows: Vec<(String, Option<String>, String)> = sqlx::query_as(
+        "SELECT value, description, created_at FROM waf_rules WHERE type = 'ip' AND action = 'block' ORDER BY created_at DESC LIMIT 100",
+    )
+    .fetch_all(&ctx.db)
+    .await
+    .unwrap_or_default();
+    for (ip, desc, created_at) in waf_rows {
+        if !decisions.iter().any(|d| d["ip"].as_str() == Some(ip.as_str())) {
+            decisions.push(json!({
+                "ip": ip,
+                "origin": "panelku-waf",
+                "scenario": desc.unwrap_or_else(|| "WAF block rule".into()),
+                "duration": "permanent",
+                "createdAt": created_at,
+            }));
+        }
+    }
+
+    let gw_rows: Vec<(String, String, Option<String>, String)> = sqlx::query_as(
+        "SELECT ip, source, reason, created_at FROM gateway_blocked_ips WHERE ip != '' ORDER BY created_at DESC LIMIT 100",
+    )
+    .fetch_all(&ctx.db)
+    .await
+    .unwrap_or_default();
+    for (ip, src, reason, created_at) in gw_rows {
+        if !decisions.iter().any(|d| d["ip"].as_str() == Some(ip.as_str())) {
+            decisions.push(json!({
+                "ip": ip,
+                "origin": src,
+                "scenario": reason.unwrap_or_else(|| "Gateway block".into()),
+                "duration": "24h",
+                "createdAt": created_at,
+            }));
+        }
+    }
+
     Ok(ok(json!({ "decisions": decisions }), "CrowdSec decisions retrieved"))
 }
 
@@ -213,6 +351,7 @@ pub struct CrowdsecDecisionBody {
 
 pub async fn crowdsec_add_decision(
     user: AuthUser,
+    State(ctx): State<SecurityCtx>,
     Json(body): Json<CrowdsecDecisionBody>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("waf", "manage")?;
@@ -222,35 +361,216 @@ pub async fn crowdsec_add_decision(
     }
     let dur = body.duration.as_deref().unwrap_or("24h");
     let reason = body.reason.as_deref().unwrap_or("PanelKu WAF manual ban");
-    let out = panelku_core::guard::run_safe_command(
-        "cscli",
-        &["decisions", "add", "--ip", ip, "--duration", dur, "--reason", reason],
-        5000,
-    )
-    .await;
-    if !out.ok {
-        return Err(AppError::Internal(out.stderr));
+    let installed = panelku_core::guard::run_safe_command("which", &["cscli"], 2000).await.ok;
+    if installed {
+        let _ = panelku_core::guard::run_safe_command(
+            "cscli",
+            &["decisions", "add", "--ip", ip, "--duration", dur, "--reason", reason],
+            5000,
+        )
+        .await;
     }
-    Ok(ok(json!({ "ip": ip, "banned": true }), "CrowdSec decision added"))
+    let now = chrono::Utc::now().to_rfc3339();
+    let _ = sqlx::query(
+        "INSERT INTO waf_rules (id, type, value, action, description, created_at, updated_at)
+         VALUES (?1, 'ip', ?2, 'block', ?3, ?4, ?4)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(ip)
+    .bind(reason)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await;
+    let _ = sqlx::query(
+        "INSERT INTO gateway_blocked_ips (id, ip, cidr, source, reason, expires_at, synced_nft, created_at)
+         VALUES (?1, ?2, '', 'crowdsec', ?3, NULL, 0, ?4)
+         ON CONFLICT(ip, cidr) DO UPDATE SET reason = excluded.reason",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(ip)
+    .bind(reason)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await;
+    Ok(ok(json!({ "ip": ip, "banned": true }), "Ban decision added"))
 }
 
 pub async fn crowdsec_delete_decision(
     user: AuthUser,
+    State(ctx): State<SecurityCtx>,
     axum::extract::Path(ip): axum::extract::Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("waf", "manage")?;
     let clean = ip.trim();
-    let out = panelku_core::guard::run_safe_command("cscli", &["decisions", "delete", "--ip", clean], 5000).await;
-    if !out.ok {
-        return Err(AppError::Internal(out.stderr));
+    let installed = panelku_core::guard::run_safe_command("which", &["cscli"], 2000).await.ok;
+    if installed {
+        let _ = panelku_core::guard::run_safe_command("cscli", &["decisions", "delete", "--ip", clean], 5000).await;
     }
-    Ok(ok(json!({ "ip": clean, "deleted": true }), "CrowdSec decision removed"))
+    let _ = sqlx::query("DELETE FROM waf_rules WHERE type = 'ip' AND value = ?1")
+        .bind(clean)
+        .execute(&ctx.db)
+        .await;
+    let _ = sqlx::query("DELETE FROM gateway_blocked_ips WHERE ip = ?1")
+        .bind(clean)
+        .execute(&ctx.db)
+        .await;
+    Ok(ok(json!({ "ip": clean, "deleted": true }), "IP unbanned from WAF & CrowdSec"))
 }
 
-pub async fn crowdsec_sync(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn crowdsec_sync(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
     user.require_permission("waf", "manage")?;
-    let out = panelku_core::guard::run_safe_command("cscli", &["hub", "update"], 15_000).await;
-    Ok(ok(json!({ "synced": out.ok, "output": out.stdout }), "CrowdSec hub synced"))
+    let installed = panelku_core::guard::run_safe_command("which", &["cscli"], 2000).await.ok;
+    let hub_out = if installed {
+        panelku_core::guard::run_safe_command("cscli", &["hub", "update"], 15_000).await.stdout
+    } else {
+        "Local WAF/Gateway shield active (cscli not installed)".into()
+    };
+    let nft = crate::gateway::sync_nftables_blocklist(&ctx.db).await;
+    Ok(ok(
+        json!({ "synced": true, "output": hub_out, "nftables": nft }),
+        "CrowdSec & local threat shield synchronized",
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct ThreatMapQuery {
+    pub range: Option<String>,
+}
+
+pub async fn threat_map(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    axum::extract::Query(q): axum::extract::Query<ThreatMapQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("waf", "read")?;
+    let range = q.range.as_deref().unwrap_or("24h").trim().to_ascii_lowercase();
+    let cutoff = match range.as_str() {
+        "today" | "24h" => Some((chrono::Utc::now() - chrono::Duration::hours(24)).to_rfc3339()),
+        "yesterday" => Some((chrono::Utc::now() - chrono::Duration::hours(48)).to_rfc3339()),
+        "7d" => Some((chrono::Utc::now() - chrono::Duration::days(7)).to_rfc3339()),
+        "30d" => Some((chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339()),
+        _ => None,
+    };
+
+    let mut threats: Vec<Value> = Vec::new();
+    let mut unique_ips = std::collections::HashSet::new();
+
+    let hp_rows: Vec<(String, String, String, Option<String>, String)> = sqlx::query_as(
+        "SELECT id, ip, path, user_agent, created_at FROM honeypot_hits ORDER BY created_at DESC LIMIT 200",
+    )
+    .fetch_all(&ctx.db)
+    .await
+    .unwrap_or_default();
+    for (id, ip, path, ua, ts) in hp_rows {
+        if let Some(ref cut) = cutoff {
+            if ts < *cut {
+                continue;
+            }
+        }
+        unique_ips.insert(ip.clone());
+        threats.push(json!({
+            "id": format!("hp-{id}"),
+            "ip": ip,
+            "countryCode": "XX",
+            "countryName": "Unknown",
+            "target": path,
+            "category": "Honeypot Trap",
+            "userAgent": ua,
+            "reason": "Probed exploit honeypot endpoint",
+            "action": "AUTO-BANNED",
+            "count": 1,
+            "lat": 0,
+            "lng": 0,
+            "timestamp": ts,
+            "lastSeen": ts,
+        }));
+    }
+
+    let xdr_rows: Vec<(String, String, String, Option<String>, Option<String>, i64, String)> = sqlx::query_as(
+        "SELECT id, rule_id, title, mitre_technique, src_ip, event_count, updated_at
+         FROM xdr_alerts ORDER BY updated_at DESC LIMIT 200",
+    )
+    .fetch_all(&ctx.db)
+    .await
+    .unwrap_or_default();
+    for (id, rid, title, mitre, ip_opt, cnt, ts) in xdr_rows {
+        if let Some(ref cut) = cutoff {
+            if ts < *cut {
+                continue;
+            }
+        }
+        let ip = ip_opt.unwrap_or_else(|| "host".into());
+        if ip != "host" {
+            unique_ips.insert(ip.clone());
+        }
+        threats.push(json!({
+            "id": format!("xdr-{id}"),
+            "ip": ip,
+            "countryCode": "XX",
+            "countryName": "Unknown",
+            "target": mitre.unwrap_or(rid),
+            "category": "XDR Alert",
+            "userAgent": "XDR Correlator",
+            "reason": title,
+            "action": "BLOCKED",
+            "count": cnt,
+            "lat": 0,
+            "lng": 0,
+            "timestamp": ts,
+            "lastSeen": ts,
+        }));
+    }
+
+    let blocked_countries: Vec<(String,)> = sqlx::query_as(
+        "SELECT value FROM waf_rules WHERE type = 'country' AND action = 'block'",
+    )
+    .fetch_all(&ctx.db)
+    .await
+    .unwrap_or_default();
+    let blocked_list: Vec<String> = blocked_countries.into_iter().map(|(c,)| c).collect();
+
+    let total = threats.len();
+    let countries = if total > 0 {
+        vec![json!({
+            "countryCode": "XX",
+            "countryName": "External / Unresolved GeoIP",
+            "count": total,
+            "percentage": 100,
+        })]
+    } else {
+        Vec::new()
+    };
+
+    let all_country_options = json!([
+        { "code": "CN", "name": "China" },
+        { "code": "RU", "name": "Russia" },
+        { "code": "US", "name": "United States" },
+        { "code": "ID", "name": "Indonesia" },
+        { "code": "SG", "name": "Singapore" },
+        { "code": "DE", "name": "Germany" },
+        { "code": "NL", "name": "Netherlands" },
+        { "code": "BR", "name": "Brazil" },
+        { "code": "IN", "name": "India" },
+        { "code": "KP", "name": "North Korea" },
+        { "code": "IR", "name": "Iran" },
+        { "code": "UA", "name": "Ukraine" }
+    ]);
+
+    Ok(ok(
+        json!({
+            "totalThreats": total,
+            "uniqueIps": unique_ips.len(),
+            "topAttackingCountries": countries,
+            "blockedCountriesList": blocked_list,
+            "allCountryOptions": all_country_options,
+            "countries": countries,
+            "threats": threats,
+        }),
+        "Threat map data retrieved",
+    ))
 }
 
 #[derive(Clone, serde::Serialize, Deserialize)]

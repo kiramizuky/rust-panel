@@ -1,5 +1,6 @@
 const FirewallPage = {
   allRules: [],
+  localSubnets: [],
   async init() {
     await this.loadStatus();
   },
@@ -11,7 +12,14 @@ const FirewallPage = {
     try {
       const res = await LP.get('/firewall/status');
       if (res?.success) {
-        const { isActive, rules } = res.data;
+        const { isActive, rules, localSubnets } = res.data;
+        this.localSubnets = LP.asArray(localSubnets);
+        const lanOpt = document.getElementById('ruleLanOption');
+        if (lanOpt) {
+          lanOpt.textContent = this.localSubnets.length
+            ? `Local Network (${this.localSubnets[0]})`
+            : 'Local Network (192.168.0.0/16)';
+        }
         
         const toggle = document.getElementById('firewallToggle');
         const text = document.getElementById('firewallStatusText');
@@ -62,21 +70,47 @@ const FirewallPage = {
   },
 
   showAddModal() {
+    this.onSourcePresetChange(document.getElementById('ruleSourcePreset')?.value || 'any');
     new bootstrap.Modal(document.getElementById('addRuleModal')).show();
+  },
+
+  onSourcePresetChange(val) {
+    const wrap = document.getElementById('ruleCustomFromWrap');
+    const portInput = document.getElementById('rulePort');
+    if (wrap) wrap.style.display = val === 'custom' ? 'block' : 'none';
+    if (portInput) portInput.required = val === 'any';
   },
 
   async addRule(e) {
     e.preventDefault();
-    const port = document.getElementById('rulePort').value;
+    const portRaw = document.getElementById('rulePort').value.trim();
     const protocol = document.getElementById('ruleProtocol').value;
     const action = document.getElementById('ruleAction').value;
+    const direction = document.getElementById('ruleDirection')?.value || 'in';
+    const preset = document.getElementById('ruleSourcePreset')?.value || 'any';
+    let from = 'any';
+    if (preset === '127.0.0.1') {
+      from = '127.0.0.1';
+    } else if (preset === 'lan') {
+      from = this.localSubnets[0] || '192.168.0.0/16';
+    } else if (preset === 'custom') {
+      from = (document.getElementById('ruleCustomFrom')?.value || '').trim();
+      if (!from) {
+        LP.toast('Please enter a custom IP or CIDR', 'warning');
+        return;
+      }
+    }
+
+    const payload = { protocol, action, direction, from };
+    if (portRaw) payload.port = portRaw;
 
     try {
-      const res = await LP.post('/firewall/rules', { port, protocol, action });
+      const res = await LP.post('/firewall/rules', payload);
       if (res?.success) {
         LP.toast('Rule added', 'success');
         bootstrap.Modal.getInstance(document.getElementById('addRuleModal')).hide();
         document.getElementById('addRuleForm').reset();
+        this.onSourcePresetChange('any');
         this.loadStatus();
       } else {
         LP.toast(res?.message || 'Failed to add rule', 'error');

@@ -4,6 +4,15 @@
 const SecurityCenter = {
   activeTab: 'alerts',
 
+  async _req(method, endpoint, data = null) {
+    const clean = endpoint.startsWith('/api/') ? endpoint.slice(4) : endpoint;
+    const res = await LP.api(method.toUpperCase(), clean, data);
+    if (!res || res.success === false) {
+      throw new Error(res?.message || `Request failed (${method.toUpperCase()} ${clean})`);
+    }
+    return res;
+  },
+
   async refreshAll() {
     await Promise.allSettled([
       this.loadOverview(),
@@ -36,7 +45,7 @@ const SecurityCenter = {
 
   async collectLogs() {
     try {
-      const res = await LP.api('/api/xdr/collect', 'POST');
+      const res = await this._req('POST', '/api/xdr/collect');
       const d = res?.data || {};
       const alerts = LP.asArray(d.newAlerts).length;
       LP.success(`Collected ${d.ingested || 0} new event(s), triggered ${alerts} alert(s).`);
@@ -48,7 +57,7 @@ const SecurityCenter = {
 
   async loadOverview() {
     try {
-      const res = await LP.api('/api/xdr/overview');
+      const res = await this._req('GET', '/api/xdr/overview');
       const d = res?.data || {};
       document.getElementById('kpiOpenAlerts').textContent = d.openAlerts ?? 0;
       document.getElementById('kpiCriticalAlerts').textContent = d.criticalAlerts ?? 0;
@@ -72,7 +81,7 @@ const SecurityCenter = {
     try {
       const st = document.getElementById('scAlertStatusFilter')?.value || '';
       const q = st ? `?status=${encodeURIComponent(st)}` : '';
-      const res = await LP.api('/api/xdr/alerts' + q);
+      const res = await this._req('GET', '/api/xdr/alerts' + q);
       const alerts = LP.asArray(res?.data, 'alerts');
       if (!alerts.length) {
         tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">No correlated XDR alerts recorded.</td></tr>';
@@ -105,7 +114,7 @@ const SecurityCenter = {
 
   async setAlertStatus(id, status) {
     try {
-      await LP.api(`/api/xdr/alerts/${encodeURIComponent(id)}/status`, 'POST', { status });
+      await this._req('POST', `/api/xdr/alerts/${encodeURIComponent(id)}/status`, { status });
       LP.success(`Alert marked as ${status}`);
       await Promise.all([this.loadAlerts(), this.loadOverview()]);
     } catch (err) {
@@ -116,7 +125,7 @@ const SecurityCenter = {
   async loadMitre() {
     const tbody = document.getElementById('scMitreBody');
     try {
-      const res = await LP.api('/api/xdr/mitre');
+      const res = await this._req('GET', '/api/xdr/mitre');
       const items = LP.asArray(res?.data, 'techniques');
       tbody.innerHTML = items.map(t => `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12px;">
         <td>${LP.escHtml(t.tactic)}</td>
@@ -130,7 +139,7 @@ const SecurityCenter = {
   async loadRules() {
     const tbody = document.getElementById('scRulesBody');
     try {
-      const res = await LP.api('/api/xdr/rules');
+      const res = await this._req('GET', '/api/xdr/rules');
       const rules = LP.asArray(res?.data, 'rules');
       tbody.innerHTML = rules.map(r => `<tr style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12px;">
         <td class="font-monospace text-warning">${LP.escHtml(r.id)}</td>
@@ -147,7 +156,7 @@ const SecurityCenter = {
     try {
       const search = document.getElementById('scEventSearch')?.value?.trim() || '';
       const q = search ? `?q=${encodeURIComponent(search)}&limit=50` : '?limit=50';
-      const res = await LP.api('/api/xdr/events' + q);
+      const res = await this._req('GET', '/api/xdr/events' + q);
       const events = LP.asArray(res?.data, 'events');
       if (!events.length) {
         tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">No matching SIEM events.</td></tr>';
@@ -166,7 +175,7 @@ const SecurityCenter = {
 
   async loadGatewayStatus() {
     try {
-      const res = await LP.api('/api/gateway/status');
+      const res = await this._req('GET', '/api/gateway/status');
       const d = res?.data || {};
       const c = d.config || {};
       document.getElementById('gwUnderAttack').checked = !!c.underAttackMode;
@@ -193,7 +202,7 @@ const SecurityCenter = {
         powDifficulty: parseInt(document.getElementById('gwPowDiff').value, 10) || 4,
         autoUnderAttackRps: parseInt(document.getElementById('gwAutoRps').value, 10) || 120,
       };
-      await LP.api('/api/gateway/config', 'POST', payload);
+      await this._req('POST', '/api/gateway/config', payload);
       LP.success('Gateway Anti-DDoS config saved.');
       await this.loadGatewayStatus();
     } catch (err) {
@@ -203,7 +212,7 @@ const SecurityCenter = {
 
   async hardenKernel() {
     try {
-      const res = await LP.api('/api/gateway/kernel-harden', 'POST');
+      const res = await this._req('POST', '/api/gateway/kernel-harden');
       const okCount = LP.asArray(res?.data, 'applied').filter(x => x.ok).length;
       LP.success(`Applied ${okCount} kernel Anti-DDoS sysctl parameter(s).`);
       await this.loadGatewayStatus();
@@ -214,7 +223,7 @@ const SecurityCenter = {
 
   async syncNftables() {
     try {
-      const res = await LP.api('/api/gateway/nftables/sync', 'POST');
+      const res = await this._req('POST', '/api/gateway/nftables/sync');
       const d = res?.data || {};
       if (d.available) {
         LP.success(`Synced ${d.synced ?? 0} entries to nftables inet panelku_shield.`);
@@ -231,7 +240,7 @@ const SecurityCenter = {
   async loadBlocklist() {
     const tbody = document.getElementById('scBlocklistBody');
     try {
-      const res = await LP.api('/api/gateway/blocklist');
+      const res = await this._req('GET', '/api/gateway/blocklist');
       const entries = LP.asArray(res?.data, 'entries');
       if (!entries.length) {
         tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3">Blocklist is empty.</td></tr>';
@@ -254,7 +263,7 @@ const SecurityCenter = {
     const reason = document.getElementById('gwBlockReason').value.trim();
     if (!target) return LP.warning('Enter an IPv4 or CIDR to block.');
     try {
-      await LP.api('/api/gateway/blocklist', 'POST', { target, reason, hours: 24 });
+      await this._req('POST', '/api/gateway/blocklist', { target, reason, hours: 24 });
       document.getElementById('gwBlockTarget').value = '';
       document.getElementById('gwBlockReason').value = '';
       LP.success(`Blocked ${target}`);
@@ -266,7 +275,7 @@ const SecurityCenter = {
 
   async removeBlockEntry(id) {
     try {
-      await LP.api(`/api/gateway/blocklist/${encodeURIComponent(id)}`, 'DELETE');
+      await this._req('DELETE', `/api/gateway/blocklist/${encodeURIComponent(id)}`);
       await Promise.all([this.loadBlocklist(), this.loadGatewayStatus(), this.loadOverview()]);
     } catch (err) {
       LP.error('Delete failed: ' + (err.message || err));
@@ -276,7 +285,7 @@ const SecurityCenter = {
   async loadFeeds() {
     const tbody = document.getElementById('scFeedsBody');
     try {
-      const res = await LP.api('/api/gateway/feeds');
+      const res = await this._req('GET', '/api/gateway/feeds');
       const feeds = LP.asArray(res?.data, 'feeds');
       tbody.innerHTML = feeds.map(f => {
         const togH = LP.registerInlineHandler('click', () => SecurityCenter.toggleFeed(f.id, !f.enabled));
@@ -298,7 +307,7 @@ const SecurityCenter = {
     const url = document.getElementById('feedUrl').value.trim();
     if (!name || !url) return LP.warning('Enter feed name and URL.');
     try {
-      await LP.api('/api/gateway/feeds', 'POST', { name, url, enabled: true });
+      await this._req('POST', '/api/gateway/feeds', { name, url, enabled: true });
       document.getElementById('feedName').value = '';
       document.getElementById('feedUrl').value = '';
       LP.success('Threat feed added.');
@@ -310,7 +319,7 @@ const SecurityCenter = {
 
   async toggleFeed(id, enabled) {
     try {
-      await LP.api(`/api/gateway/feeds/${encodeURIComponent(id)}/toggle`, 'POST', { enabled });
+      await this._req('POST', `/api/gateway/feeds/${encodeURIComponent(id)}/toggle`, { enabled });
       await this.loadFeeds();
     } catch (err) {
       LP.error('Toggle failed: ' + (err.message || err));
@@ -319,7 +328,7 @@ const SecurityCenter = {
 
   async deleteFeed(id) {
     try {
-      await LP.api(`/api/gateway/feeds/${encodeURIComponent(id)}`, 'DELETE');
+      await this._req('DELETE', `/api/gateway/feeds/${encodeURIComponent(id)}`);
       await this.loadFeeds();
     } catch (err) {
       LP.error('Delete failed: ' + (err.message || err));
@@ -328,7 +337,7 @@ const SecurityCenter = {
 
   async syncFeeds() {
     try {
-      const res = await LP.api('/api/gateway/feeds/sync', 'POST');
+      const res = await this._req('POST', '/api/gateway/feeds/sync');
       const d = res?.data || {};
       LP.success(`Synced feeds: +${d.totalAdded ?? 0} new blocked entries.`);
       await Promise.all([this.loadFeeds(), this.loadBlocklist(), this.loadGatewayStatus(), this.loadOverview()]);
@@ -346,7 +355,7 @@ const SecurityCenter = {
     const tbody = document.getElementById('scCanariesBody');
     if (!tbody) return;
     try {
-      const res = await LP.api('/api/edr/canaries');
+      const res = await this._req('GET', '/api/edr/canaries');
       const items = LP.asArray(res?.data, 'canaries');
       if (!items.length) {
         tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3">No ransomware canaries armed yet.</td></tr>';
@@ -370,7 +379,7 @@ const SecurityCenter = {
     const autoKill = document.getElementById('edrCanaryAutoKill').checked;
     if (!directory) return LP.warning('Enter a directory path to arm.');
     try {
-      await LP.api('/api/edr/canaries', 'POST', { directory, autoKill });
+      await this._req('POST', '/api/edr/canaries', { directory, autoKill });
       document.getElementById('edrCanaryDir').value = '';
       LP.success(`Canary trap armed in ${directory}`);
       await this.loadCanaries();
@@ -381,7 +390,7 @@ const SecurityCenter = {
 
   async disarmCanary(id) {
     try {
-      await LP.api(`/api/edr/canaries/${encodeURIComponent(id)}`, 'DELETE');
+      await this._req('DELETE', `/api/edr/canaries/${encodeURIComponent(id)}`);
       await this.loadCanaries();
     } catch (err) {
       LP.error('Disarm failed: ' + (err.message || err));
@@ -390,7 +399,7 @@ const SecurityCenter = {
 
   async checkCanaries() {
     try {
-      const res = await LP.api('/api/edr/canaries/check', 'POST');
+      const res = await this._req('POST', '/api/edr/canaries/check');
       const d = res?.data || {};
       const trig = LP.asArray(d.triggered).length;
       if (trig > 0) LP.error(`ALERT: ${trig} canary trap(s) triggered!`);
@@ -407,7 +416,7 @@ const SecurityCenter = {
     if (!directory) return LP.warning('Enter a directory path to scan.');
     out.textContent = 'Scanning directory entropy...';
     try {
-      const res = await LP.api('/api/edr/entropy-scan', 'POST', { directory, maxFiles: 500 });
+      const res = await this._req('POST', '/api/edr/entropy-scan', { directory, maxFiles: 500 });
       const d = res?.data || {};
       const flagged = LP.asArray(d.flagged);
       out.innerHTML = `Scanned <strong>${d.scannedFiles ?? 0}</strong> file(s), modified &lt;60s: <strong>${d.recentModified60s ?? 0}</strong>, flagged: <strong class="${flagged.length ? 'text-danger' : 'text-success'}">${flagged.length}</strong>`;
@@ -421,7 +430,7 @@ const SecurityCenter = {
     const path = document.getElementById('edrWormPath').value.trim();
     if (!path) return LP.warning('Enter a backup path under /var/backups/ or /opt/panelku-rust/storage/.');
     try {
-      await LP.api('/api/edr/worm/lock', 'POST', { path, lock: action === 'lock' });
+      await this._req('POST', '/api/edr/worm/lock', { path, lock: action === 'lock' });
       LP.success(action === 'lock' ? 'Backup locked (immutable +i).' : 'Backup unlocked (-i).');
     } catch (err) {
       LP.error('WORM lock failed: ' + (err.message || err));
@@ -432,7 +441,7 @@ const SecurityCenter = {
     const tbody = document.getElementById('scEdrIncidentsBody');
     if (!tbody) return;
     try {
-      const res = await LP.api('/api/edr/incidents');
+      const res = await this._req('GET', '/api/edr/incidents');
       const items = LP.asArray(res?.data, 'incidents');
       if (!items.length) {
         tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">No EDR incidents recorded.</td></tr>';
@@ -454,7 +463,7 @@ const SecurityCenter = {
 
   async resolveEdrIncident(id) {
     try {
-      await LP.api(`/api/edr/incidents/${encodeURIComponent(id)}/resolve`, 'POST');
+      await this._req('POST', `/api/edr/incidents/${encodeURIComponent(id)}/resolve`);
       await this.loadEdrIncidents();
     } catch (err) {
       LP.error('Resolve failed: ' + (err.message || err));
@@ -477,7 +486,7 @@ const SecurityCenter = {
     const tbody = document.getElementById('scSshCertsBody');
     if (!wrap || !tbody) return;
     try {
-      const res = await LP.api('/api/hijack/ssh-ca');
+      const res = await this._req('GET', '/api/hijack/ssh-ca');
       const d = res?.data || {};
       wrap.innerHTML = d.initialized
         ? `<div class="text-success mb-1"><i class="bi bi-check-circle me-1"></i>CA Ready (add to <code>TrustedUserCAKeys</code>)</div><code class="d-block p-2 rounded" style="background:rgba(0,0,0,0.25); font-size:10px; word-break:break-all;">${LP.escHtml(d.publicKey || '')}</code>`
@@ -501,7 +510,7 @@ const SecurityCenter = {
 
   async initSshCa() {
     try {
-      await LP.api('/api/hijack/ssh-ca/init', 'POST');
+      await this._req('POST', '/api/hijack/ssh-ca/init');
       LP.success('Ephemeral SSH CA initialized.');
       await this.loadSshCa();
     } catch (err) {
@@ -515,7 +524,7 @@ const SecurityCenter = {
     const ttlHours = parseInt(document.getElementById('hjSshTtl').value, 10) || 2;
     if (!principal || !publicKey) return LP.warning('Enter principal and SSH public key.');
     try {
-      const res = await LP.api('/api/hijack/ssh-ca/sign', 'POST', { principal, publicKey, ttlHours });
+      const res = await this._req('POST', '/api/hijack/ssh-ca/sign', { principal, publicKey, ttlHours });
       document.getElementById('hjSignedCertOut').textContent = res?.data?.certificate || '';
       LP.success(`Issued ${ttlHours}h SSH certificate for ${principal}`);
       await this.loadSshCa();
@@ -526,7 +535,7 @@ const SecurityCenter = {
 
   async revokeSshCert(id) {
     try {
-      await LP.api(`/api/hijack/ssh-ca/revoke/${encodeURIComponent(id)}`, 'POST');
+      await this._req('POST', `/api/hijack/ssh-ca/revoke/${encodeURIComponent(id)}`);
       await this.loadSshCa();
     } catch (err) {
       LP.error('Revoke failed: ' + (err.message || err));
@@ -537,7 +546,7 @@ const SecurityCenter = {
     const tbody = document.getElementById('scEgressBody');
     if (!tbody) return;
     try {
-      const res = await LP.api('/api/hijack/egress');
+      const res = await this._req('GET', '/api/hijack/egress');
       const conns = LP.asArray(res?.data, 'connections');
       if (!conns.length) {
         tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-2">No established public egress connections.</td></tr>';
@@ -558,7 +567,7 @@ const SecurityCenter = {
   async containEgress(pid, remoteIp) {
     if (!(await LP.confirm(`Block egress IP ${remoteIp}${pid ? ` and kill PID ${pid}` : ''}?`, 'Contain Egress'))) return;
     try {
-      await LP.api('/api/hijack/egress/contain', 'POST', { pid: pid || null, remoteIp });
+      await this._req('POST', '/api/hijack/egress/contain', { pid: pid || null, remoteIp });
       LP.success(`Contained egress to ${remoteIp}`);
       await this.loadEgress();
     } catch (err) {
@@ -570,7 +579,7 @@ const SecurityCenter = {
     const out = document.getElementById('scPersistenceOut');
     if (!out) return;
     try {
-      const res = await LP.api('/api/hijack/persistence');
+      const res = await this._req('GET', '/api/hijack/persistence');
       const d = res?.data || {};
       const ld = LP.asArray(d.ldSoPreload);
       const u0 = LP.asArray(d.uid0NonRoot);
@@ -588,7 +597,7 @@ const SecurityCenter = {
     const tbody = document.getElementById('scMonitorsBody');
     if (!tbody) return;
     try {
-      const res = await LP.api('/api/hijack/monitors');
+      const res = await this._req('GET', '/api/hijack/monitors');
       const items = LP.asArray(res?.data, 'monitors');
       if (!items.length) {
         tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-2">No DNS/CT/ARP monitors configured.</td></tr>';
@@ -610,7 +619,7 @@ const SecurityCenter = {
     const kind = document.getElementById('hjMonKind').value;
     const target = document.getElementById('hjMonTarget').value.trim() || 'default-gateway';
     try {
-      await LP.api('/api/hijack/monitors', 'POST', { kind, target });
+      await this._req('POST', '/api/hijack/monitors', { kind, target });
       document.getElementById('hjMonTarget').value = '';
       LP.success('Anti-hijacking monitor added.');
       await this.loadMonitors();
@@ -621,7 +630,7 @@ const SecurityCenter = {
 
   async deleteMonitor(id) {
     try {
-      await LP.api(`/api/hijack/monitors/${encodeURIComponent(id)}`, 'DELETE');
+      await this._req('DELETE', `/api/hijack/monitors/${encodeURIComponent(id)}`);
       await this.loadMonitors();
     } catch (err) {
       LP.error('Delete monitor failed: ' + (err.message || err));
@@ -630,7 +639,7 @@ const SecurityCenter = {
 
   async checkMonitors() {
     try {
-      const res = await LP.api('/api/hijack/monitors/check', 'POST');
+      const res = await this._req('POST', '/api/hijack/monitors/check');
       const d = res?.data || {};
       if ((d.drifts ?? 0) > 0) LP.error(`ALERT: ${d.drifts} hijacking drift(s) detected!`);
       else LP.success(`Checked ${d.checked ?? 0} monitor(s) — no drift.`);
@@ -642,7 +651,7 @@ const SecurityCenter = {
 
   async loadSessionPolicy() {
     try {
-      const res = await LP.api('/api/hijack/session-policy');
+      const res = await this._req('GET', '/api/hijack/session-policy');
       const p = res?.data || {};
       document.getElementById('hjBindSubnet').checked = !!p.bindIpSubnet;
       document.getElementById('hjBindUa').checked = !!p.bindUserAgent;
@@ -654,7 +663,7 @@ const SecurityCenter = {
 
   async saveSessionPolicy() {
     try {
-      await LP.api('/api/hijack/session-policy', 'POST', {
+      await this._req('POST', '/api/hijack/session-policy', {
         bindIpSubnet: document.getElementById('hjBindSubnet').checked,
         bindUserAgent: document.getElementById('hjBindUa').checked,
         stepUpDestructiveActions: document.getElementById('hjStepUp').checked,
@@ -670,7 +679,7 @@ const SecurityCenter = {
   async revokeAllSessions() {
     if (!(await LP.confirm('Revoke ALL active sessions across all users? Everyone will have to log in again.', 'Revoke All Sessions'))) return;
     try {
-      const res = await LP.api('/api/hijack/sessions/revoke-all', 'POST', {});
+      const res = await this._req('POST', '/api/hijack/sessions/revoke-all', {});
       LP.success(`Revoked ${res?.data?.revoked ?? 0} active session(s).`);
     } catch (err) {
       LP.error('Revoke failed: ' + (err.message || err));
@@ -686,7 +695,7 @@ const SecurityCenter = {
     const badge = document.getElementById('soarPanicBadge');
     if (!badge) return;
     try {
-      const res = await LP.api('/api/soar/overview');
+      const res = await this._req('GET', '/api/soar/overview');
       const active = !!res?.data?.panicLockdownActive;
       badge.textContent = active ? 'LOCKDOWN ACTIVE' : 'Standby';
       badge.className = 'badge ' + (active ? 'bg-danger' : 'bg-success');
@@ -699,7 +708,7 @@ const SecurityCenter = {
       : 'Release Emergency Panic Lockdown and disable Under-Attack Mode?';
     if (!(await LP.confirm(msg, 'Panic Lockdown'))) return;
     try {
-      await LP.api('/api/soar/panic-lockdown', 'POST', { action });
+      await this._req('POST', '/api/soar/panic-lockdown', { action });
       LP.success(action === 'engage' ? 'Panic Lockdown ENGAGED!' : 'Panic Lockdown released.');
       await Promise.all([this.loadSoarAll(), this.loadGatewayStatus()]);
     } catch (err) {
@@ -711,7 +720,7 @@ const SecurityCenter = {
     const tbody = document.getElementById('scPlaybooksBody');
     if (!tbody) return;
     try {
-      const res = await LP.api('/api/soar/playbooks');
+      const res = await this._req('GET', '/api/soar/playbooks');
       const items = LP.asArray(res?.data, 'playbooks');
       tbody.innerHTML = items.map(p => {
         const runH = LP.registerInlineHandler('click', () => SecurityCenter.runPlaybook(p.id));
@@ -730,7 +739,7 @@ const SecurityCenter = {
 
   async togglePlaybook(id, enabled) {
     try {
-      await LP.api(`/api/soar/playbooks/${encodeURIComponent(id)}/toggle`, 'POST', { enabled });
+      await this._req('POST', `/api/soar/playbooks/${encodeURIComponent(id)}/toggle`, { enabled });
       await this.loadPlaybooks();
     } catch (err) {
       LP.error('Toggle playbook failed: ' + (err.message || err));
@@ -739,7 +748,7 @@ const SecurityCenter = {
 
   async runPlaybook(id) {
     try {
-      await LP.api(`/api/soar/playbooks/${encodeURIComponent(id)}/run`, 'POST', {});
+      await this._req('POST', `/api/soar/playbooks/${encodeURIComponent(id)}/run`, {});
       LP.success('SOAR playbook executed.');
       await this.loadSoarAll();
     } catch (err) {
@@ -751,7 +760,7 @@ const SecurityCenter = {
     const tbody = document.getElementById('scCasesBody');
     if (!tbody) return;
     try {
-      const res = await LP.api('/api/soar/cases');
+      const res = await this._req('GET', '/api/soar/cases');
       const items = LP.asArray(res?.data, 'cases');
       if (!items.length) {
         tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3">No incident cases opened.</td></tr>';
@@ -780,7 +789,7 @@ const SecurityCenter = {
     const srcIp = document.getElementById('soarCaseIp').value.trim() || null;
     if (!title) return LP.warning('Enter a case title.');
     try {
-      await LP.api('/api/soar/cases', 'POST', { title, severity, srcIp });
+      await this._req('POST', '/api/soar/cases', { title, severity, srcIp });
       document.getElementById('soarCaseTitle').value = '';
       document.getElementById('soarCaseIp').value = '';
       LP.success('Incident case created.');
@@ -792,7 +801,7 @@ const SecurityCenter = {
 
   async setCaseStatus(id, status) {
     try {
-      await LP.api(`/api/soar/cases/${encodeURIComponent(id)}/status`, 'POST', { status });
+      await this._req('POST', `/api/soar/cases/${encodeURIComponent(id)}/status`, { status });
       await this.loadCases();
     } catch (err) {
       LP.error('Update case failed: ' + (err.message || err));
@@ -801,7 +810,7 @@ const SecurityCenter = {
 
   async downloadCaseStix(id) {
     try {
-      const res = await LP.api(`/api/soar/cases/${encodeURIComponent(id)}/stix`);
+      const res = await this._req('GET', `/api/soar/cases/${encodeURIComponent(id)}/stix`);
       const blob = new Blob([JSON.stringify(res?.data || {}, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -825,7 +834,7 @@ const SecurityCenter = {
     const tbody = document.getElementById('scMeshBansBody');
     if (!tbody) return;
     try {
-      const res = await LP.api('/api/fleet/mesh-bans');
+      const res = await this._req('GET', '/api/fleet/mesh-bans');
       const items = LP.asArray(res?.data, 'bans');
       if (!items.length) {
         tbody.innerHTML = '<tr><td colspan="3" class="text-center text-muted py-2">No fleet mesh bans yet.</td></tr>';
@@ -844,7 +853,7 @@ const SecurityCenter = {
     const reason = document.getElementById('meshBanReason').value.trim();
     if (!target) return LP.warning('Enter a public IPv4 or CIDR.');
     try {
-      const res = await LP.api('/api/fleet/mesh-ban', 'POST', { target, reason });
+      const res = await this._req('POST', '/api/fleet/mesh-ban', { target, reason });
       document.getElementById('meshBanTarget').value = '';
       document.getElementById('meshBanReason').value = '';
       LP.success(`Mesh ban propagated to ${res?.data?.propagatedNodes ?? 0} peer node(s).`);
@@ -856,7 +865,7 @@ const SecurityCenter = {
 
   async exportSiem(format) {
     try {
-      const res = await LP.api(`/api/interop/export?format=${encodeURIComponent(format)}&limit=100`);
+      const res = await this._req('GET', `/api/interop/export?format=${encodeURIComponent(format)}&limit=100`);
       const payload = res?.data?.payload;
       const text = typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2);
       const ext = format === 'cef' ? 'cef.log' : `${format}.json`;
@@ -879,7 +888,7 @@ const SecurityCenter = {
     const tbody = document.getElementById('scSinksBody');
     if (!tbody) return;
     try {
-      const res = await LP.api('/api/interop/sinks');
+      const res = await this._req('GET', '/api/interop/sinks');
       const items = LP.asArray(res?.data, 'sinks');
       if (!items.length) {
         tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-2">No external SIEM sinks configured.</td></tr>';
@@ -907,7 +916,7 @@ const SecurityCenter = {
     const endpoint = document.getElementById('sinkEndpoint').value.trim();
     if (!name || !endpoint) return LP.warning('Enter sink name and endpoint.');
     try {
-      await LP.api('/api/interop/sinks', 'POST', { name, sinkType, endpoint, format: 'ecs' });
+      await this._req('POST', '/api/interop/sinks', { name, sinkType, endpoint, format: 'ecs' });
       document.getElementById('sinkName').value = '';
       document.getElementById('sinkEndpoint').value = '';
       LP.success('Interop sink added.');
@@ -919,7 +928,7 @@ const SecurityCenter = {
 
   async testSink(id) {
     try {
-      const res = await LP.api(`/api/interop/sinks/${encodeURIComponent(id)}/test`, 'POST');
+      const res = await this._req('POST', `/api/interop/sinks/${encodeURIComponent(id)}/test`);
       if (res?.data?.ok) LP.success('Sink connectivity test passed.');
       else LP.warning('Sink test result: ' + (res?.data?.status || 'failed'));
       await this.loadSinks();
@@ -930,7 +939,7 @@ const SecurityCenter = {
 
   async deleteSink(id) {
     try {
-      await LP.api(`/api/interop/sinks/${encodeURIComponent(id)}`, 'DELETE');
+      await this._req('DELETE', `/api/interop/sinks/${encodeURIComponent(id)}`);
       await this.loadSinks();
     } catch (err) {
       LP.error('Delete sink failed: ' + (err.message || err));
@@ -943,7 +952,7 @@ const SecurityCenter = {
     if (!prompt) return LP.warning('Enter a security question.');
     out.textContent = 'Analyzing XDR context (secrets redacted)...';
     try {
-      const res = await LP.api('/api/interop/ai-copilot', 'POST', { prompt });
+      const res = await this._req('POST', '/api/interop/ai-copilot', { prompt });
       out.textContent = res?.data?.answer || 'No response.';
     } catch (err) {
       out.textContent = 'Co-Pilot error: ' + (err.message || err);
@@ -952,6 +961,7 @@ const SecurityCenter = {
 };
 
 window.SecurityCenter = SecurityCenter;
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  await LP.init();
   SecurityCenter.refreshAll();
 });

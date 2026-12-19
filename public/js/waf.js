@@ -25,7 +25,7 @@ const WAFPage = {
             </td>
             <td style="color:var(--text-secondary);font-size:12px;">${LP.escHtml(r.description || '-')}</td>
             <td style="text-align:right">
-              <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('WAFPage.deleteRule', (LP.encJsArg(r._id)))
+              <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('WAFPage.deleteRule', (LP.encJsArg(r._id || r.id)))
     })}" style="color:var(--accent-danger)">
                 <i class="bi bi-trash"></i> Delete
               </button>
@@ -87,8 +87,17 @@ const WAFPage = {
     logsEl.textContent = 'Loading Fail2Ban logs...';
     try {
       const res = await LP.get('/waf/fail2ban/logs');
-      if (res?.success && Array.isArray(res.data)) {
-        logsEl.textContent = res.data.join('\n');
+      if (res?.success) {
+        const logs = Array.isArray(res.data) ? res.data : LP.asArray(res.data, 'logs');
+        if (logs.length > 0) {
+          logsEl.textContent = logs.join('\n');
+        } else if (res.data && res.data.installed === false) {
+          logsEl.textContent = 'Fail2Ban is not installed on this server.';
+        } else if (res.data && res.data.active === false) {
+          logsEl.textContent = 'Fail2Ban service is stopped.';
+        } else {
+          logsEl.textContent = (res.data?.status && res.data.status.trim()) || 'No Fail2Ban intrusion events logged yet.';
+        }
       } else {
         logsEl.textContent = 'Failed to load Fail2Ban logs.';
       }
@@ -470,14 +479,14 @@ const WAFPage = {
               Showing <strong>${start + 1}</strong> to <strong>${Math.min(end, this._filteredThreats.length)}</strong> of <strong>${this._filteredThreats.length}</strong> attacks
             </span>
             <div class="btn-group" style="gap:4px;">
-              <button class="btn-lp btn-lp-sm btn-lp-ghost" ${this._threatsPage === 1 ? 'disabled' : ''} data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { WAFPage.changeThreatsPage((this._threatsPage - 1))
+              <button class="btn-lp btn-lp-sm btn-lp-ghost" ${this._threatsPage === 1 ? 'disabled' : ''} data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { WAFPage.changeThreatsPage((WAFPage._threatsPage - 1))
     })}">
                 <i class="bi bi-chevron-left me-1"></i> Prev
               </button>
               <span class="btn-lp btn-lp-sm btn-lp-ghost" style="pointer-events:none; font-weight:600;">
                 Page ${this._threatsPage} / ${totalPages}
               </span>
-              <button class="btn-lp btn-lp-sm btn-lp-ghost" ${this._threatsPage === totalPages ? 'disabled' : ''} data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { WAFPage.changeThreatsPage((this._threatsPage + 1))
+              <button class="btn-lp btn-lp-sm btn-lp-ghost" ${this._threatsPage === totalPages ? 'disabled' : ''} data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { WAFPage.changeThreatsPage((WAFPage._threatsPage + 1))
     })}">
                 Next <i class="bi bi-chevron-right ms-1"></i>
               </button>

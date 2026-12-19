@@ -52,15 +52,35 @@
       <form id="addRuleForm" data-lp-submit="FirewallPage.addRule">
         <div class="modal-body">
           <div class="lp-form-group">
-            <label class="lp-label">Port</label>
-            <input type="number" id="rulePort" class="lp-input" placeholder="e.g. 8080" required>
+            <label class="lp-label">Direction</label>
+            <select id="ruleDirection" class="lp-input" required>
+              <option value="in">Inbound (IN)</option>
+              <option value="out">Outbound (OUT)</option>
+            </select>
+          </div>
+          <div class="lp-form-group">
+            <label class="lp-label">Access Scope / Source (From)</label>
+            <select id="ruleSourcePreset" class="lp-input" data-lp-change="FirewallPage.onSourcePresetChange" data-lp-pass-value="true">
+              <option value="any">Any / Allow All (0.0.0.0/0)</option>
+              <option value="127.0.0.1">Localhost Only (127.0.0.1)</option>
+              <option value="lan" id="ruleLanOption">Local Network (Same Segment)</option>
+              <option value="custom">Custom IP / CIDR</option>
+            </select>
+          </div>
+          <div class="lp-form-group" id="ruleCustomFromWrap" style="display:none;">
+            <label class="lp-label">Custom IP / CIDR</label>
+            <input type="text" id="ruleCustomFrom" class="lp-input font-mono" placeholder="e.g. 192.168.1.0/24 or 10.0.0.5">
+          </div>
+          <div class="lp-form-group">
+            <label class="lp-label">Port <span class="text-muted" style="font-size:11px;">(optional when Source is restricted)</span></label>
+            <input type="number" id="rulePort" class="lp-input" min="1" max="65535" placeholder="e.g. 8080 (leave blank for all ports)">
           </div>
           <div class="lp-form-group">
             <label class="lp-label">Protocol</label>
             <select id="ruleProtocol" class="lp-input" required>
+              <option value="any">Any (TCP/UDP)</option>
               <option value="tcp">TCP</option>
               <option value="udp">UDP</option>
-              <option value="any">Any (TCP/UDP)</option>
             </select>
           </div>
           <div class="lp-form-group">
@@ -68,6 +88,8 @@
             <select id="ruleAction" class="lp-input" required>
               <option value="allow">Allow</option>
               <option value="deny">Deny</option>
+              <option value="reject">Reject</option>
+              <option value="limit">Limit (Rate-Limit)</option>
             </select>
           </div>
         </div>

@@ -16,23 +16,89 @@ pub struct FirewallRuleBody {
     pub backend: Option<String>,
     pub action: String,
     pub direction: Option<String>,
-    pub port: Value,
+    pub port: Option<Value>,
     pub protocol: Option<String>,
+    pub from: Option<String>,
 }
 
-fn parse_port(val: &Value) -> Result<u16, AppError> {
-    if let Some(n) = val.as_u64() {
+fn parse_optional_port(val: Option<&Value>) -> Result<Option<u16>, AppError> {
+    let Some(v) = val else {
+        return Ok(None);
+    };
+    if v.is_null() {
+        return Ok(None);
+    }
+    if let Some(n) = v.as_u64() {
         if (1..=65535).contains(&n) {
-            return Ok(n as u16);
+            return Ok(Some(n as u16));
         }
-    } else if let Some(s) = val.as_str() {
-        if let Ok(n) = s.trim().parse::<u16>() {
+        return Err(AppError::BadRequest("Nomor port tidak valid".into()));
+    }
+    if let Some(s) = v.as_str() {
+        let trimmed = s.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("any") {
+            return Ok(None);
+        }
+        if let Ok(n) = trimmed.parse::<u16>() {
             if n > 0 {
-                return Ok(n);
+                return Ok(Some(n));
+            }
+        }
+        return Err(AppError::BadRequest("Nomor port tidak valid".into()));
+    }
+    Err(AppError::BadRequest("Nomor port tidak valid".into()))
+}
+
+fn normalize_from_source(raw: Option<&str>) -> Result<Option<String>, AppError> {
+    let Some(s) = raw else {
+        return Ok(None);
+    };
+    let t = s.trim();
+    if t.is_empty() || t.eq_ignore_ascii_case("any") || t.eq_ignore_ascii_case("anywhere") || t == "0.0.0.0/0" {
+        return Ok(None);
+    }
+    if let Some((ip_s, mask_s)) = t.split_once('/') {
+        let ip: std::net::Ipv4Addr = ip_s
+            .parse()
+            .map_err(|_| AppError::BadRequest("Source IP/CIDR tidak valid".into()))?;
+        let prefix: u8 = mask_s
+            .parse()
+            .map_err(|_| AppError::BadRequest("Prefix CIDR tidak valid".into()))?;
+        if prefix == 0 || prefix > 32 {
+            return Err(AppError::BadRequest("Prefix CIDR harus 1..32".into()));
+        }
+        return Ok(Some(format!("{ip}/{prefix}")));
+    }
+    let ip: std::net::Ipv4Addr = t
+        .parse()
+        .map_err(|_| AppError::BadRequest("Source IP tidak valid".into()))?;
+    Ok(Some(ip.to_string()))
+}
+
+async fn detect_local_subnets() -> Vec<String> {
+    let out = run_safe_command("ip", &["-o", "-4", "addr", "show", "scope", "global"], 2500).await;
+    let mut subnets: Vec<String> = Vec::new();
+    for line in out.stdout.lines() {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if let Some(pos) = tokens.iter().position(|t| *t == "inet") {
+            if let Some(cidr) = tokens.get(pos + 1) {
+                if let Some((ip_s, mask_s)) = cidr.split_once('/') {
+                    if let (Ok(ip), Ok(prefix)) = (ip_s.parse::<std::net::Ipv4Addr>(), mask_s.parse::<u8>()) {
+                        if (1..=32).contains(&prefix) {
+                            let ip_u32 = u32::from(ip);
+                            let mask_u32 = if prefix == 32 { u32::MAX } else { !0u32 << (32 - prefix) };
+                            let net = std::net::Ipv4Addr::from(ip_u32 & mask_u32);
+                            let entry = format!("{net}/{prefix}");
+                            if !subnets.contains(&entry) {
+                                subnets.push(entry);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
-    Err(AppError::BadRequest("Nomor port tidak valid".into()))
+    subnets
 }
 
 async fn detect_backend() -> &'static str {
@@ -250,11 +316,14 @@ pub async fn get_status(
         _ => (ufw_active, parse_ufw_rules(&ufw.stdout)),
     };
 
+    let local_subnets = detect_local_subnets().await;
+
     Ok(ok(
         json!({
             "backend": backend,
             "isActive": is_active,
             "rules": rules,
+            "localSubnets": local_subnets,
             "ufw": {
                 "installed": ufw_installed,
                 "active": ufw_active,
@@ -281,7 +350,13 @@ pub async fn add_rule(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("firewall", "manage")?;
 
-    let port = parse_port(&body.port)?;
+    let port = parse_optional_port(body.port.as_ref())?;
+    let from = normalize_from_source(body.from.as_deref())?;
+    if port.is_none() && from.is_none() {
+        return Err(AppError::BadRequest(
+            "Isi port atau pilih source IP/CIDR (contoh: 127.0.0.1 atau 192.168.1.0/24)".into(),
+        ));
+    }
     let detected = detect_backend().await;
     let backend = body
         .backend
@@ -289,24 +364,26 @@ pub async fn add_rule(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(detected);
-    let action = body.action.to_lowercase();
-    let direction = body.direction.as_deref().unwrap_or("in").to_lowercase();
-    let proto = body.protocol.as_deref().unwrap_or("tcp").to_lowercase();
+    let action = body.action.trim().to_lowercase();
+    let dir_raw = body.direction.as_deref().unwrap_or("in").trim().to_lowercase();
+    let direction = match dir_raw.as_str() {
+        "in" | "inbound" => "in",
+        "out" | "outbound" => "out",
+        _ => return Err(AppError::BadRequest("Arah aturan firewall harus in/out".into())),
+    };
+    let proto = body.protocol.as_deref().unwrap_or("tcp").trim().to_lowercase();
 
-    if !matches!(action.as_str(), "allow" | "deny" | "reject") {
+    if !matches!(action.as_str(), "allow" | "deny" | "reject" | "limit") {
         return Err(AppError::BadRequest("Aksi firewall tidak valid".into()));
     }
-    if !matches!(direction.as_str(), "in" | "out") {
-        return Err(AppError::BadRequest("Arah aturan firewall harus in/out".into()));
-    }
-    if !matches!(proto.as_str(), "tcp" | "udp") {
-        return Err(AppError::BadRequest("Protokol harus tcp atau udp".into()));
+    if !matches!(proto.as_str(), "tcp" | "udp" | "any") {
+        return Err(AppError::BadRequest("Protokol harus tcp, udp, atau any".into()));
     }
 
     let out = match backend {
         "firewalld" => {
-            let perm_res = if action == "allow" {
-                let port_proto = format!("{port}/{proto}");
+            let perm_res = if from.is_none() && action == "allow" && direction == "in" && proto != "any" {
+                let port_proto = format!("{}/{proto}", port.unwrap_or(0));
                 run_safe_command(
                     "firewall-cmd",
                     &["--permanent", &format!("--add-port={port_proto}")],
@@ -314,10 +391,20 @@ pub async fn add_rule(
                 )
                 .await
             } else {
-                let verdict = if action == "reject" { "reject" } else { "drop" };
-                let rich = format!(
-                    "rule family=\"ipv4\" port port=\"{port}\" protocol=\"{proto}\" {verdict}"
-                );
+                let verdict = match action.as_str() {
+                    "allow" | "limit" => "accept",
+                    "reject" => "reject",
+                    _ => "drop",
+                };
+                let mut rich = String::from("rule family=\"ipv4\"");
+                if let Some(ref src) = from {
+                    rich.push_str(&format!(" source address=\"{src}\""));
+                }
+                if let Some(p) = port {
+                    let eff_proto = if proto == "any" { "tcp" } else { proto.as_str() };
+                    rich.push_str(&format!(" port port=\"{p}\" protocol=\"{eff_proto}\""));
+                }
+                rich.push_str(&format!(" {verdict}"));
                 run_safe_command(
                     "firewall-cmd",
                     &["--permanent", &format!("--add-rich-rule={rich}")],
@@ -359,18 +446,51 @@ pub async fn add_rule(
             )
             .await;
             let chain = if direction == "out" { "output" } else { "input" };
-            let verdict = if action == "allow" { "accept" } else { "drop" };
-            let port_str = port.to_string();
-            run_safe_command(
-                "nft",
-                &["add", "rule", "inet", "filter", chain, &proto, "dport", &port_str, verdict],
-                5000,
-            )
-            .await
+            let verdict = match action.as_str() {
+                "allow" | "limit" => "accept",
+                "reject" => "reject",
+                _ => "drop",
+            };
+            let mut args: Vec<String> = vec!["add".into(), "rule".into(), "inet".into(), "filter".into(), chain.into()];
+            if let Some(ref src) = from {
+                args.push("ip".into());
+                args.push(if direction == "out" { "daddr".into() } else { "saddr".into() });
+                args.push(src.clone());
+            }
+            if let Some(p) = port {
+                let eff_proto = if proto == "any" { "tcp" } else { proto.as_str() };
+                args.push(eff_proto.into());
+                args.push("dport".into());
+                args.push(p.to_string());
+            }
+            args.push(verdict.into());
+            let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+            run_safe_command("nft", &refs, 5000).await
         }
         _ => {
-            let port_proto = format!("{port}/{proto}");
-            run_safe_command("ufw", &[&action, &direction, &port_proto], 5000).await
+            let mut args: Vec<String> = vec![action.clone(), direction.to_string()];
+            if let Some(ref src) = from {
+                args.push("from".into());
+                args.push(src.clone());
+                if let Some(p) = port {
+                    args.push("to".into());
+                    args.push("any".into());
+                    args.push("port".into());
+                    args.push(p.to_string());
+                    if proto != "any" {
+                        args.push("proto".into());
+                        args.push(proto.clone());
+                    }
+                }
+            } else if let Some(p) = port {
+                if proto == "any" {
+                    args.push(p.to_string());
+                } else {
+                    args.push(format!("{p}/{proto}"));
+                }
+            }
+            let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+            run_safe_command("ufw", &refs, 5000).await
         }
     };
 
@@ -388,6 +508,7 @@ pub async fn add_rule(
             "direction": direction,
             "port": port,
             "protocol": proto,
+            "from": from.unwrap_or_else(|| "any".into()),
         }),
         "Aturan firewall berhasil ditambahkan",
     ))
