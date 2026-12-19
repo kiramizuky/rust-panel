@@ -396,7 +396,7 @@ pub async fn list_schemas(
     } else {
         vec!["public".into()]
     };
-    Ok(ok(schemas, "Daftar schema PostgreSQL diambil"))
+    Ok(ok(json!(schemas), "Daftar schema PostgreSQL diambil"))
 }
 
 pub async fn list_tables(

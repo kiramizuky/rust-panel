@@ -152,22 +152,23 @@ pub async fn get_info(
     };
 
     let mut keyspace = Vec::new();
-    if let Some(map) = parsed.as_object() {
-        let mut keys: Vec<&String> = map.keys().filter(|k| k.starts_with("db") && k[2..].chars().all(|c| c.is_ascii_digit()) && k.len() > 2).collect();
-        keys.sort();
-        for k in keys {
-            let v = map.get(k).and_then(|x| x.as_str()).unwrap_or("");
-            let mut ks_keys = 0u64;
-            let mut ks_expires = 0u64;
-            for part in v.split(',') {
-                if let Some(val) = part.strip_prefix("keys=") {
-                    ks_keys = val.parse().unwrap_or(0);
-                } else if let Some(val) = part.strip_prefix("expires=") {
-                    ks_expires = val.parse().unwrap_or(0);
-                }
+    let mut keys: Vec<&String> = parsed
+        .keys()
+        .filter(|k| k.starts_with("db") && k[2..].chars().all(|c| c.is_ascii_digit()) && k.len() > 2)
+        .collect();
+    keys.sort();
+    for k in keys {
+        let v = parsed.get(k).and_then(|x| x.as_str()).unwrap_or("");
+        let mut ks_keys = 0u64;
+        let mut ks_expires = 0u64;
+        for part in v.split(',') {
+            if let Some(val) = part.strip_prefix("keys=") {
+                ks_keys = val.parse().unwrap_or(0);
+            } else if let Some(val) = part.strip_prefix("expires=") {
+                ks_expires = val.parse().unwrap_or(0);
             }
-            keyspace.push(json!({ "db": k, "keys": ks_keys, "expires": ks_expires }));
         }
+        keyspace.push(json!({ "db": k, "keys": ks_keys, "expires": ks_expires }));
     }
 
     Ok(ok(
