@@ -475,32 +475,35 @@ pub async fn install_nvm(
 
 pub async fn nodejs_remote_versions(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("nodejs", "read")?;
-    let out = run_safe_command(
-        "curl",
-        &["-fsSL", "--max-time", "8", "https://nodejs.org/dist/index.json"],
-        10_000,
-    )
-    .await;
-
     let mut versions: Vec<Value> = Vec::new();
-    if out.ok {
-        if let Ok(list) = serde_json::from_str::<Vec<Value>>(&out.stdout) {
-            for item in list.into_iter() {
-                if let Some(lts) = item["lts"].as_str() {
-                    if let Some(ver) = item["version"].as_str() {
-                        versions.push(json!({
-                            "version": ver.trim_start_matches('v'),
-                            "lts": lts,
-                            "date": item["date"].as_str().unwrap_or(""),
-                        }));
-                        if versions.len() >= 20 {
-                            break;
+    if let Ok((status, body)) = panelku_core::http::request_json(
+        "GET",
+        "https://nodejs.org/dist/index.json",
+        &[],
+        None,
+        8,
+    )
+    .await
+    {
+        if (200..300).contains(&status) {
+            if let Ok(list) = serde_json::from_str::<Vec<Value>>(&body) {
+                for item in list.into_iter() {
+                    if let Some(lts) = item["lts"].as_str() {
+                        if let Some(ver) = item["version"].as_str() {
+                            versions.push(json!({
+                                "version": ver.trim_start_matches('v'),
+                                "lts": lts,
+                                "date": item["date"].as_str().unwrap_or(""),
+                            }));
+                            if versions.len() >= 20 {
+                                break;
+                            }
                         }
                     }
                 }
+                // nodejs.js calls versions.slice(-20).reverse(), so reverse so newest ends up first
+                versions.reverse();
             }
-            // nodejs.js calls versions.slice(-20).reverse(), so reverse so newest ends up first
-            versions.reverse();
         }
     }
 
