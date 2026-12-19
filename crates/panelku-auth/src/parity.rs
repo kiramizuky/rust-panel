@@ -1,4 +1,4 @@
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
 use axum::Json;
 use chrono::Utc;
@@ -1441,36 +1441,129 @@ pub async fn audit_stats(
     ))
 }
 
-pub async fn get_password_policy(
-    user: AuthUser,
-    State(ctx): State<AuthCtx>,
-) -> Result<impl IntoResponse, AppError> {
-    user.require_permission("settings", "read")?;
-    let row: Option<(Option<String>,)> =
-        sqlx::query_as("SELECT value FROM settings WHERE key = 'password_policy'")
-            .fetch_optional(&ctx.db)
-            .await?;
-    let policy: Value = row
-        .and_then(|(v,)| v)
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| {
-            json!({
-                "minLength": 8,
-                "requireUppercase": true,
-                "requireNumber": true,
-                "requireSpecial": false,
-                "maxAgeDays": 90
-            })
-        });
-    Ok(ok(json!({ "policy": policy }), "Password policy retrieved"))
+fn default_password_policy() -> Value {
+    json!({
+        "minLength": 12,
+        "expiryDays": 90,
+        "reminderDays": 14,
+        "requireUppercase": true,
+        "requireLowercase": true,
+        "requireNumber": true,
+        "requireSpecial": true,
+        "expiryEnabled": false
+    })
 }
 
-pub async fn update_password_policy(
-    user: AuthUser,
-    State(ctx): State<AuthCtx>,
-    Json(body): Json<Value>,
-) -> Result<impl IntoResponse, AppError> {
-    user.require_permission("settings", "manage")?;
+fn normalize_password_policy(raw: &Value) -> Result<Value, AppError> {
+    let src = if raw.get("minLength").is_none() && raw.get("data").is_some_and(|d| d.is_object()) {
+        &raw["data"]
+    } else {
+        raw
+    };
+    let def = default_password_policy();
+    let min_length = src
+        .get("minLength")
+        .and_then(|v| v.as_u64())
+        .unwrap_or_else(|| def["minLength"].as_u64().unwrap_or(12));
+    if !(6..=128).contains(&min_length) {
+        return Err(AppError::BadRequest(
+            "minLength must be between 6 and 128".into(),
+        ));
+    }
+    let expiry_days = src
+        .get("expiryDays")
+        .or_else(|| src.get("maxAgeDays"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or_else(|| def["expiryDays"].as_u64().unwrap_or(90));
+    if !(1..=3650).contains(&expiry_days) {
+        return Err(AppError::BadRequest(
+            "expiryDays must be between 1 and 3650".into(),
+        ));
+    }
+    let reminder_days = src
+        .get("reminderDays")
+        .and_then(|v| v.as_u64())
+        .unwrap_or_else(|| def["reminderDays"].as_u64().unwrap_or(14));
+    if !(1..=90).contains(&reminder_days) {
+        return Err(AppError::BadRequest(
+            "reminderDays must be between 1 and 90".into(),
+        ));
+    }
+    let require_uppercase = src
+        .get("requireUppercase")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let require_lowercase = src
+        .get("requireLowercase")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let require_number = src
+        .get("requireNumber")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let require_special = src
+        .get("requireSpecial")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let expiry_enabled = src
+        .get("expiryEnabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    Ok(json!({
+        "minLength": min_length,
+        "expiryDays": expiry_days,
+        "reminderDays": reminder_days,
+        "requireUppercase": require_uppercase,
+        "requireLowercase": require_lowercase,
+        "requireNumber": require_number,
+        "requireSpecial": require_special,
+        "expiryEnabled": expiry_enabled
+    }))
+}
+
+async fn load_password_policy(db: &sqlx::SqlitePool) -> Result<Value, AppError> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'password_policy'")
+            .fetch_optional(db)
+            .await?;
+    let parsed = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    match parsed {
+        Some(val) => Ok(normalize_password_policy(&val).unwrap_or_else(|_| default_password_policy())),
+        None => Ok(default_password_policy()),
+    }
+}
+
+async fn save_password_policy_and_history(
+    db: &sqlx::SqlitePool,
+    username: &str,
+    policy: &Value,
+    action: &str,
+    summary: &str,
+) -> Result<(), AppError> {
+    let prev = load_password_policy(db).await?;
+    let mut changes: Vec<Value> = Vec::new();
+    for field in [
+        "minLength",
+        "requireUppercase",
+        "requireLowercase",
+        "requireNumber",
+        "requireSpecial",
+        "expiryEnabled",
+        "expiryDays",
+        "reminderDays",
+    ] {
+        if prev.get(field) != policy.get(field) {
+            changes.push(json!({
+                "field": field,
+                "from": prev.get(field).cloned().unwrap_or(Value::Null),
+                "to": policy.get(field).cloned().unwrap_or(Value::Null),
+            }));
+        }
+    }
+
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     sqlx::query(
@@ -1479,15 +1572,14 @@ pub async fn update_password_policy(
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
     )
     .bind(&id)
-    .bind(body.to_string())
+    .bind(policy.to_string())
     .bind(&now)
-    .execute(&ctx.db)
+    .execute(db)
     .await?;
 
-    // Append to password_policy_history in SQLite settings
     let hist_row: Option<(Option<String>,)> =
         sqlx::query_as("SELECT value FROM settings WHERE key = 'password_policy_history'")
-            .fetch_optional(&ctx.db)
+            .fetch_optional(db)
             .await?;
     let mut history: Vec<Value> = hist_row
         .and_then(|(v,)| v)
@@ -1497,9 +1589,14 @@ pub async fn update_password_policy(
         0,
         json!({
             "id": Uuid::new_v4().to_string(),
-            "changedBy": user.username,
+            "timestamp": now,
+            "username": username,
+            "changedBy": username,
             "changedAt": now,
-            "policy": body,
+            "action": action,
+            "summary": summary,
+            "details": { "changes": changes },
+            "policy": policy,
         }),
     );
     history.truncate(50);
@@ -1512,10 +1609,243 @@ pub async fn update_password_policy(
     .bind(&hist_id)
     .bind(serde_json::to_string(&history).unwrap_or_else(|_| "[]".into()))
     .bind(&now)
-    .execute(&ctx.db)
+    .execute(db)
     .await?;
+    Ok(())
+}
 
-    Ok(ok(json!({ "saved": true }), "Password policy updated"))
+fn validate_remote_policy_url(raw: &str) -> Result<String, AppError> {
+    let url = raw.trim();
+    let rest = if let Some(r) = url.strip_prefix("https://") {
+        r
+    } else if let Some(r) = url.strip_prefix("http://") {
+        r
+    } else {
+        return Err(AppError::BadRequest(
+            "URL must start with https:// or http://".into(),
+        ));
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or("");
+    let host = if let Some(stripped) = host_port.strip_prefix('[') {
+        stripped.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    let h = host.trim().to_ascii_lowercase();
+    if h.is_empty()
+        || h == "localhost"
+        || h.ends_with(".local")
+        || h.ends_with(".internal")
+        || h == "::1"
+        || h == "::"
+        || h.starts_with("127.")
+        || h.starts_with("0.")
+        || h.starts_with("10.")
+        || h.starts_with("192.168.")
+        || h.starts_with("169.254.")
+    {
+        return Err(AppError::BadRequest(
+            "Blocked private or loopback policy URL host".into(),
+        ));
+    }
+    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
+        let blocked = match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_multicast()
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback() || v6.is_unspecified() || v6.is_multicast()
+            }
+        };
+        if blocked {
+            return Err(AppError::BadRequest(
+                "Blocked private or loopback IP host".into(),
+            ));
+        }
+    }
+    Ok(url.to_string())
+}
+
+pub async fn get_password_policy(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "read")?;
+    let policy = load_password_policy(&ctx.db).await?;
+    let mut payload = policy.clone();
+    if let Some(map) = payload.as_object_mut() {
+        map.insert("policy".into(), policy);
+    }
+    Ok(ok(payload, "Password policy retrieved"))
+}
+
+pub async fn update_password_policy(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "manage")?;
+    let policy = normalize_password_policy(&body)?;
+    save_password_policy_and_history(
+        &ctx.db,
+        &user.username,
+        &policy,
+        "PASSWORD_POLICY_UPDATED",
+        "Password policy updated",
+    )
+    .await?;
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "password_policy.update",
+        "settings",
+        Some("password_policy".into()),
+        None,
+    );
+    Ok(ok(json!({ "saved": true, "policy": policy }), "Password policy updated"))
+}
+
+pub async fn reset_password_policy(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "manage")?;
+    let policy = default_password_policy();
+    save_password_policy_and_history(
+        &ctx.db,
+        &user.username,
+        &policy,
+        "PASSWORD_POLICY_RESET",
+        "Password policy reset to defaults",
+    )
+    .await?;
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "password_policy.reset",
+        "settings",
+        Some("password_policy".into()),
+        None,
+    );
+    Ok(ok(policy, "Password policy reset to defaults"))
+}
+
+#[derive(Deserialize)]
+pub struct ValidatePasswordBody {
+    pub password: String,
+}
+
+pub async fn validate_password_policy(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Json(body): Json<ValidatePasswordBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "read")?;
+    let policy = load_password_policy(&ctx.db).await?;
+    let min_len = policy["minLength"].as_u64().unwrap_or(12) as usize;
+    let pw = &body.password;
+    let mut errors: Vec<String> = Vec::new();
+    if pw.chars().count() < min_len {
+        errors.push(format!("Password must be at least {min_len} characters long"));
+    }
+    if policy["requireUppercase"].as_bool().unwrap_or(true) && !pw.chars().any(|c| c.is_uppercase()) {
+        errors.push("Password must contain at least one uppercase letter".into());
+    }
+    if policy["requireLowercase"].as_bool().unwrap_or(true) && !pw.chars().any(|c| c.is_lowercase()) {
+        errors.push("Password must contain at least one lowercase letter".into());
+    }
+    if policy["requireNumber"].as_bool().unwrap_or(true) && !pw.chars().any(|c| c.is_ascii_digit()) {
+        errors.push("Password must contain at least one digit".into());
+    }
+    if policy["requireSpecial"].as_bool().unwrap_or(true) && !pw.chars().any(|c| !c.is_alphanumeric()) {
+        errors.push("Password must contain at least one special character".into());
+    }
+    Ok(ok(
+        json!({ "valid": errors.is_empty(), "errors": errors }),
+        "Password validated",
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct PreviewPolicyUrlQuery {
+    pub url: String,
+}
+
+pub async fn preview_password_policy_url(
+    user: AuthUser,
+    Query(q): Query<PreviewPolicyUrlQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "read")?;
+    let safe_url = validate_remote_policy_url(&q.url)?;
+    let (status, resp_body) =
+        panelku_core::http::request_json("GET", &safe_url, &[], None, 6)
+            .await
+            .map_err(AppError::BadRequest)?;
+    if !(200..300).contains(&status) {
+        return Err(AppError::BadRequest(format!(
+            "Remote server returned HTTP {status}"
+        )));
+    }
+    let parsed: Value = serde_json::from_str(&resp_body)
+        .map_err(|_| AppError::BadRequest("Remote URL did not return valid JSON".into()))?;
+    let normalized = normalize_password_policy(&parsed)?;
+    Ok(ok(
+        json!({
+            "data": normalized,
+            "schema": { "version": "2" },
+            "sourceUrl": safe_url,
+        }),
+        "Policy preview loaded",
+    ))
+}
+
+pub async fn import_password_policy(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "manage")?;
+    let normalized = normalize_password_policy(&body)?;
+    save_password_policy_and_history(
+        &ctx.db,
+        &user.username,
+        &normalized,
+        "PASSWORD_POLICY_IMPORTED",
+        "Password policy imported",
+    )
+    .await?;
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "password_policy.import",
+        "settings",
+        Some("password_policy".into()),
+        None,
+    );
+    Ok(ok(normalized, "Password policy imported"))
+}
+
+pub async fn export_password_policy(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "read")?;
+    let mut policy = load_password_policy(&ctx.db).await?;
+    if let Some(map) = policy.as_object_mut() {
+        map.insert(
+            "_schema".into(),
+            json!({ "version": "2", "exportedAt": Utc::now().to_rfc3339() }),
+        );
+    }
+    Ok(ok(policy, "Password policy exported"))
 }
 
 pub async fn password_policy_history(
@@ -1527,10 +1857,37 @@ pub async fn password_policy_history(
         sqlx::query_as("SELECT value FROM settings WHERE key = 'password_policy_history'")
             .fetch_optional(&ctx.db)
             .await?;
-    let history: Vec<Value> = hist_row
+    let raw_history: Vec<Value> = hist_row
         .and_then(|(v,)| v)
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
+    let history: Vec<Value> = raw_history
+        .into_iter()
+        .map(|mut item| {
+            if let Some(obj) = item.as_object_mut() {
+                if !obj.contains_key("timestamp") {
+                    if let Some(v) = obj.get("changedAt").cloned() {
+                        obj.insert("timestamp".into(), v);
+                    }
+                }
+                if !obj.contains_key("username") {
+                    if let Some(v) = obj.get("changedBy").cloned() {
+                        obj.insert("username".into(), v);
+                    }
+                }
+                if !obj.contains_key("action") {
+                    obj.insert("action".into(), Value::String("PASSWORD_POLICY_UPDATED".into()));
+                }
+                if !obj.contains_key("summary") {
+                    obj.insert("summary".into(), Value::String("Password policy updated".into()));
+                }
+                if !obj.contains_key("details") {
+                    obj.insert("details".into(), json!({ "changes": [] }));
+                }
+            }
+            item
+        })
+        .collect();
     Ok(ok(json!({ "history": history }), "Password policy history retrieved"))
 }
 

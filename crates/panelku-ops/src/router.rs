@@ -97,8 +97,16 @@ where
         )
         .route("/api/system/reboot", post(system::system_reboot))
         .route("/api/system/cloudflare", get(system::cloudflare_status))
+        .route("/api/system/cloudflare/start", post(system::cloudflare_start))
+        .route("/api/system/cloudflare/stop", post(system::cloudflare_stop))
         .route("/api/system/n8n", get(system::n8n_status))
+        .route("/api/system/n8n/start", post(system::n8n_start))
+        .route("/api/system/n8n/stop", post(system::n8n_stop))
+        .route("/api/system/n8n/uninstall", post(system::n8n_uninstall))
         .route("/api/system/tailscale/status", get(system::tailscale_status))
+        .route("/api/system/tailscale/install", post(system::tailscale_install))
+        .route("/api/system/tailscale/up", post(system::tailscale_up))
+        .route("/api/system/tailscale/down", post(system::tailscale_down))
         .route(
             "/api/system/vault/secrets",
             get(system::list_vault_secrets).post(system::save_vault_secret),

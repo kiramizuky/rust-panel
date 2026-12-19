@@ -471,6 +471,48 @@ pub async fn panel_restart(user: AuthUser) -> Result<impl IntoResponse, AppError
     Ok(ok(json!({ "restarting": true }), "Panel restart scheduled"))
 }
 
+async fn docker_inspect_named(candidates: &[&str]) -> (bool, Option<serde_json::Value>) {
+    let docker_ok = run_safe_command("docker", &["info", "--format", "{{.ServerVersion}}"], 4000)
+        .await
+        .ok;
+    if !docker_ok {
+        return (false, None);
+    }
+    let ps = run_safe_command(
+        "docker",
+        &[
+            "ps",
+            "-a",
+            "--format",
+            "{{.ID}}|{{.Names}}|{{.Status}}|{{.State}}|{{.Ports}}",
+        ],
+        4000,
+    )
+    .await;
+    if !ps.ok {
+        return (true, None);
+    }
+    for target in candidates {
+        for line in ps.stdout.lines() {
+            let parts: Vec<&str> = line.splitn(5, '|').collect();
+            let name = parts.get(1).copied().unwrap_or("").trim();
+            if name == *target {
+                return (
+                    true,
+                    Some(json!({
+                        "id": parts.first().copied().unwrap_or("").trim(),
+                        "name": name,
+                        "status": parts.get(2).copied().unwrap_or("").trim(),
+                        "state": parts.get(3).copied().unwrap_or("").trim().to_ascii_lowercase(),
+                        "ports": parts.get(4).copied().unwrap_or("").trim(),
+                    })),
+                );
+            }
+        }
+    }
+    (true, None)
+}
+
 pub async fn tailscale_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
     let ts_installed = run_safe_command("which", &["tailscale"], 2000).await.ok;
@@ -490,10 +532,68 @@ pub async fn tailscale_status(user: AuthUser) -> Result<impl IntoResponse, AppEr
         json!({})
     };
     let running = ts_json["BackendState"].as_str() == Some("Running");
+    let self_ip = ts_json["Self"]["TailscaleIPs"]
+        .as_array()
+        .or_else(|| ts_json["TailscaleIPs"].as_array())
+        .and_then(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str())
+                .find(|ip| !ip.contains(':'))
+                .or_else(|| arr.first().and_then(|v| v.as_str()))
+        })
+        .unwrap_or("")
+        .to_string();
+
+    let mut peers: Vec<serde_json::Value> = Vec::new();
+    if let Some(peer_map) = ts_json["Peer"].as_object() {
+        for (id, p) in peer_map {
+            let host = p["HostName"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| p["DNSName"].as_str())
+                .unwrap_or(id.as_str())
+                .trim_end_matches('.');
+            let ip = p["TailscaleIPs"]
+                .as_array()
+                .and_then(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str())
+                        .find(|s| !s.contains(':'))
+                        .or_else(|| arr.first().and_then(|v| v.as_str()))
+                })
+                .unwrap_or("");
+            let online = p["Online"].as_bool().unwrap_or(false);
+            let active = p["Active"].as_bool().unwrap_or(false);
+            let status_label = if active {
+                "active"
+            } else if online {
+                "idle"
+            } else {
+                "offline"
+            };
+            peers.push(json!({
+                "id": id,
+                "host": host,
+                "hostName": p["HostName"].as_str().unwrap_or(""),
+                "dnsName": p["DNSName"].as_str().unwrap_or(""),
+                "user": p["UserID"].as_i64().map(|u| format!("uid:{u}")).unwrap_or_default(),
+                "ip": ip,
+                "ips": p["TailscaleIPs"],
+                "os": p["OS"].as_str().unwrap_or("linux"),
+                "online": online,
+                "active": active,
+                "status": status_label,
+            }));
+        }
+    }
+
     Ok(ok(
         json!({
             "installed": ts_installed,
             "running": running,
+            "connected": running,
+            "ip": self_ip,
+            "peers": peers,
             "backendState": ts_json["BackendState"].as_str().unwrap_or("Stopped"),
             "self": ts_json["Self"],
             "ips": ts_json["TailscaleIPs"],
@@ -503,13 +603,169 @@ pub async fn tailscale_status(user: AuthUser) -> Result<impl IntoResponse, AppEr
     ))
 }
 
+pub async fn tailscale_install(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let guard = ctx
+        .locks
+        .try_acquire_owned("pkg:install:tailscale")
+        .map_err(AppError::Conflict)?;
+    let install_cmd = panelku_core::distro::pkg_install_cmd("tailscale").await;
+    let cmd = format!(
+        "({install_cmd}) && (systemctl enable --now tailscaled >/dev/null 2>&1 || true)"
+    );
+    let process_id = ctx
+        .processes
+        .spawn_command(
+            "Install Tailscale VPN",
+            "bash",
+            vec!["-c".into(), cmd],
+            Some(guard),
+        )
+        .await;
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "tailscale.install",
+        "system",
+        Some("tailscale".into()),
+        None,
+    );
+    Ok(ok(
+        json!({ "processId": process_id, "installing": true }),
+        "Tailscale installation started",
+    ))
+}
+
+#[derive(Deserialize, Default)]
+pub struct TailscaleUpBody {
+    #[serde(default)]
+    pub authkey: Option<String>,
+}
+
+pub async fn tailscale_up(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+    body: Option<Json<TailscaleUpBody>>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let authkey = body
+        .and_then(|Json(b)| b.authkey)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let out = if !authkey.is_empty() {
+        if authkey.len() > 256
+            || !authkey
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(AppError::BadRequest("Invalid Tailscale authkey format".into()));
+        }
+        run_safe_command(
+            "tailscale",
+            &["up", "--authkey", &authkey, "--timeout=20s"],
+            25000,
+        )
+        .await
+    } else {
+        run_safe_command("tailscale", &["up", "--timeout=10s"], 15000).await
+    };
+
+    let combined = format!("{}\n{}", out.stdout, out.stderr);
+    let login_url = combined
+        .split_whitespace()
+        .find(|w| w.starts_with("https://login.tailscale.com/"))
+        .map(|s| s.trim_end_matches(['.', ',', ';']).to_string());
+
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "tailscale.up",
+        "system",
+        Some("tailscale".into()),
+        None,
+    );
+
+    if out.ok || login_url.is_some() {
+        Ok(ok(
+            json!({
+                "connected": out.ok,
+                "loginUrl": login_url,
+                "stdout": out.stdout.trim(),
+                "stderr": out.stderr.trim(),
+            }),
+            if login_url.is_some() {
+                "Tailscale authentication URL ready"
+            } else {
+                "Tailscale connected"
+            },
+        ))
+    } else {
+        let msg = if out.stderr.trim().is_empty() {
+            out.stdout.trim().to_string()
+        } else {
+            out.stderr.trim().to_string()
+        };
+        Err(AppError::Internal(if msg.is_empty() {
+            "Failed to start Tailscale".into()
+        } else {
+            msg
+        }))
+    }
+}
+
+pub async fn tailscale_down(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let out = run_safe_command("tailscale", &["down"], 10000).await;
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "tailscale.down",
+        "system",
+        Some("tailscale".into()),
+        None,
+    );
+    if out.ok {
+        Ok(ok(json!({ "connected": false }), "Tailscale disconnected"))
+    } else {
+        Err(AppError::Internal(out.stderr))
+    }
+}
+
 pub async fn cloudflare_status(
     user: AuthUser,
     State(ctx): State<OpsCtx>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
     let installed = run_safe_command("which", &["cloudflared"], 2000).await.ok;
-    let (_unit, running, svc_state) = panelku_core::distro::service_is_active("cloudflared").await;
+    let (_unit, svc_running, svc_state) = panelku_core::distro::service_is_active("cloudflared").await;
+    let (docker_ok, container_info) =
+        docker_inspect_named(&["cloudflared", "panelku-cloudflared"]).await;
+    let container_state = container_info
+        .as_ref()
+        .and_then(|c| c["state"].as_str())
+        .unwrap_or("");
+    let running = svc_running || container_state == "running";
+    let status = if running {
+        "running"
+    } else if !docker_ok && !installed {
+        "docker_not_running"
+    } else if !container_state.is_empty() {
+        container_state
+    } else if installed {
+        "stopped"
+    } else {
+        "not_installed"
+    };
     let version = if installed {
         run_safe_command("cloudflared", &["--version"], 2000)
             .await
@@ -527,7 +783,9 @@ pub async fn cloudflare_status(
     .unwrap_or(0);
     Ok(ok(
         json!({
-            "installed": installed,
+            "status": status,
+            "info": container_info,
+            "installed": installed || container_info.is_some(),
             "running": running,
             "serviceState": svc_state,
             "version": version,
@@ -537,33 +795,136 @@ pub async fn cloudflare_status(
     ))
 }
 
+#[derive(Deserialize)]
+pub struct CloudflareStartBody {
+    pub token: String,
+}
+
+pub async fn cloudflare_start(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+    Json(body): Json<CloudflareStartBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let token = body.token.trim();
+    if token.is_empty()
+        || token.len() > 2048
+        || !token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '='))
+    {
+        return Err(AppError::BadRequest(
+            "Invalid Cloudflare Tunnel token format".into(),
+        ));
+    }
+    let docker_ok = run_safe_command("docker", &["info", "--format", "{{.ServerVersion}}"], 4000)
+        .await
+        .ok;
+    if !docker_ok {
+        return Err(AppError::BadRequest(
+            "Docker is not running. Start Docker first to run Cloudflare Tunnel.".into(),
+        ));
+    }
+    let _ = run_safe_command("docker", &["rm", "-f", "cloudflared", "panelku-cloudflared"], 8000).await;
+    let out = run_safe_command(
+        "docker",
+        &[
+            "run",
+            "-d",
+            "--name",
+            "cloudflared",
+            "--restart",
+            "unless-stopped",
+            "cloudflare/cloudflared:latest",
+            "tunnel",
+            "--no-autoupdate",
+            "run",
+            "--token",
+            token,
+        ],
+        60000,
+    )
+    .await;
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "cloudflare.start",
+        "system",
+        Some("cloudflared".into()),
+        None,
+    );
+    if out.ok {
+        Ok(ok(
+            json!({
+                "status": "running",
+                "container": "cloudflared",
+                "id": out.stdout.trim(),
+            }),
+            "Cloudflare Tunnel started",
+        ))
+    } else {
+        Err(AppError::Internal(out.stderr))
+    }
+}
+
+pub async fn cloudflare_stop(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let _ = run_safe_command(
+        "docker",
+        &["rm", "-f", "cloudflared", "panelku-cloudflared"],
+        10000,
+    )
+    .await;
+    let _ = panelku_core::distro::service_control("cloudflared", "stop").await;
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "cloudflare.stop",
+        "system",
+        Some("cloudflared".into()),
+        None,
+    );
+    Ok(ok(
+        json!({ "status": "not_installed" }),
+        "Cloudflare Tunnel stopped and removed",
+    ))
+}
+
 pub async fn n8n_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
     let bin_installed = run_safe_command("which", &["n8n"], 2000).await.ok;
     let (_unit, svc_running, svc_state) = panelku_core::distro::service_is_active("n8n").await;
-    let docker_ps = run_safe_command(
-        "docker",
-        &["ps", "--filter", "name=n8n", "--format", "{{.Names}}|{{.Status}}|{{.Ports}}"],
-        3000,
-    )
-    .await;
-    let containers: Vec<serde_json::Value> = docker_ps
-        .stdout
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| {
-            let parts: Vec<&str> = l.splitn(3, '|').collect();
-            json!({
-                "name": parts.first().copied().unwrap_or(""),
-                "status": parts.get(1).copied().unwrap_or(""),
-                "ports": parts.get(2).copied().unwrap_or(""),
-            })
-        })
-        .collect();
+    let (docker_ok, container_info) = docker_inspect_named(&["n8n-container", "n8n"]).await;
+    let containers: Vec<serde_json::Value> = match &container_info {
+        Some(c) => vec![c.clone()],
+        None => Vec::new(),
+    };
+    let container_state = container_info
+        .as_ref()
+        .and_then(|c| c["state"].as_str())
+        .unwrap_or("");
     let probe = panelku_core::http::probe_url("GET", "http://127.0.0.1:5678/healthz", 2).await;
-    let running = svc_running || !containers.is_empty() || probe.is_ok();
+    let running = svc_running || container_state == "running" || probe.is_ok();
+    let status = if running {
+        "running"
+    } else if !docker_ok && !bin_installed {
+        "docker_not_running"
+    } else if !container_state.is_empty() {
+        container_state
+    } else if bin_installed {
+        "stopped"
+    } else {
+        "not_installed"
+    };
     Ok(ok(
         json!({
+            "status": status,
+            "info": container_info,
             "installed": bin_installed || !containers.is_empty(),
             "running": running,
             "serviceState": svc_state,
@@ -572,6 +933,108 @@ pub async fn n8n_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
             "healthy": probe.is_ok(),
         }),
         "n8n status retrieved",
+    ))
+}
+
+pub async fn n8n_start(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let (docker_ok, existing) = docker_inspect_named(&["n8n-container", "n8n"]).await;
+    if !docker_ok {
+        return Err(AppError::BadRequest(
+            "Docker is not running. Start Docker first to deploy n8n.".into(),
+        ));
+    }
+    let out = if let Some(info) = existing {
+        let name = info["name"].as_str().unwrap_or("n8n-container");
+        run_safe_command("docker", &["start", name], 30000).await
+    } else {
+        run_safe_command(
+            "docker",
+            &[
+                "run",
+                "-d",
+                "--name",
+                "n8n-container",
+                "--restart",
+                "unless-stopped",
+                "-p",
+                "5678:5678",
+                "-v",
+                "n8n-data:/home/node/.n8n",
+                "--memory=512m",
+                "-e",
+                "N8N_SECURE_COOKIE=false",
+                "docker.n8n.io/n8nio/n8n:latest",
+            ],
+            120000,
+        )
+        .await
+    };
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "n8n.start",
+        "system",
+        Some("n8n-container".into()),
+        None,
+    );
+    if out.ok {
+        Ok(ok(
+            json!({ "status": "running", "port": 5678 }),
+            "n8n started successfully",
+        ))
+    } else {
+        Err(AppError::Internal(out.stderr))
+    }
+}
+
+pub async fn n8n_stop(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let (_ok, existing) = docker_inspect_named(&["n8n-container", "n8n"]).await;
+    if let Some(info) = existing {
+        let name = info["name"].as_str().unwrap_or("n8n-container");
+        let _ = run_safe_command("docker", &["stop", name], 15000).await;
+    } else {
+        let _ = run_safe_command("docker", &["stop", "n8n-container"], 10000).await;
+    }
+    let _ = panelku_core::distro::service_control("n8n", "stop").await;
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "n8n.stop",
+        "system",
+        Some("n8n-container".into()),
+        None,
+    );
+    Ok(ok(json!({ "status": "exited" }), "n8n stopped"))
+}
+
+pub async fn n8n_uninstall(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "manage")?;
+    let _ = run_safe_command("docker", &["rm", "-f", "n8n-container", "n8n"], 15000).await;
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "n8n.uninstall",
+        "system",
+        Some("n8n-container".into()),
+        None,
+    );
+    Ok(ok(
+        json!({ "status": "not_installed" }),
+        "n8n container deleted",
     ))
 }
 

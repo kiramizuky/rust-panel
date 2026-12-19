@@ -96,4 +96,24 @@ where
             "/api/system/password-policy/history",
             get(parity::password_policy_history),
         )
+        .route(
+            "/api/system/password-policy/reset",
+            post(parity::reset_password_policy),
+        )
+        .route(
+            "/api/system/password-policy/validate",
+            post(parity::validate_password_policy),
+        )
+        .route(
+            "/api/system/password-policy/preview-url",
+            get(parity::preview_password_policy_url),
+        )
+        .route(
+            "/api/system/password-policy/import",
+            post(parity::import_password_policy),
+        )
+        .route(
+            "/api/system/password-policy/export",
+            get(parity::export_password_policy),
+        )
 }
