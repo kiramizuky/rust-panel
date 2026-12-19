@@ -47,6 +47,11 @@ where
         )
         .route("/api/plugins/auto-update", post(plugins::set_auto_update))
         .route("/api/plugins/{id}/detail", get(plugins::get_plugin_detail))
+        .route("/api/plugins/ports", get(plugins::list_plugin_ports))
+        .route(
+            "/api/plugins/{id}/publish-domain",
+            post(plugins::publish_plugin_domain).delete(plugins::unpublish_plugin_domain),
+        )
         .route("/api/plugins/{id}/workspace", get(plugin_ops::get_plugin_workspace))
         .route("/api/plugins/{id}/config", post(plugin_ops::save_plugin_config))
         .route("/api/plugins/{id}/op", post(plugin_ops::run_plugin_op))

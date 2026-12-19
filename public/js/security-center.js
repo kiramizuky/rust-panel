@@ -565,7 +565,7 @@ const SecurityCenter = {
   },
 
   async containEgress(pid, remoteIp) {
-    if (!(await LP.confirm(`Block egress IP ${remoteIp}${pid ? ` and kill PID ${pid}` : ''}?`, 'Contain Egress'))) return;
+    if (!(await LP.confirm(`Block egress IP ${LP.escHtml(remoteIp)}${pid ? ` and kill PID ${LP.escHtml(String(pid))}` : ''}?`, 'Contain Egress'))) return;
     try {
       await this._req('POST', '/api/hijack/egress/contain', { pid: pid || null, remoteIp });
       LP.success(`Contained egress to ${remoteIp}`);

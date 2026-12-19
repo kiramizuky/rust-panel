@@ -307,10 +307,23 @@ const FMPage = (() => {
     selectItem(el);
 
     const isArch = selectedItem && selectedItem.type !== 'dir' && isArchive(selectedItem.name);
+    const previewArchItem = document.getElementById('fmCtxPreviewArchive');
+    if (previewArchItem) {
+      previewArchItem.style.display = isArch ? 'flex' : 'none';
+    }
     const extractItem = document.getElementById('fmCtxExtract');
     if (extractItem) {
       extractItem.style.display = isArch ? 'flex' : 'none';
     }
+    const shareItem = document.getElementById('fmCtxShare');
+    const isFile = !!(selectedItem && selectedItem.type !== 'dir');
+    if (shareItem) shareItem.style.display = isFile ? 'flex' : 'none';
+    const tailItem = document.getElementById('fmCtxTail');
+    if (tailItem) tailItem.style.display = isFile ? 'flex' : 'none';
+    const diffItem = document.getElementById('fmCtxDiff');
+    if (diffItem) diffItem.style.display = isFile ? 'flex' : 'none';
+    const checksumItem = document.getElementById('fmCtxChecksum');
+    if (checksumItem) checksumItem.style.display = isFile ? 'flex' : 'none';
 
     const pasteEl = document.getElementById('fmCtxPaste');
     if (pasteEl) {
@@ -364,6 +377,14 @@ const FMPage = (() => {
     document.getElementById('propCreated').textContent = formatDateTime(selectedItem.created);
     document.getElementById('propPermissions').textContent = selectedItem.permissions || '-';
     document.getElementById('propOwner').textContent = selectedItem.owner || '-';
+    const chmodInput = document.getElementById('propChmodInput');
+    const chownInput = document.getElementById('propChownInput');
+    const recCheck = document.getElementById('propRecursiveCheck');
+    const recWrap = document.getElementById('propRecursiveWrap');
+    if (chmodInput) chmodInput.value = selectedItem.permissions || '';
+    if (chownInput) chownInput.value = selectedItem.owner && selectedItem.owner !== '-' ? selectedItem.owner : '';
+    if (recCheck) recCheck.checked = false;
+    if (recWrap) recWrap.style.display = selectedItem.type === 'dir' ? '' : 'none';
 
     const bsModal = new bootstrap.Modal(modalEl);
     bsModal.show();
@@ -372,14 +393,18 @@ const FMPage = (() => {
       const res = await LP.get(`/filemanager/info?path=${encodeURIComponent(path)}`);
       if (res?.success && res.data) {
         const info = res.data;
-        document.getElementById('propName').textContent = info.name;
-        document.getElementById('propPath').textContent = info.path;
+        if (info.name) document.getElementById('propName').textContent = info.name;
+        document.getElementById('propPath').textContent = info.path || path;
         document.getElementById('propTypeBadge').textContent = info.isDirectory ? 'Directory' : 'File';
         document.getElementById('propSize').textContent = info.isDirectory ? 'Directory' : `${LP.formatBytes(info.size || 0)} (${(info.size || 0).toLocaleString()} bytes)`;
-        document.getElementById('propModified').textContent = formatDateTime(info.modified);
-        document.getElementById('propCreated').textContent = formatDateTime(info.created);
+        if (info.modified) document.getElementById('propModified').textContent = formatDateTime(info.modified);
+        if (info.created) document.getElementById('propCreated').textContent = formatDateTime(info.created);
         document.getElementById('propPermissions').textContent = info.permissions ? `${info.permissions} (Octal)` : '-';
-        if (info.owner) document.getElementById('propOwner').textContent = info.owner;
+        const ownerDisplay = info.ownerGroup || (info.owner ? `${info.owner}${info.group ? ':' + info.group : ''}` : '');
+        if (ownerDisplay) document.getElementById('propOwner').textContent = ownerDisplay;
+        if (chmodInput && info.permissions) chmodInput.value = info.permissions;
+        if (chownInput && ownerDisplay) chownInput.value = ownerDisplay;
+        if (recWrap) recWrap.style.display = (info.isDirectory || info.isDir) ? '' : 'none';
       }
     } catch (_) {}
   }
@@ -496,25 +521,24 @@ const FMPage = (() => {
   async function bulkDelete() {
     const paths = getSelectedPaths();
     if (paths.length === 0) return;
-    const confirmed = await LP.confirm(`Delete <strong>${paths.length}</strong> selected items?<br><small class="text-danger">This action cannot be undone.</small>`, 'Bulk Delete');
+    const confirmed = await LP.confirm(
+      `Move <strong>${paths.length}</strong> selected items to Recycle Bin?<br><small class="text-muted">You can restore them later from Trash.</small>`,
+      'Move to Recycle Bin'
+    );
     if (!confirmed) return;
 
-    LP.toast('Deleting selected items...', 'info');
-    
+    LP.toast('Moving selected items to Recycle Bin...', 'info');
+
     let successCount = 0;
     for (const p of paths) {
       try {
-        const delRes = await fetch('/api/filemanager/delete', {
-          method: 'DELETE',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${LP.state.accessToken}` },
-          credentials: 'include',
-          body: JSON.stringify({ path: p }),
-        }).then(r => r.json());
+        const delRes = await LP.del(`/filemanager/delete?path=${encodeURIComponent(p)}`);
         if (delRes?.success) successCount++;
       } catch {}
     }
 
-    LP.toast(`Deleted ${successCount}/${paths.length} items`, 'success');
+    LP.toast(`Moved ${successCount}/${paths.length} items to Recycle Bin`, 'success');
+    loadTrashCount();
     refresh();
   }
 
@@ -566,7 +590,7 @@ const FMPage = (() => {
       // 6. Binary file blocker (exe, db, etc.)
       const isText = ['txt', 'md', 'js', 'ts', 'json', 'html', 'css', 'py', 'php', 'sh', 'bash', 'zsh', 'env', 'yml', 'yaml', 'xml', 'log', 'htaccess', 'conf', 'ini'].includes(ext);
       if (!isText && ext) {
-        await LP.alert(`File <strong>${escHtml(item.name)}</strong> is a binary file (.${ext}) and cannot be opened directly in the Text Editor. Please download the file to open it.`, 'Cannot Open File');
+        await LP.alert(`File <strong>${escHtml(item.name)}</strong> is a binary file (.${escHtml(ext)}) and cannot be opened directly in the Text Editor. Please download the file to open it.`, 'Cannot Open File');
         return;
       }
 
@@ -867,11 +891,11 @@ const FMPage = (() => {
           </video>
         </div>`;
       } else if (type === 'pdf') {
-        container.innerHTML = `<iframe src="${url}#toolbar=1" sandbox="allow-scripts allow-same-origin"></iframe>`;
+        container.innerHTML = `<iframe src="${url}#toolbar=1" sandbox="allow-same-origin"></iframe>`;
       }
     }).catch(err => {
       if (loading) loading.style.display = 'none';
-      container.innerHTML = `<div class="fm-preview-error"><i class="bi bi-exclamation-triangle-fill"></i>Failed to load preview: ${err.message}</div>`;
+      container.innerHTML = `<div class="fm-preview-error"><i class="bi bi-exclamation-triangle-fill"></i>Failed to load preview: ${escHtml(err?.message || 'Unknown error')}</div>`;
     });
   }
 
@@ -1913,19 +1937,17 @@ const FMPage = (() => {
 
   async function deleteSelected() {
     if (!selectedItem) return;
-    const confirmed = await LP.confirm(`Delete <strong>${escHtml(selectedItem.name)}</strong>?<br><small class="text-danger">This action cannot be undone.</small>`, 'Delete File');
+    const confirmed = await LP.confirm(
+      `Move <strong>${escHtml(selectedItem.name)}</strong> to Recycle Bin?<br><small class="text-muted">You can restore it later from Trash.</small>`,
+      'Move to Recycle Bin'
+    );
     if (!confirmed) return;
 
     try {
-      const delRes = await fetch('/api/filemanager/delete', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${LP.state.accessToken}` },
-        credentials: 'include',
-        body: JSON.stringify({ path: selectedItem.path }),
-      }).then(r => r.json()).catch(() => null);
-
+      const delRes = await LP.del(`/filemanager/delete?path=${encodeURIComponent(selectedItem.path)}`);
       if (delRes?.success) {
-        LP.toast('Deleted', 'success');
+        LP.toast(delRes.message || 'Moved to Recycle Bin', 'success');
+        loadTrashCount();
         refresh();
       } else {
         LP.toast(delRes?.message || 'Delete failed', 'error');
@@ -2102,23 +2124,89 @@ const FMPage = (() => {
     window.location.href = `/terminal?path=${encodeURIComponent(target)}`;
   }
 
+  // ── Upload & Drag-and-Drop Folder Upload ───────────
+  function _getUploadRelPath(file) {
+    return file?._relativePath || file?.webkitRelativePath || file?.name || '';
+  }
+
+  async function _readEntryRecursive(entry, prefix = '') {
+    if (!entry) return [];
+    if (entry.isFile) {
+      return await new Promise((resolve) => {
+        entry.file(
+          (file) => {
+            const rel = prefix ? `${prefix}/${file.name}` : file.name;
+            try {
+              file._relativePath = rel;
+            } catch {}
+            resolve([file]);
+          },
+          () => resolve([])
+        );
+      });
+    }
+    if (entry.isDirectory) {
+      const reader = entry.createReader();
+      const collected = [];
+      const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+      while (true) {
+        const batch = await new Promise((resolve) => {
+          reader.readEntries(resolve, () => resolve([]));
+        });
+        if (!batch || !batch.length) break;
+        for (const child of batch) {
+          const childFiles = await _readEntryRecursive(child, nextPrefix);
+          collected.push(...childFiles);
+        }
+      }
+      return collected;
+    }
+    return [];
+  }
+
+  async function collectDataTransferFiles(dataTransfer) {
+    if (!dataTransfer) return [];
+    const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
+    const entries = items
+      .filter((it) => it.kind === 'file' && typeof it.webkitGetAsEntry === 'function')
+      .map((it) => it.webkitGetAsEntry())
+      .filter(Boolean);
+    if (entries.length > 0) {
+      const results = [];
+      for (const entry of entries) {
+        const sub = await _readEntryRecursive(entry, '');
+        results.push(...sub);
+      }
+      return results;
+    }
+    return dataTransfer.files ? Array.from(dataTransfer.files) : [];
+  }
+
   async function upload(files) {
     if (!files?.length) return;
+    const list = Array.from(files);
     const formData = new FormData();
-    for (const file of files) formData.append('files', file);
-    formData.append('path', currentPath);
+    for (const file of list) {
+      const rel = _getUploadRelPath(file);
+      formData.append('relpath', rel);
+      formData.append('files', file, file.name);
+    }
 
-    LP.toast(`Uploading ${files.length} file(s)...`, 'info', null, 2000);
+    LP.toast(`Uploading ${list.length} file(s)...`, 'info', null, 2500);
 
-    const res = await fetch(`/api/filemanager/upload`, {
+    const res = await fetch(`/api/filemanager/upload?path=${encodeURIComponent(currentPath || '/')}`, {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${LP.state.accessToken}` },
       credentials: 'include',
       body: formData,
     }).then(r => r.json());
 
-    if (res?.success) { LP.toast(`Uploaded ${files.length} file(s)`, 'success'); refresh(); }
-    else LP.toast(res?.message || 'Upload failed', 'error');
+    if (res?.success) {
+      LP.toast(`Uploaded ${res.data?.count ?? list.length} file(s)`, 'success');
+      refresh();
+    } else {
+      LP.toast(res?.message || 'Upload failed', 'error');
+    }
   }
 
   let selectedUploadFiles = [];
@@ -2127,30 +2215,36 @@ const FMPage = (() => {
     selectedUploadFiles = [];
     document.getElementById('modalUploadFilesList').innerHTML = '';
     document.getElementById('btnStartUpload').disabled = true;
-    document.getElementById('modalFileInput').value = '';
-    
+    const fileInput = document.getElementById('modalFileInput');
+    const folderInput = document.getElementById('modalFolderInput');
+    if (fileInput) fileInput.value = '';
+    if (folderInput) folderInput.value = '';
+
     const modalEl = document.getElementById('uploadModal');
-    const uModal = new bootstrap.Modal(modalEl);
+    const uModal = bootstrap.Modal.getOrCreateInstance(modalEl);
     uModal.show();
 
-    // Hook drag-drop events specifically for the modal zone
+    // Hook drag-drop events once for the modal zone
     const zone = document.getElementById('modalDragZone');
-    if (zone) {
+    if (zone && !zone.dataset.bound) {
+      zone.dataset.bound = '1';
       zone.addEventListener('dragover', (e) => {
         e.preventDefault();
         zone.style.borderColor = 'var(--accent-primary)';
         zone.style.background = 'rgba(59,130,246,0.1)';
       });
       zone.addEventListener('dragleave', () => {
-        zone.style.borderColor = 'rgba(255,255,255,0.15)';
-        zone.style.background = 'rgba(0,0,0,0.15)';
+        zone.style.borderColor = 'rgba(255,255,255,0.25)';
+        zone.style.background = 'rgba(0,0,0,0.3)';
       });
-      zone.addEventListener('drop', (e) => {
+      zone.addEventListener('drop', async (e) => {
         e.preventDefault();
-        zone.style.borderColor = 'rgba(255,255,255,0.15)';
-        zone.style.background = 'rgba(0,0,0,0.15)';
-        if (e.dataTransfer.files.length) {
-          handleSelectedUploads(e.dataTransfer.files);
+        e.stopPropagation();
+        zone.style.borderColor = 'rgba(255,255,255,0.25)';
+        zone.style.background = 'rgba(0,0,0,0.3)';
+        const dropped = await collectDataTransferFiles(e.dataTransfer);
+        if (dropped.length) {
+          handleSelectedUploads(dropped);
         }
       });
     }
@@ -2159,8 +2253,9 @@ const FMPage = (() => {
   function handleSelectedUploads(files) {
     if (!files || files.length === 0) return;
     for (const f of files) {
-      // Avoid duplication
-      if (!selectedUploadFiles.some(existing => existing.name === f.name && existing.size === f.size)) {
+      const rel = _getUploadRelPath(f);
+      // Avoid duplication by relative path + size
+      if (!selectedUploadFiles.some(existing => _getUploadRelPath(existing) === rel && existing.size === f.size)) {
         selectedUploadFiles.push(f);
       }
     }
@@ -2180,18 +2275,20 @@ const FMPage = (() => {
 
     if (btn) btn.disabled = false;
 
-    list.innerHTML = selectedUploadFiles.map((f, index) => `
+    list.innerHTML = selectedUploadFiles.map((f, index) => {
+      const display = _getUploadRelPath(f);
+      return `
       <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--glass-border); border-radius: 8px; padding: 8px 12px; display: flex; justify-content: space-between; align-items: center;">
         <div style="display:flex; flex-direction:column; overflow:hidden; max-width: 80%;">
-          <span class="text-white text-truncate" style="font-size: 12.5px; font-weight: 500;">${escHtml(f.name)}</span>
+          <span class="text-white text-truncate font-mono" style="font-size: 12px; font-weight: 500;" title="${escHtml(display)}">${escHtml(display)}</span>
           <span style="font-size: 10px; color: var(--text-muted);">${LP.formatBytes(f.size)}</span>
         </div>
         <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('FMPage.removeSelectedUpload', (LP.encJsArg(index)))
     })}" style="width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; border-radius: 6px; color:#ef4444;" title="Remove">
           <i class="bi bi-trash"></i>
         </button>
-      </div>
-    `).join('');
+      </div>`;
+    }).join('');
   }
 
   function removeSelectedUpload(index) {
@@ -2277,10 +2374,14 @@ const FMPage = (() => {
     container.addEventListener('dragleave', () => {
       if (overlay) overlay.classList.remove('visible');
     });
-    container.addEventListener('drop', (e) => {
+    container.addEventListener('drop', async (e) => {
       e.preventDefault();
+      e.stopPropagation();
       if (overlay) overlay.classList.remove('visible');
-      if (e.dataTransfer.files.length) upload(e.dataTransfer.files);
+      const dropped = await collectDataTransferFiles(e.dataTransfer);
+      if (dropped.length) {
+        upload(dropped);
+      }
     });
   }
 
@@ -2323,8 +2424,8 @@ const FMPage = (() => {
         return res.data.url;
       }
     } catch {}
-    // Fallback: use token directly in URL (legacy)
-    return `/api/filemanager/download?path=${encodeURIComponent(path)}&token=${LP.state.accessToken}`;
+    LP.toast('Could not generate a secure download link', 'error');
+    return null;
   }
 
   function escHtml(str) {
@@ -2359,22 +2460,1131 @@ const FMPage = (() => {
       e.preventDefault();
     });
 
-    document.addEventListener('drop', (e) => {
+    document.addEventListener('drop', async (e) => {
       e.preventDefault();
       dragCounter = 0;
       overlay.classList.remove('visible');
-      
-      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-        // Show upload modal and set files
-        const modal = new bootstrap.Modal(document.getElementById('uploadModal'));
-        modal.show();
-        
-        // Wait for modal to render then process files
-        setTimeout(() => {
-          handleSelectedUploads(e.dataTransfer.files);
-        }, 300);
+      if (e.target && typeof e.target.closest === 'function' && e.target.closest('#modalDragZone')) {
+        return;
+      }
+
+      const dropped = await collectDataTransferFiles(e.dataTransfer);
+      if (dropped.length > 0) {
+        const modalEl = document.getElementById('uploadModal');
+        if (modalEl) {
+          bootstrap.Modal.getOrCreateInstance(modalEl).show();
+          setTimeout(() => {
+            handleSelectedUploads(dropped);
+          }, 200);
+        }
       }
     });
+  }
+
+  // ── Paket 1: Recycle Bin / Trash ───────────────────
+  async function loadTrashCount() {
+    try {
+      const res = await LP.get('/filemanager/trash');
+      const count = res?.data?.count ?? (Array.isArray(res?.data?.items) ? res.data.items.length : 0);
+      const badge = document.getElementById('fmTrashCount');
+      if (badge) {
+        badge.textContent = String(count);
+        badge.style.display = count > 0 ? 'inline-block' : 'none';
+      }
+      return Array.isArray(res?.data?.items) ? res.data.items : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async function renderTrashList() {
+    const listEl = document.getElementById('fmTrashList');
+    if (!listEl) return;
+    listEl.innerHTML = '<div class="text-center text-muted py-4">Loading Recycle Bin...</div>';
+    const items = await loadTrashCount();
+    if (!items.length) {
+      listEl.innerHTML = '<div class="text-center text-muted py-5"><i class="bi bi-trash3 fs-2 d-block mb-2 opacity-50"></i>Recycle Bin is empty.</div>';
+      return;
+    }
+    listEl.innerHTML = `
+      <div class="table-responsive">
+        <table class="table table-dark table-hover align-middle mb-0" style="font-size:12.5px;background:transparent;">
+          <thead>
+            <tr class="text-muted" style="font-size:11px;">
+              <th>Name</th>
+              <th>Original Path</th>
+              <th style="width:90px;">Size</th>
+              <th style="width:150px;">Deleted</th>
+              <th class="text-end" style="width:170px;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${items.map((item) => `
+              <tr>
+                <td class="text-white">
+                  <i class="bi ${item.isDir ? 'bi-folder-fill text-warning' : 'bi-file-earmark text-info'} me-1"></i>
+                  ${escHtml(item.name || '-')}
+                </td>
+                <td class="font-mono text-muted text-break" style="font-size:11.5px;">${escHtml(item.originalPath || '-')}</td>
+                <td class="text-muted">${LP.formatBytes(Number(item.size || 0))}</td>
+                <td class="text-muted" style="font-size:11.5px;">${formatDateTime(item.deletedAt)}</td>
+                <td class="text-end" style="white-space:nowrap;">
+                  <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-success me-1 fm-trash-restore" data-id="${escHtml(item.id || '')}" title="Restore"><i class="bi bi-arrow-counterclockwise"></i> Restore</button>
+                  <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-danger fm-trash-delete" data-id="${escHtml(item.id || '')}" data-name="${escHtml(item.name || '')}" title="Delete Forever"><i class="bi bi-x-lg"></i></button>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>`;
+    listEl.querySelectorAll('.fm-trash-restore').forEach((btn) => {
+      btn.addEventListener('click', () => restoreTrashItem(btn.dataset.id));
+    });
+    listEl.querySelectorAll('.fm-trash-delete').forEach((btn) => {
+      btn.addEventListener('click', () => deleteTrashItem(btn.dataset.id, btn.dataset.name));
+    });
+  }
+
+  async function openTrashModal() {
+    const modalEl = document.getElementById('fmTrashModal');
+    if (!modalEl) return;
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    await renderTrashList();
+  }
+
+  async function restoreTrashItem(id) {
+    if (!id) return;
+    try {
+      const res = await LP.post('/filemanager/trash/restore', { id });
+      if (res?.success) {
+        LP.toast(`Restored to ${res.data?.path || 'original path'}`, 'success');
+        await renderTrashList();
+        refresh();
+      } else {
+        LP.toast(res?.message || 'Restore failed', 'error');
+      }
+    } catch {
+      LP.toast('Restore failed', 'error');
+    }
+  }
+
+  async function deleteTrashItem(id, name = '') {
+    if (!id) return;
+    const confirmed = await LP.confirm(
+      `Permanently delete <strong>${escHtml(name || 'this item')}</strong>?<br><small class="text-danger">This cannot be undone.</small>`,
+      'Delete Permanently'
+    );
+    if (!confirmed) return;
+    try {
+      const res = await LP.del(`/filemanager/trash/${encodeURIComponent(id)}`);
+      if (res?.success) {
+        LP.toast('Permanently deleted', 'success');
+        await renderTrashList();
+      } else {
+        LP.toast(res?.message || 'Delete failed', 'error');
+      }
+    } catch {
+      LP.toast('Delete failed', 'error');
+    }
+  }
+
+  async function emptyTrash() {
+    const confirmed = await LP.confirm(
+      'Permanently delete <strong>ALL</strong> items in the Recycle Bin?<br><small class="text-danger">This cannot be undone.</small>',
+      'Empty Recycle Bin'
+    );
+    if (!confirmed) return;
+    try {
+      const res = await LP.post('/filemanager/trash/empty', {});
+      if (res?.success) {
+        LP.toast('Recycle Bin emptied', 'success');
+        await renderTrashList();
+      } else {
+        LP.toast(res?.message || 'Failed to empty Recycle Bin', 'error');
+      }
+    } catch {
+      LP.toast('Failed to empty Recycle Bin', 'error');
+    }
+  }
+
+  // ── Paket 1: Custom Bookmarks / Pinned Folders ─────
+  function renderBookmarks(list) {
+    const container = document.getElementById('fmCustomBookmarks');
+    if (!container) return;
+    const items = Array.isArray(list) ? list : [];
+    if (!items.length) {
+      container.innerHTML = '';
+      return;
+    }
+    container.innerHTML = items.map((b) => `
+      <li class="d-flex align-items-center justify-content-between px-2">
+        <button type="button" class="dropdown-item flex-grow-1 text-truncate fm-bookmark-go" data-path="${escHtml(b.path || '/')}" title="${escHtml(b.path || '/')}" style="padding-left:8px;padding-right:4px;">
+          <i class="bi bi-bookmark-fill text-warning me-2"></i>${escHtml(b.label || b.path || '/')}
+        </button>
+        <button type="button" class="btn btn-link btn-sm text-muted p-1 fm-bookmark-del" data-path="${escHtml(b.path || '')}" title="Unpin" style="line-height:1;">
+          <i class="bi bi-x"></i>
+        </button>
+      </li>
+    `).join('');
+    container.querySelectorAll('.fm-bookmark-go').forEach((btn) => {
+      btn.addEventListener('click', () => navigate(btn.dataset.path));
+    });
+    container.querySelectorAll('.fm-bookmark-del').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        unpinBookmark(btn.dataset.path);
+      });
+    });
+  }
+
+  async function loadBookmarks() {
+    try {
+      const res = await LP.get('/filemanager/bookmarks');
+      if (res?.success) {
+        renderBookmarks(res.data?.bookmarks || []);
+      }
+    } catch {}
+  }
+
+  async function pinCurrentFolder() {
+    const p = currentPath || '/';
+    try {
+      const res = await LP.post('/filemanager/bookmarks', { path: p });
+      if (res?.success) {
+        renderBookmarks(res.data?.bookmarks || []);
+        LP.toast(`Pinned ${p}`, 'success');
+      } else {
+        LP.toast(res?.message || 'Failed to pin folder', 'error');
+      }
+    } catch {
+      LP.toast('Failed to pin folder', 'error');
+    }
+  }
+
+  async function unpinBookmark(path) {
+    if (!path) return;
+    try {
+      const res = await LP.del(`/filemanager/bookmarks?path=${encodeURIComponent(path)}`);
+      if (res?.success) {
+        renderBookmarks(res.data?.bookmarks || []);
+        LP.toast('Bookmark removed', 'info');
+      }
+    } catch {}
+  }
+
+  // ── Paket 1: Global Content Search (grep) ──────────
+  function openGrepModal() {
+    const modalEl = document.getElementById('fmGrepModal');
+    if (!modalEl) return;
+    const scopeEl = document.getElementById('fmGrepScope');
+    if (scopeEl) scopeEl.textContent = currentPath || '/';
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    setTimeout(() => document.getElementById('fmGrepQuery')?.focus(), 250);
+  }
+
+  async function runGrepSearch() {
+    const query = (document.getElementById('fmGrepQuery')?.value || '').trim();
+    const resEl = document.getElementById('fmGrepResults');
+    if (!query) {
+      LP.toast('Enter a search query', 'warning');
+      return;
+    }
+    const regex = !!document.getElementById('fmGrepRegex')?.checked;
+    const caseSensitive = !!document.getElementById('fmGrepCase')?.checked;
+    const scope = currentPath || '/';
+    if (resEl) resEl.innerHTML = '<div class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Searching inside files...</div>';
+    try {
+      const qs = new URLSearchParams({
+        path: scope,
+        query,
+        regex: regex ? 'true' : 'false',
+        caseSensitive: caseSensitive ? 'true' : 'false',
+        maxResults: '100',
+      });
+      const res = await LP.get(`/filemanager/grep?${qs.toString()}`);
+      const matches = Array.isArray(res?.data?.matches) ? res.data.matches : [];
+      if (!res?.success) {
+        if (resEl) resEl.innerHTML = `<div class="text-center text-danger py-4">${escHtml(res?.message || 'Search failed')}</div>`;
+        return;
+      }
+      if (!matches.length) {
+        if (resEl) resEl.innerHTML = `<div class="text-center text-muted py-4">No matches found for <code>${escHtml(query)}</code> in <code>${escHtml(scope)}</code>.</div>`;
+        return;
+      }
+      if (resEl) {
+        resEl.innerHTML = `
+          <div class="text-muted mb-2" style="font-size:11.5px;">Found <strong>${matches.length}</strong> match${matches.length === 1 ? '' : 'es'} in <code>${escHtml(scope)}</code></div>
+          <div class="list-group list-group-flush">
+            ${matches.map((m) => `
+              <button type="button" class="list-group-item list-group-item-action bg-transparent text-start border-secondary border-opacity-25 px-2 py-2 fm-grep-hit" data-path="${escHtml(m.path || '')}" data-line="${Number(m.line || 1)}">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <span class="font-mono text-info" style="font-size:12px;">${escHtml(m.path || '')}</span>
+                  <span class="badge bg-secondary bg-opacity-50 font-mono" style="font-size:10px;">:${Number(m.line || 1)}</span>
+                </div>
+                <div class="font-mono text-light opacity-75 text-truncate" style="font-size:11.5px;">${escHtml(m.preview || '')}</div>
+              </button>
+            `).join('')}
+          </div>`;
+        resEl.querySelectorAll('.fm-grep-hit').forEach((btn) => {
+          btn.addEventListener('click', () => openGrepMatch(btn.dataset.path, Number(btn.dataset.line || 1)));
+        });
+      }
+    } catch {
+      if (resEl) resEl.innerHTML = '<div class="text-center text-danger py-4">Error running content search.</div>';
+    }
+  }
+
+  async function openGrepMatch(path, line) {
+    if (!path) return;
+    const modalEl = document.getElementById('fmGrepModal');
+    if (modalEl) {
+      bootstrap.Modal.getInstance(modalEl)?.hide();
+    }
+    await openSplitView(path);
+    const targetLine = Math.max(0, (Number(line) || 1) - 1);
+    setTimeout(() => {
+      if (_cm && _activeTab === path) {
+        _cm.focus();
+        _cm.setCursor({ line: targetLine, ch: 0 });
+        _cm.scrollIntoView({ line: targetLine, ch: 0 }, 120);
+      }
+    }, 220);
+  }
+
+  // ── Paket 1: Inline chmod / chown (Recursive) ──────
+  async function applyPropertiesPermissions() {
+    const path = (document.getElementById('propPath')?.textContent || '').trim();
+    if (!path || path === '-') return;
+    const mode = (document.getElementById('propChmodInput')?.value || '').trim();
+    const ownerGroup = (document.getElementById('propChownInput')?.value || '').trim();
+    const recursive = !!document.getElementById('propRecursiveCheck')?.checked;
+
+    if (!mode && !ownerGroup) {
+      LP.toast('Enter a chmod mode or owner:group', 'warning');
+      return;
+    }
+
+    let okCount = 0;
+    const errors = [];
+
+    if (mode) {
+      try {
+        const res = await LP.post('/filemanager/chmod', { path, mode, recursive });
+        if (res?.success) okCount++;
+        else errors.push(res?.message || 'chmod failed');
+      } catch {
+        errors.push('chmod request failed');
+      }
+    }
+
+    if (ownerGroup) {
+      const [ownerRaw, groupRaw] = ownerGroup.split(':', 2);
+      const owner = (ownerRaw || '').trim() || undefined;
+      const group = (groupRaw || '').trim() || undefined;
+      try {
+        const res = await LP.post('/filemanager/chown', { path, owner, group, recursive });
+        if (res?.success) okCount++;
+        else errors.push(res?.message || 'chown failed');
+      } catch {
+        errors.push('chown request failed');
+      }
+    }
+
+    if (errors.length) {
+      LP.toast(errors.join(' | '), 'error');
+    } else if (okCount > 0) {
+      LP.toast(`Updated permissions/ownership${recursive ? ' (recursive)' : ''}`, 'success');
+    }
+
+    try {
+      const infoRes = await LP.get(`/filemanager/info?path=${encodeURIComponent(path)}`);
+      if (infoRes?.success && infoRes.data) {
+        const info = infoRes.data;
+        if (info.permissions) document.getElementById('propPermissions').textContent = `${info.permissions} (Octal)`;
+        const ownerDisplay = info.ownerGroup || (info.owner ? `${info.owner}${info.group ? ':' + info.group : ''}` : '');
+        if (ownerDisplay) document.getElementById('propOwner').textContent = ownerDisplay;
+      }
+    } catch {}
+    refresh();
+  }
+
+  // ── Paket 1: Config Auto-Backup & Rollback ─────────
+  async function openBackupsModal() {
+    const filePath = _activeTab || _editingPath || '';
+    if (!filePath) {
+      LP.toast('Open a file in the editor first', 'warning');
+      return;
+    }
+    const modalEl = document.getElementById('fmBackupsModal');
+    if (!modalEl) return;
+    const pathEl = document.getElementById('fmBackupsFilePath');
+    const listEl = document.getElementById('fmBackupsList');
+    if (pathEl) pathEl.textContent = filePath;
+    if (listEl) listEl.innerHTML = '<div class="text-center text-muted py-4">Loading backup history...</div>';
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+
+    try {
+      const res = await LP.get(`/filemanager/backups?path=${encodeURIComponent(filePath)}`);
+      const backups = Array.isArray(res?.data?.backups) ? res.data.backups : [];
+      if (!backups.length) {
+        if (listEl) {
+          listEl.innerHTML = '<div class="text-center text-muted py-4"><i class="bi bi-clock-history fs-2 d-block mb-2 opacity-50"></i>No auto-backup snapshots yet for this file.<br><small>Sensitive config files (<code>/etc/*</code>, <code>.conf</code>, <code>.env</code>, <code>.yaml</code>, <code>.json</code>, etc.) are automatically backed up on save.</small></div>';
+        }
+        return;
+      }
+      if (listEl) {
+        listEl.innerHTML = `
+          <div class="table-responsive">
+            <table class="table table-dark table-hover align-middle mb-0" style="font-size:12.5px;background:transparent;">
+              <thead>
+                <tr class="text-muted" style="font-size:11px;">
+                  <th>Snapshot Time</th>
+                  <th style="width:100px;">Size</th>
+                  <th style="width:130px;">Saved By</th>
+                  <th class="text-end" style="width:120px;">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${backups.map((b) => `
+                  <tr>
+                    <td class="text-white">${formatDateTime(b.createdAt)}</td>
+                    <td class="text-muted">${LP.formatBytes(Number(b.size || 0))}</td>
+                    <td class="text-muted font-mono">${escHtml(b.createdBy || '-')}</td>
+                    <td class="text-end">
+                      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-warning fm-backup-restore" data-id="${escHtml(b.id || '')}" data-time="${escHtml(formatDateTime(b.createdAt))}">
+                        <i class="bi bi-arrow-counterclockwise me-1"></i>Restore
+                      </button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>`;
+        listEl.querySelectorAll('.fm-backup-restore').forEach((btn) => {
+          btn.addEventListener('click', () => restoreFileBackup(btn.dataset.id, btn.dataset.time));
+        });
+      }
+    } catch {
+      if (listEl) listEl.innerHTML = '<div class="text-center text-danger py-4">Failed to load backup history.</div>';
+    }
+  }
+
+  async function restoreFileBackup(id, timeLabel = '') {
+    if (!id) return;
+    const confirmed = await LP.confirm(
+      `Restore config file from snapshot <strong>${escHtml(timeLabel || id)}</strong>?<br><small class="text-warning">The current file content on disk will be overwritten.</small>`,
+      'Restore Config Backup'
+    );
+    if (!confirmed) return;
+    try {
+      const res = await LP.post('/filemanager/backups/restore', { id });
+      if (res?.success) {
+        const restoredPath = res.data?.path;
+        if (restoredPath && typeof res.data?.content === 'string') {
+          _tabContents[restoredPath] = res.data.content;
+          if (_cm && (_activeTab === restoredPath || _editingPath === restoredPath)) {
+            _cm.setValue(res.data.content);
+          }
+        }
+        const modalEl = document.getElementById('fmBackupsModal');
+        if (modalEl) bootstrap.Modal.getInstance(modalEl)?.hide();
+        LP.toast('Config restored from backup', 'success');
+      } else {
+        LP.toast(res?.message || 'Restore failed', 'error');
+      }
+    } catch {
+      LP.toast('Restore failed', 'error');
+    }
+  }
+
+  // ── Paket 2: Disk Usage Analyzer ───────────────────
+  async function openDiskUsageModal() {
+    const modalEl = document.getElementById('fmDiskUsageModal');
+    if (!modalEl) return;
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    await loadDiskUsage(currentPath || '/');
+  }
+
+  async function loadDiskUsage(path) {
+    const targetPath = path || currentPath || '/';
+    const pathEl = document.getElementById('fmDiskUsagePath');
+    const totalEl = document.getElementById('fmDiskUsageTotal');
+    const listEl = document.getElementById('fmDiskUsageList');
+    if (pathEl) pathEl.textContent = targetPath;
+    if (totalEl) totalEl.textContent = 'Calculating...';
+    if (listEl) listEl.innerHTML = '<div class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Analyzing disk usage...</div>';
+
+    try {
+      const res = await LP.get(`/filemanager/disk-usage?path=${encodeURIComponent(targetPath)}`);
+      if (!res?.success || !res.data) {
+        if (totalEl) totalEl.textContent = '-';
+        if (listEl) listEl.innerHTML = `<div class="text-center text-danger py-4">${escHtml(res?.message || 'Disk usage analysis failed')}</div>`;
+        return;
+      }
+      const total = Number(res.data.totalBytes || 0);
+      const items = Array.isArray(res.data.items) ? res.data.items : [];
+      if (totalEl) totalEl.textContent = LP.formatBytes(total);
+      if (!items.length) {
+        if (listEl) listEl.innerHTML = '<div class="text-center text-muted py-4">Directory is empty.</div>';
+        return;
+      }
+      if (listEl) {
+        listEl.innerHTML = items.map((item) => {
+          const pct = Math.max(0, Math.min(100, Number(item.percent || 0)));
+          const barColor = pct >= 50 ? 'bg-danger' : pct >= 20 ? 'bg-warning' : 'bg-primary';
+          return `
+          <div class="p-2 mb-2 rounded fm-du-row" data-path="${escHtml(item.path || '')}" data-isdir="${item.isDir ? '1' : '0'}" style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);cursor:${item.isDir ? 'pointer' : 'default'};">
+            <div class="d-flex justify-content-between align-items-center mb-1" style="font-size:12.5px;">
+              <span class="text-white text-truncate" style="max-width:65%;">
+                <i class="bi ${item.isDir ? 'bi-folder-fill text-warning' : 'bi-file-earmark text-info'} me-2"></i>${escHtml(item.name || '-')}
+              </span>
+              <span class="font-mono text-muted" style="font-size:11.5px;">
+                <strong class="text-white">${LP.formatBytes(Number(item.size || 0))}</strong> (${pct.toFixed(1)}%)
+              </span>
+            </div>
+            <div class="progress" style="height:6px;background:rgba(255,255,255,0.08);">
+              <div class="progress-bar ${barColor}" style="width:${pct}%;"></div>
+            </div>
+          </div>`;
+        }).join('');
+        listEl.querySelectorAll('.fm-du-row').forEach((row) => {
+          if (row.dataset.isdir === '1') {
+            row.addEventListener('click', () => loadDiskUsage(row.dataset.path));
+          }
+        });
+      }
+    } catch {
+      if (totalEl) totalEl.textContent = '-';
+      if (listEl) listEl.innerHTML = '<div class="text-center text-danger py-4">Failed to analyze disk usage.</div>';
+    }
+  }
+
+  // ── Paket 2: Remote URL Fetch ──────────────────────
+  function openFetchUrlModal() {
+    const modalEl = document.getElementById('fmFetchUrlModal');
+    if (!modalEl) return;
+    const destEl = document.getElementById('fmFetchTargetPath');
+    const urlInput = document.getElementById('fmFetchUrlInput');
+    const nameInput = document.getElementById('fmFetchFilenameInput');
+    if (destEl) destEl.textContent = currentPath || '/';
+    if (urlInput) urlInput.value = '';
+    if (nameInput) nameInput.value = '';
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    setTimeout(() => urlInput?.focus(), 250);
+  }
+
+  async function submitFetchUrl() {
+    const url = (document.getElementById('fmFetchUrlInput')?.value || '').trim();
+    const filename = (document.getElementById('fmFetchFilenameInput')?.value || '').trim();
+    const btn = document.getElementById('btnStartFetchUrl');
+    if (!url) {
+      LP.toast('Please enter a valid http/https URL', 'warning');
+      return;
+    }
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Downloading...';
+    }
+    try {
+      const payload = { url, path: currentPath || '/' };
+      if (filename) payload.filename = filename;
+      const res = await LP.post('/filemanager/fetch-url', payload);
+      if (res?.success) {
+        LP.toast(`Downloaded ${res.data?.filename || 'file'} (${LP.formatBytes(Number(res.data?.size || 0))})`, 'success');
+        bootstrap.Modal.getInstance(document.getElementById('fmFetchUrlModal'))?.hide();
+        refresh();
+      } else {
+        LP.toast(res?.message || 'Remote download failed', 'error');
+      }
+    } catch {
+      LP.toast('Remote download failed', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-download me-1"></i> Download to Folder';
+      }
+    }
+  }
+
+  // ── Paket 2: Archive Contents Preview ──────────────
+  let _previewArchivePath = '';
+  let _previewArchiveEntries = [];
+
+  async function previewArchiveSelected() {
+    if (!selectedItem || selectedItem.type === 'dir') return;
+    _previewArchivePath = selectedItem.path;
+    _previewArchiveEntries = [];
+
+    const modalEl = document.getElementById('fmArchiveModal');
+    if (!modalEl) return;
+    const nameEl = document.getElementById('fmArchiveName');
+    const metaEl = document.getElementById('fmArchiveMeta');
+    const filterEl = document.getElementById('fmArchiveFilter');
+    const listEl = document.getElementById('fmArchiveEntries');
+    if (nameEl) nameEl.textContent = selectedItem.name || selectedItem.path;
+    if (metaEl) metaEl.textContent = 'Reading archive contents...';
+    if (filterEl) {
+      filterEl.value = '';
+      if (!filterEl.dataset.bound) {
+        filterEl.dataset.bound = '1';
+        filterEl.addEventListener('input', () => renderArchiveEntries());
+      }
+    }
+    if (listEl) listEl.innerHTML = '<div class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Listing archive entries...</div>';
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+
+    try {
+      const res = await LP.get(`/filemanager/archive-list?path=${encodeURIComponent(_previewArchivePath)}`);
+      if (!res?.success || !res.data) {
+        if (metaEl) metaEl.textContent = 'Preview failed';
+        if (listEl) listEl.innerHTML = `<div class="text-center text-danger py-4">${escHtml(res?.message || 'Unable to inspect archive')}</div>`;
+        return;
+      }
+      _previewArchiveEntries = Array.isArray(res.data.entries) ? res.data.entries : [];
+      const total = Number(res.data.totalEntries ?? _previewArchiveEntries.length);
+      const kind = (res.data.archiveType || 'archive').toUpperCase();
+      if (metaEl) {
+        metaEl.textContent = `${kind} · ${total} entries${res.data.truncated ? ' (showing first 500)' : ''}`;
+      }
+      renderArchiveEntries();
+    } catch {
+      if (metaEl) metaEl.textContent = 'Preview error';
+      if (listEl) listEl.innerHTML = '<div class="text-center text-danger py-4">Failed to load archive contents.</div>';
+    }
+  }
+
+  function renderArchiveEntries() {
+    const listEl = document.getElementById('fmArchiveEntries');
+    if (!listEl) return;
+    const filter = (document.getElementById('fmArchiveFilter')?.value || '').trim().toLowerCase();
+    const filtered = filter
+      ? _previewArchiveEntries.filter((e) => (e.name || '').toLowerCase().includes(filter))
+      : _previewArchiveEntries;
+    if (!filtered.length) {
+      listEl.innerHTML = '<div class="text-center text-muted py-4">No matching entries found.</div>';
+      return;
+    }
+    listEl.innerHTML = `
+      <table class="table table-dark table-hover align-middle mb-0" style="font-size:12px;background:transparent;">
+        <thead>
+          <tr class="text-muted" style="font-size:11px;">
+            <th>Entry Name</th>
+            <th style="width:100px;" class="text-end">Size</th>
+            <th style="width:140px;">Modified</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${filtered.map((e) => `
+            <tr>
+              <td class="font-mono text-break ${e.isDir ? 'text-warning' : 'text-light'}">
+                <i class="bi ${e.isDir ? 'bi-folder-fill text-warning' : 'bi-file-earmark text-muted'} me-1"></i>${escHtml(e.name || '')}
+              </td>
+              <td class="text-end text-muted font-mono">${e.isDir ? '-' : LP.formatBytes(Number(e.size || 0))}</td>
+              <td class="text-muted" style="font-size:11px;">${escHtml(e.modified || '-')}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>`;
+  }
+
+  function extractPreviewedArchive() {
+    if (!_previewArchivePath) return;
+    bootstrap.Modal.getInstance(document.getElementById('fmArchiveModal'))?.hide();
+    showExtractModal(_previewArchivePath);
+  }
+
+  // ── Paket 2: Temporary Share Links ─────────────────
+  let _shareTargetPath = '';
+
+  async function openShareModal(forFilePath) {
+    const modalEl = document.getElementById('fmShareModal');
+    if (!modalEl) return;
+    const isFileMode = typeof forFilePath === 'string' && forFilePath.trim().length > 0;
+    _shareTargetPath = isFileMode ? forFilePath.trim() : '';
+
+    const createSec = document.getElementById('fmShareCreateSection');
+    const pathEl = document.getElementById('fmShareFilePath');
+    const resBox = document.getElementById('fmShareResultBox');
+    if (createSec) createSec.style.display = isFileMode ? 'block' : 'none';
+    if (pathEl) pathEl.textContent = _shareTargetPath || '-';
+    if (resBox) resBox.style.display = 'none';
+
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    await loadActiveShares();
+  }
+
+  function shareSelected() {
+    if (!selectedItem || selectedItem.type === 'dir') {
+      LP.toast('Select a file to share', 'warning');
+      return;
+    }
+    openShareModal(selectedItem.path);
+  }
+
+  async function createShareLink() {
+    if (!_shareTargetPath) return;
+    const ttlMinutes = parseInt(document.getElementById('fmShareTtlSelect')?.value || '60', 10) || 60;
+    const maxDownloads = parseInt(document.getElementById('fmShareMaxDownloads')?.value || '0', 10) || 0;
+    try {
+      const res = await LP.post('/filemanager/share', {
+        path: _shareTargetPath,
+        ttlMinutes,
+        maxDownloads,
+      });
+      if (res?.success && res.data?.url) {
+        const fullUrl = `${window.location.origin}${res.data.url}`;
+        const urlInput = document.getElementById('fmShareGeneratedUrl');
+        const resBox = document.getElementById('fmShareResultBox');
+        if (urlInput) urlInput.value = fullUrl;
+        if (resBox) resBox.style.display = 'block';
+        LP.toast('Temporary share link created', 'success');
+        await loadActiveShares();
+      } else {
+        LP.toast(res?.message || 'Failed to create share link', 'error');
+      }
+    } catch {
+      LP.toast('Failed to create share link', 'error');
+    }
+  }
+
+  function copyGeneratedShareUrl() {
+    const val = document.getElementById('fmShareGeneratedUrl')?.value || '';
+    if (val) LP.copy(val, 'Share link copied to clipboard');
+  }
+
+  async function loadActiveShares() {
+    const listEl = document.getElementById('fmActiveSharesList');
+    if (!listEl) return;
+    listEl.innerHTML = '<div class="text-center text-muted py-3">Loading active share links...</div>';
+    try {
+      const res = await LP.get('/filemanager/shares');
+      const shares = Array.isArray(res?.data?.shares) ? res.data.shares : [];
+      if (!shares.length) {
+        listEl.innerHTML = '<div class="text-center text-muted py-4">No active share links. Right-click any file &rarr; <strong>Share Link</strong> to create one.</div>';
+        return;
+      }
+      listEl.innerHTML = `
+        <div class="table-responsive">
+          <table class="table table-dark table-hover align-middle mb-0" style="font-size:12px;background:transparent;">
+            <thead>
+              <tr class="text-muted" style="font-size:11px;">
+                <th>File</th>
+                <th style="width:140px;">Expires</th>
+                <th style="width:90px;">Downloads</th>
+                <th class="text-end" style="width:130px;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${shares.map((s) => {
+                const fullUrl = s.url ? `${window.location.origin}${s.url}` : '';
+                const dlLimit = Number(s.maxDownloads || 0);
+                const dlText = dlLimit > 0 ? `${Number(s.downloads || 0)}/${dlLimit}` : `${Number(s.downloads || 0)}/∞`;
+                return `
+                <tr>
+                  <td>
+                    <div class="text-white text-truncate" style="max-width:240px;">${escHtml(s.name || s.path || '-')}</div>
+                    <div class="font-mono text-muted text-truncate" style="font-size:10.5px;max-width:240px;">${escHtml(s.path || '')}</div>
+                  </td>
+                  <td class="text-muted" style="font-size:11px;">${formatDateTime(s.expiresAt)}</td>
+                  <td class="font-mono text-info">${dlText}</td>
+                  <td class="text-end" style="white-space:nowrap;">
+                    <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-primary me-1 fm-share-copy" data-url="${escHtml(fullUrl)}" title="Copy URL"><i class="bi bi-clipboard"></i></button>
+                    <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-danger fm-share-revoke" data-id="${escHtml(s.id || '')}" title="Revoke"><i class="bi bi-trash"></i></button>
+                  </td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>`;
+      listEl.querySelectorAll('.fm-share-copy').forEach((btn) => {
+        btn.addEventListener('click', () => LP.copy(btn.dataset.url, 'Share link copied'));
+      });
+      listEl.querySelectorAll('.fm-share-revoke').forEach((btn) => {
+        btn.addEventListener('click', () => revokeShareLink(btn.dataset.id));
+      });
+    } catch {
+      listEl.innerHTML = '<div class="text-center text-danger py-4">Failed to load share links.</div>';
+    }
+  }
+
+  async function revokeShareLink(id) {
+    if (!id) return;
+    const confirmed = await LP.confirm('Revoke this temporary share link? Anyone with the URL will no longer be able to download it.', 'Revoke Share Link');
+    if (!confirmed) return;
+    try {
+      const res = await LP.del(`/filemanager/share/${encodeURIComponent(id)}`);
+      if (res?.success) {
+        LP.toast('Share link revoked', 'success');
+        await loadActiveShares();
+      } else {
+        LP.toast(res?.message || 'Revoke failed', 'error');
+      }
+    } catch {
+      LP.toast('Revoke failed', 'error');
+    }
+  }
+
+  // ── Paket 3: Live Log Tail ─────────────────────────
+  let _tailPath = '';
+  let _tailTimer = null;
+
+  function _stopTailTimer() {
+    if (_tailTimer) {
+      clearInterval(_tailTimer);
+      _tailTimer = null;
+    }
+  }
+
+  async function openTailModal(filePath) {
+    const p = typeof filePath === 'string' && filePath.trim() ? filePath.trim() : '';
+    if (!p) {
+      LP.toast('Select a file to tail', 'warning');
+      return;
+    }
+    _tailPath = p;
+    const modalEl = document.getElementById('fmTailModal');
+    if (!modalEl) return;
+    document.getElementById('fmTailPath').textContent = p;
+    const autoToggle = document.getElementById('fmTailAutoToggle');
+    if (autoToggle) autoToggle.checked = false;
+    _stopTailTimer();
+
+    if (!modalEl.dataset.tailBound) {
+      modalEl.dataset.tailBound = '1';
+      modalEl.addEventListener('hidden.bs.modal', () => {
+        _stopTailTimer();
+        const t = document.getElementById('fmTailAutoToggle');
+        if (t) t.checked = false;
+      });
+      document.getElementById('fmTailAutoToggle')?.addEventListener('change', (e) => {
+        toggleTailAuto(e.target.checked);
+      });
+      document.getElementById('fmTailLines')?.addEventListener('change', () => fetchTailOnce());
+      document.getElementById('fmTailFilter')?.addEventListener('input', () => fetchTailOnce());
+    }
+
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    await fetchTailOnce();
+  }
+
+  function tailSelected() {
+    if (!selectedItem || selectedItem.type === 'dir') {
+      LP.toast('Select a file to tail', 'warning');
+      return;
+    }
+    openTailModal(selectedItem.path);
+  }
+
+  async function fetchTailOnce() {
+    if (!_tailPath) return;
+    const lines = parseInt(document.getElementById('fmTailLines')?.value || '200', 10) || 200;
+    const filter = (document.getElementById('fmTailFilter')?.value || '').trim();
+    const outEl = document.getElementById('fmTailOutput');
+    const metaEl = document.getElementById('fmTailMeta');
+    try {
+      const qs = new URLSearchParams({ path: _tailPath, lines: String(lines) });
+      if (filter) qs.set('filter', filter);
+      const res = await LP.get(`/filemanager/tail?${qs.toString()}`);
+      if (!res?.success || !res.data) {
+        if (outEl) outEl.textContent = res?.message || 'Failed to read log tail.';
+        return;
+      }
+      const arr = Array.isArray(res.data.lines) ? res.data.lines : [];
+      if (metaEl) {
+        metaEl.textContent = `${res.data.count ?? arr.length} line(s) · ${LP.formatBytes(Number(res.data.size || 0))} · updated ${new Date().toLocaleTimeString()}`;
+      }
+      if (outEl) {
+        const wasAtBottom = outEl.scrollHeight - outEl.scrollTop - outEl.clientHeight < 60;
+        outEl.textContent = arr.length ? arr.join('\n') : '(No matching lines)';
+        if (wasAtBottom || !_tailTimer) outEl.scrollTop = outEl.scrollHeight;
+      }
+    } catch {
+      if (outEl) outEl.textContent = 'Error fetching tail.';
+    }
+  }
+
+  function toggleTailAuto(enabled) {
+    _stopTailTimer();
+    if (enabled) {
+      fetchTailOnce();
+      _tailTimer = setInterval(fetchTailOnce, 2000);
+    }
+  }
+
+  // ── Paket 3: Side-by-Side Diff ─────────────────────
+  function _renderSideBySideDiff(leftText, rightText, leftLabel, rightLabel) {
+    const leftLines = String(leftText || '').replace(/\r\n/g, '\n').split('\n');
+    const rightLines = String(rightText || '').replace(/\r\n/g, '\n').split('\n');
+    const maxLen = Math.max(leftLines.length, rightLines.length);
+    const limit = Math.min(maxLen, 2000);
+    let same = 0;
+    let changed = 0;
+    const rows = [];
+    for (let i = 0; i < limit; i++) {
+      const l = i < leftLines.length ? leftLines[i] : null;
+      const r = i < rightLines.length ? rightLines[i] : null;
+      const isSame = l === r;
+      if (isSame) same++;
+      else changed++;
+      const lBg = l === null ? 'rgba(100,116,139,0.12)' : !isSame ? 'rgba(239,68,68,0.14)' : 'transparent';
+      const rBg = r === null ? 'rgba(100,116,139,0.12)' : !isSame ? 'rgba(16,185,129,0.14)' : 'transparent';
+      rows.push(`
+        <tr>
+          <td class="text-muted text-end px-2 select-none" style="width:42px;font-size:10.5px;background:${lBg};">${l !== null ? i + 1 : ''}</td>
+          <td class="font-mono px-2" style="width:46%;background:${lBg};white-space:pre-wrap;word-break:break-all;font-size:11.5px;color:#e2e8f0;">${l !== null ? escHtml(l) : ''}</td>
+          <td class="text-muted text-end px-2 select-none" style="width:42px;font-size:10.5px;border-left:1px solid rgba(255,255,255,0.12);background:${rBg};">${r !== null ? i + 1 : ''}</td>
+          <td class="font-mono px-2" style="width:46%;background:${rBg};white-space:pre-wrap;word-break:break-all;font-size:11.5px;color:#e2e8f0;">${r !== null ? escHtml(r) : ''}</td>
+        </tr>`);
+    }
+    return {
+      stats: `${same} identical · ${changed} differing${maxLen > limit ? ` (showing first ${limit}/${maxLen} lines)` : ''}`,
+      html: `
+        <table class="table table-dark table-sm mb-0" style="background:transparent;table-layout:fixed;width:100%;">
+          <thead>
+            <tr style="font-size:11px;background:rgba(255,255,255,0.04);">
+              <th style="width:42px;">#</th>
+              <th>${escHtml(leftLabel)}</th>
+              <th style="width:42px;border-left:1px solid rgba(255,255,255,0.12);">#</th>
+              <th>${escHtml(rightLabel)}</th>
+            </tr>
+          </thead>
+          <tbody>${rows.join('')}</tbody>
+        </table>`,
+    };
+  }
+
+  function openDiffModal(leftPath) {
+    const modalEl = document.getElementById('fmDiffModal');
+    if (!modalEl) return;
+    const lp = typeof leftPath === 'string' && leftPath.trim() ? leftPath.trim() : '';
+    const leftInput = document.getElementById('fmDiffLeftPath');
+    const rightInput = document.getElementById('fmDiffRightPath');
+    if (lp && leftInput) leftInput.value = lp;
+    if (lp && rightInput && !rightInput.value) rightInput.value = lp + '.bak';
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+  }
+
+  function diffSelected() {
+    if (!selectedItem || selectedItem.type === 'dir') {
+      LP.toast('Select a file to compare', 'warning');
+      return;
+    }
+    openDiffModal(selectedItem.path);
+  }
+
+  async function runDiffCompare() {
+    const leftPath = (document.getElementById('fmDiffLeftPath')?.value || '').trim();
+    const rightPath = (document.getElementById('fmDiffRightPath')?.value || '').trim();
+    const statsEl = document.getElementById('fmDiffStats');
+    const contEl = document.getElementById('fmDiffContainer');
+    if (!leftPath || !rightPath) {
+      LP.toast('Enter both left and right file paths', 'warning');
+      return;
+    }
+    if (statsEl) statsEl.textContent = 'Comparing files...';
+    if (contEl) contEl.innerHTML = '<div class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Loading diff...</div>';
+    try {
+      const res = await LP.post('/filemanager/diff', { leftPath, rightPath });
+      if (!res?.success || !res.data) {
+        if (statsEl) statsEl.textContent = res?.message || 'Diff failed';
+        if (contEl) contEl.innerHTML = `<div class="text-center text-danger py-4">${escHtml(res?.message || 'Failed to compare files')}</div>`;
+        return;
+      }
+      const rendered = _renderSideBySideDiff(
+        res.data.leftContent,
+        res.data.rightContent,
+        res.data.leftPath || leftPath,
+        res.data.rightLabel || rightPath
+      );
+      if (statsEl) statsEl.textContent = rendered.stats;
+      if (contEl) contEl.innerHTML = rendered.html;
+    } catch {
+      if (statsEl) statsEl.textContent = 'Diff error';
+      if (contEl) contEl.innerHTML = '<div class="text-center text-danger py-4">Failed to load diff.</div>';
+    }
+  }
+
+  // ── Paket 3: Git Status / Diff / Pull ──────────────
+  async function openGitModal() {
+    const modalEl = document.getElementById('fmGitModal');
+    if (!modalEl) return;
+    document.getElementById('fmGitDiffWrap').style.display = 'none';
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    await refreshGitModal();
+  }
+
+  async function refreshGitModal() {
+    const p = currentPath || '/';
+    document.getElementById('fmGitPathLabel').textContent = p;
+    const branchEl = document.getElementById('fmGitBranch');
+    const statusEl = document.getElementById('fmGitStatusBody');
+    const commitsEl = document.getElementById('fmGitCommitsBody');
+    const pullBtn = document.getElementById('btnFmGitPull');
+    if (statusEl) statusEl.innerHTML = '<div class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Reading git status...</div>';
+    if (commitsEl) commitsEl.innerHTML = '';
+
+    try {
+      const res = await LP.get(`/filemanager/git/status?path=${encodeURIComponent(p)}`);
+      if (!res?.success || !res.data) {
+        if (statusEl) statusEl.innerHTML = `<div class="text-center text-danger py-4">${escHtml(res?.message || 'Failed to read git status')}</div>`;
+        return;
+      }
+      if (!res.data.isRepo) {
+        if (branchEl) branchEl.textContent = 'not a repo';
+        if (pullBtn) pullBtn.disabled = true;
+        if (statusEl) statusEl.innerHTML = `<div class="text-center text-muted py-4"><i class="bi bi-git fs-2 d-block mb-2 opacity-50"></i><code>${escHtml(p)}</code> is not inside a Git repository.</div>`;
+        return;
+      }
+      if (pullBtn) pullBtn.disabled = false;
+      if (branchEl) branchEl.textContent = res.data.branch || 'HEAD';
+      const files = Array.isArray(res.data.files) ? res.data.files : [];
+      if (!files.length) {
+        if (statusEl) statusEl.innerHTML = '<div class="p-3 rounded text-success" style="background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.3);font-size:12.5px;"><i class="bi bi-check-circle me-1"></i>Working tree clean — no uncommitted changes.</div>';
+      } else if (statusEl) {
+        statusEl.innerHTML = `
+          <div class="text-white fw-semibold mb-1" style="font-size:12px;">Changed Files (${files.length})</div>
+          <div class="table-responsive" style="max-height:180px;overflow:auto;">
+            <table class="table table-dark table-sm mb-0" style="font-size:12px;background:transparent;">
+              <tbody>
+                ${files.map((f) => `
+                  <tr>
+                    <td style="width:48px;"><span class="badge bg-warning text-dark font-mono">${escHtml(f.status || '?')}</span></td>
+                    <td class="font-mono text-light">${escHtml(f.file || '')}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>`;
+      }
+      const commits = Array.isArray(res.data.commits) ? res.data.commits : [];
+      if (commits.length && commitsEl) {
+        commitsEl.innerHTML = `
+          <div class="text-white fw-semibold mb-1" style="font-size:12px;">Recent Commits</div>
+          <div class="table-responsive">
+            <table class="table table-dark table-sm align-middle mb-0" style="font-size:11.5px;background:transparent;">
+              <tbody>
+                ${commits.map((c) => `
+                  <tr>
+                    <td class="font-mono text-info" style="width:76px;">${escHtml(c.hash || '')}</td>
+                    <td class="text-white">${escHtml(c.subject || '')}</td>
+                    <td class="text-muted" style="width:140px;">${escHtml(c.author || '')}</td>
+                    <td class="text-muted text-end" style="width:110px;">${escHtml(c.relativeDate || '')}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>`;
+      }
+    } catch {
+      if (statusEl) statusEl.innerHTML = '<div class="text-center text-danger py-4">Failed to query git status.</div>';
+    }
+  }
+
+  async function loadGitDiff() {
+    const p = currentPath || '/';
+    const wrap = document.getElementById('fmGitDiffWrap');
+    const pre = document.getElementById('fmGitDiffPre');
+    if (wrap) wrap.style.display = 'block';
+    if (pre) pre.textContent = 'Loading diff...';
+    try {
+      const res = await LP.get(`/filemanager/git/diff?path=${encodeURIComponent(p)}`);
+      const diff = res?.data?.diff || '';
+      if (pre) pre.textContent = diff.trim() || '(No unstaged diff)';
+    } catch {
+      if (pre) pre.textContent = 'Failed to load git diff.';
+    }
+  }
+
+  async function runGitPull() {
+    const p = currentPath || '/';
+    const btn = document.getElementById('btnFmGitPull');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Pulling...';
+    }
+    try {
+      const res = await LP.post('/filemanager/git/pull', { path: p });
+      if (res?.success) {
+        LP.toast(res.data?.output || 'Git pull completed', 'success');
+        await refreshGitModal();
+        refresh();
+      } else {
+        LP.toast(res?.message || 'Git pull failed', 'error');
+      }
+    } catch {
+      LP.toast('Git pull failed', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-cloud-arrow-down me-1"></i> Git Pull';
+      }
+    }
+  }
+
+  // ── Paket 3: SHA-256 Checksum ──────────────────────
+  let _currentSha256 = '';
+
+  async function openChecksumModal(filePath) {
+    const p = typeof filePath === 'string' && filePath.trim() ? filePath.trim() : '';
+    if (!p) return;
+    _currentSha256 = '';
+    const modalEl = document.getElementById('fmChecksumModal');
+    if (!modalEl) return;
+    const pathEl = document.getElementById('fmChecksumPath');
+    const sizeEl = document.getElementById('fmChecksumSize');
+    const hashEl = document.getElementById('fmChecksumSha256');
+    const verifyInput = document.getElementById('fmChecksumVerifyInput');
+    const verifyRes = document.getElementById('fmChecksumVerifyResult');
+    if (pathEl) pathEl.textContent = p;
+    if (sizeEl) sizeEl.textContent = 'Calculating...';
+    if (hashEl) hashEl.value = 'Computing SHA-256...';
+    if (verifyInput) {
+      verifyInput.value = '';
+      if (!verifyInput.dataset.bound) {
+        verifyInput.dataset.bound = '1';
+        verifyInput.addEventListener('input', () => {
+          const expected = verifyInput.value.trim().toLowerCase();
+          const out = document.getElementById('fmChecksumVerifyResult');
+          if (!out) return;
+          if (!expected || !_currentSha256) {
+            out.innerHTML = '';
+          } else if (expected === _currentSha256.toLowerCase()) {
+            out.innerHTML = '<span class="text-success"><i class="bi bi-check-circle-fill me-1"></i>Match! File integrity verified.</span>';
+          } else {
+            out.innerHTML = '<span class="text-danger"><i class="bi bi-x-circle-fill me-1"></i>Mismatch! Expected hash does not match.</span>';
+          }
+        });
+      }
+    }
+    if (verifyRes) verifyRes.innerHTML = '';
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+
+    try {
+      const res = await LP.get(`/filemanager/checksum?path=${encodeURIComponent(p)}`);
+      if (res?.success && res.data?.sha256) {
+        _currentSha256 = res.data.sha256;
+        if (hashEl) hashEl.value = _currentSha256;
+        if (sizeEl) sizeEl.textContent = LP.formatBytes(Number(res.data.size || 0));
+      } else {
+        if (hashEl) hashEl.value = '';
+        if (sizeEl) sizeEl.textContent = res?.message || 'Failed';
+      }
+    } catch {
+      if (hashEl) hashEl.value = '';
+      if (sizeEl) sizeEl.textContent = 'Error computing checksum';
+    }
+  }
+
+  function checksumSelected() {
+    if (!selectedItem || selectedItem.type === 'dir') {
+      LP.toast('Select a file to compute SHA-256', 'warning');
+      return;
+    }
+    openChecksumModal(selectedItem.path);
+  }
+
+  function copyChecksum() {
+    if (_currentSha256) LP.copy(_currentSha256, 'SHA-256 copied to clipboard');
   }
 
   // --- Initialize ---
@@ -2408,6 +3618,8 @@ const FMPage = (() => {
       });
 
       navigate(targetPath, false);
+      loadBookmarks();
+      loadTrashCount();
     },
 
     navigate,
@@ -2480,6 +3692,52 @@ const FMPage = (() => {
     replaceCurrent,
     replaceAll,
     jumpToLinePrompt,
+
+    // Paket 1: Trash, Bookmarks, Grep, Perms/Ownership, Auto-Backup History
+    loadTrashCount,
+    openTrashModal,
+    restoreTrashItem,
+    deleteTrashItem,
+    emptyTrash,
+    loadBookmarks,
+    pinCurrentFolder,
+    unpinBookmark,
+    openGrepModal,
+    runGrepSearch,
+    openGrepMatch,
+    applyPropertiesPermissions,
+    openBackupsModal,
+    restoreFileBackup,
+
+    // Paket 2: Disk Usage, Remote URL Fetch, Archive Preview, Share Links
+    openDiskUsageModal,
+    loadDiskUsage,
+    openFetchUrlModal,
+    submitFetchUrl,
+    previewArchiveSelected,
+    extractPreviewedArchive,
+    openShareModal,
+    shareSelected,
+    createShareLink,
+    copyGeneratedShareUrl,
+    loadActiveShares,
+    revokeShareLink,
+
+    // Paket 3: Live Tail, Side-by-Side Diff, Git Status/Diff/Pull, Checksum SHA-256
+    openTailModal,
+    tailSelected,
+    fetchTailOnce,
+    toggleTailAuto,
+    openDiffModal,
+    diffSelected,
+    runDiffCompare,
+    openGitModal,
+    refreshGitModal,
+    loadGitDiff,
+    runGitPull,
+    openChecksumModal,
+    checksumSelected,
+    copyChecksum,
   };
 })();
 

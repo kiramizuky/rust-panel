@@ -424,8 +424,13 @@ pub async fn add_sink(
             "sinkType must be webhook_ecs, clickhouse, opensearch, or syslog_udp".into(),
         ));
     }
-    if st != "syslog_udp" && !ep.starts_with("https://") && !ep.starts_with("http://") {
-        return Err(AppError::BadRequest("HTTP sink endpoint must start with https:// or http://".into()));
+    if st != "syslog_udp" {
+        if !ep.starts_with("https://") && !ep.starts_with("http://") {
+            return Err(AppError::BadRequest("HTTP sink endpoint must start with https:// or http://".into()));
+        }
+        panelku_core::http::validate_public_url(ep)
+            .await
+            .map_err(AppError::BadRequest)?;
     }
     let fmt = body
         .format
@@ -497,9 +502,12 @@ pub async fn test_sink(
             "format": format,
             "message": "PanelKu v5 interop sink connectivity test",
         });
-        match panelku_core::http::request_json("POST", &endpoint, &[], Some(&payload), 6).await {
-            Ok((status, _)) if (200..300).contains(&status) => (true, format!("http_{status}")),
-            Ok((status, _)) => (false, format!("http_{status}")),
+        match panelku_core::http::validate_public_url(&endpoint).await {
+            Ok(_) => match panelku_core::http::request_json("POST", &endpoint, &[], Some(&payload), 6).await {
+                Ok((status, _)) if (200..300).contains(&status) => (true, format!("http_{status}")),
+                Ok((status, _)) => (false, format!("http_{status}")),
+                Err(e) => (false, e),
+            },
             Err(e) => (false, e),
         }
     };

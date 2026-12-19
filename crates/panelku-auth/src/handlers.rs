@@ -321,12 +321,22 @@ pub async fn verify_two_factor(
     let (id, username, role_id, secret_opt, is_super_admin) =
         row.ok_or_else(|| AppError::Unauthorized("User not found".into()))?;
 
+    let lock_key = format!("2fa:{id}");
+    if is_account_locked(&lock_key) {
+        return Err(AppError::Forbidden(
+            "Too many failed 2FA attempts. Account temporarily locked.".into(),
+        ));
+    }
+
     let encrypted_secret = secret_opt.ok_or_else(|| AppError::BadRequest("2FA is not configured".into()))?;
     let plain_secret = ctx.vault.decrypt(&encrypted_secret)?;
 
     if !verify_totp_code(&plain_secret, &body.code) {
+        record_failed_attempt(&lock_key);
+        write_audit(&ctx, Some(&id), Some(&username), "auth.2fa_verify", "auth", "failed", json!({})).await;
         return Err(AppError::Unauthorized("Invalid 2FA verification code".into()));
     }
+    clear_failed_attempts(&lock_key);
 
     let (access_token, refresh_token) =
         issue_session_tokens(&ctx, &id, &username, &role_id, is_super_admin != 0, &headers).await?;
@@ -515,12 +525,56 @@ pub async fn enable_2fa(
     Ok(ok(json!({ "enabled": true }), "2FA enabled"))
 }
 
-pub async fn disable_2fa(State(ctx): State<AuthCtx>, user: AuthUser) -> Result<impl IntoResponse, AppError> {
+#[derive(serde::Deserialize, Default)]
+pub struct Disable2faRequest {
+    #[serde(alias = "currentPassword")]
+    pub password: Option<String>,
+    pub code: Option<String>,
+}
+
+pub async fn disable_2fa(
+    State(ctx): State<AuthCtx>,
+    user: AuthUser,
+    body: Option<axum::Json<Disable2faRequest>>,
+) -> Result<impl IntoResponse, AppError> {
+    let req = body.map(|b| b.0).unwrap_or_default();
+    let password = req.password.as_deref().map(str::trim).unwrap_or("");
+    if password.is_empty() {
+        return Err(AppError::BadRequest(
+            "Current password is required to disable 2FA".into(),
+        ));
+    }
+    let row: Option<(String, Option<String>, i64)> =
+        sqlx::query_as("SELECT password, two_factor_secret, two_factor_enabled FROM users WHERE id = ?1")
+            .bind(&user.id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (pw_hash, secret_opt, enabled) =
+        row.ok_or_else(|| AppError::NotFound("User not found".into()))?;
+    if !verify_password(password, &pw_hash) {
+        return Err(AppError::Unauthorized("Current password is incorrect".into()));
+    }
+    if enabled != 0 {
+        if let Some(enc) = secret_opt.as_deref() {
+            let code = req.code.as_deref().map(str::trim).unwrap_or("");
+            if code.is_empty() {
+                return Err(AppError::BadRequest(
+                    "Current 2FA verification code is required to disable 2FA".into(),
+                ));
+            }
+            let plain = ctx.vault.decrypt(enc)?;
+            if !verify_totp_code(&plain, code) {
+                return Err(AppError::Unauthorized("Invalid 2FA verification code".into()));
+            }
+        }
+    }
+
     sqlx::query("UPDATE users SET two_factor_enabled = 0, two_factor_secret = NULL, updated_at = ? WHERE id = ?")
         .bind(Utc::now().to_rfc3339())
         .bind(&user.id)
         .execute(&ctx.db)
         .await?;
+    write_audit(&ctx, Some(&user.id), Some(&user.username), "auth.2fa_disable", "auth", "success", json!({})).await;
     Ok(ok(json!({ "enabled": false }), "2FA disabled"))
 }
 
@@ -650,6 +704,55 @@ pub async fn list_users(State(ctx): State<AuthCtx>, user: AuthUser) -> Result<im
     Ok(ok(users, "Users retrieved"))
 }
 
+pub(crate) async fn role_is_privileged(db: &sqlx::SqlitePool, role_id: &str) -> bool {
+    if role_id.eq_ignore_ascii_case("super_admin") {
+        return true;
+    }
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT slug, permissions FROM roles WHERE id = ?1")
+            .bind(role_id)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+    if let Some((slug, perms_raw)) = row {
+        if slug.eq_ignore_ascii_case("super_admin") {
+            return true;
+        }
+        if let Ok(perms) = serde_json::from_str::<Vec<String>>(&perms_raw) {
+            if perms.iter().any(|p| p.trim() == "*" || p.trim() == "*:*") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn validate_role_permissions_ceiling(
+    user: &AuthUser,
+    perms: &[String],
+) -> Result<(), AppError> {
+    if user.is_super_admin {
+        return Ok(());
+    }
+    for raw in perms {
+        let p = raw.trim();
+        if p.is_empty() {
+            continue;
+        }
+        if p == "*" || p == "*:*" || p.ends_with(":*") || p.starts_with("*:") {
+            return Err(AppError::Forbidden(
+                "Only super_admin can grant wildcard permissions".into(),
+            ));
+        }
+        let Some((res, act)) = p.split_once(':') else {
+            return Err(AppError::BadRequest(format!("Invalid permission format: {p}")));
+        };
+        user.require_permission(res, act)?;
+    }
+    Ok(())
+}
+
 pub async fn create_user(
     State(ctx): State<AuthCtx>,
     user: AuthUser,
@@ -678,6 +781,11 @@ pub async fn create_user(
     }
 
     let role_id = resolve_role_id(&ctx.db, body.role_id.as_deref()).await?;
+    if !user.is_super_admin && role_is_privileged(&ctx.db, &role_id).await {
+        return Err(AppError::Forbidden(
+            "Only super_admin can assign a privileged role".into(),
+        ));
+    }
     let is_active = body.is_active.unwrap_or_else(|| {
         body.status
             .as_deref()
@@ -783,9 +891,11 @@ pub async fn create_role(
     axum::Json(body): axum::Json<CreateRoleRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("roles", "create")?;
+    let raw_perms = body.permissions.unwrap_or_default();
+    validate_role_permissions_ceiling(&user, &raw_perms)?;
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
-    let perms = serde_json::to_string(&body.permissions.unwrap_or_default()).unwrap_or_else(|_| "[]".into());
+    let perms = serde_json::to_string(&raw_perms).unwrap_or_else(|_| "[]".into());
     sqlx::query(
         "INSERT INTO roles (id, name, slug, description, permissions, color, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -810,6 +920,19 @@ pub async fn update_role_permissions(
     axum::Json(body): axum::Json<UpdatePermissionsRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("roles", "update")?;
+    let role_row: Option<(i64,)> = sqlx::query_as("SELECT is_system FROM roles WHERE id = ?1")
+        .bind(&id)
+        .fetch_optional(&ctx.db)
+        .await?;
+    let Some((is_system,)) = role_row else {
+        return Err(AppError::NotFound("Role not found".into()));
+    };
+    if is_system != 0 && !user.is_super_admin {
+        return Err(AppError::Forbidden(
+            "Only super_admin can modify a system role".into(),
+        ));
+    }
+    validate_role_permissions_ceiling(&user, &body.permissions)?;
     let perms = serde_json::to_string(&body.permissions).unwrap_or_else(|_| "[]".into());
     sqlx::query("UPDATE roles SET permissions = ?, updated_at = ? WHERE id = ?")
         .bind(perms)

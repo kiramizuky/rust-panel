@@ -13,10 +13,81 @@ pub fn default_client() -> Result<&'static Client, String> {
     }
     let client = Client::builder()
         .use_rustls_tls()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
     Ok(DEFAULT_CLIENT.get_or_init(|| client))
+}
+
+pub fn is_private_or_reserved_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let oct = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || (oct[0] == 100 && (oct[1] & 0b1100_0000) == 64) // CGNAT 100.64.0.0/10
+                || oct[0] == 0
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_private_or_reserved_ip(std::net::IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg0 & 0xfe00) == 0xfc00 // ULA fc00::/7
+                || (seg0 & 0xffc0) == 0xfe80 // Link-local fe80::/10
+        }
+    }
+}
+
+pub async fn validate_public_url(url: &str) -> Result<Vec<std::net::SocketAddr>, String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 2048
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("Invalid URL".into());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "Malformed URL".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("Only http:// and https:// URLs are allowed".into());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "URL must contain a valid host".to_string())?;
+    let host_lower = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    if host_lower == "localhost"
+        || host_lower.ends_with(".localhost")
+        || host_lower == "metadata.google.internal"
+        || host_lower == "metadata.goog"
+    {
+        return Err("Target host is blocked for security reasons".into());
+    }
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host_lower.as_str(), port))
+        .await
+        .map_err(|e| format!("DNS resolution failed for '{host_lower}': {e}"))?
+        .collect();
+    if addrs.is_empty() {
+        return Err("Host did not resolve to any IP address".into());
+    }
+    for addr in &addrs {
+        if is_private_or_reserved_ip(addr.ip()) {
+            return Err(format!(
+                "Target IP {} is private or reserved and blocked for security reasons",
+                addr.ip()
+            ));
+        }
+    }
+    Ok(addrs)
 }
 
 fn parse_method(method: &str) -> Result<Method, String> {

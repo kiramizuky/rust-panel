@@ -12,10 +12,12 @@ use sysinfo::System;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use panelku_auth::jwt::verify_token;
+use panelku_auth::rbac::authenticate_jwt_user;
+use panelku_auth::AuthUser;
 use panelku_core::ProcessRunner;
 
 struct PtySessionHandle {
+    owner_user_id: String,
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
 }
@@ -38,13 +40,14 @@ fn extract_token(socket: &SocketRef, auth: Option<&Value>) -> Option<String> {
         .map(str::to_string)
 }
 
-fn validate_socket_jwt(socket: &SocketRef, auth: Option<&Value>, app_secret: &str) -> bool {
-    let Some(token) = extract_token(socket, auth) else {
-        return false;
-    };
-    verify_token(app_secret, &token)
-        .map(|claims| claims.token_type == "access")
-        .unwrap_or(false)
+async fn authenticate_socket(
+    socket: &SocketRef,
+    auth: Option<&Value>,
+    db: &sqlx::SqlitePool,
+    app_secret: &str,
+) -> Option<AuthUser> {
+    let token = extract_token(socket, auth)?;
+    authenticate_jwt_user(db, app_secret, &token).await.ok()
 }
 
 fn sample_realtime_payload(
@@ -148,15 +151,24 @@ fn sample_realtime_payload(
     })
 }
 
-pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLayer {
+pub fn init_socketio(
+    processes: ProcessRunner,
+    db: sqlx::SqlitePool,
+    app_secret: String,
+) -> SocketIoLayer {
     let (layer, io) = SocketIo::new_layer();
     let pty_sessions: Arc<DashMap<String, Arc<PtySessionHandle>>> = Arc::new(DashMap::new());
 
     let secret_root = app_secret.clone();
+    let db_root = db.clone();
     io.ns("/", move |socket: SocketRef, Data(auth): Data<Option<Value>>| {
         let secret = secret_root.clone();
+        let db = db_root.clone();
         async move {
-            if !validate_socket_jwt(&socket, auth.as_ref(), &secret) {
+            if authenticate_socket(&socket, auth.as_ref(), &db, &secret)
+                .await
+                .is_none()
+            {
                 let _ = socket.disconnect();
                 return;
             }
@@ -165,10 +177,15 @@ pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLa
     });
 
     let secret_mon = app_secret.clone();
+    let db_mon = db.clone();
     io.ns("/monitor", move |socket: SocketRef, Data(auth): Data<Option<Value>>| {
         let secret = secret_mon.clone();
+        let db = db_mon.clone();
         async move {
-            if !validate_socket_jwt(&socket, auth.as_ref(), &secret) {
+            if authenticate_socket(&socket, auth.as_ref(), &db, &secret)
+                .await
+                .is_none()
+            {
                 let _ = socket.disconnect();
                 return;
             }
@@ -188,34 +205,46 @@ pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLa
     });
 
     let secret_term = app_secret.clone();
+    let db_term = db.clone();
     let sessions_ns = Arc::clone(&pty_sessions);
     io.ns("/terminal", move |socket: SocketRef, Data(auth): Data<Option<Value>>| {
         let secret = secret_term.clone();
+        let db = db_term.clone();
         let sessions = Arc::clone(&sessions_ns);
         async move {
-            if !validate_socket_jwt(&socket, auth.as_ref(), &secret) {
+            let Some(auth_user) = authenticate_socket(&socket, auth.as_ref(), &db, &secret).await else {
+                let _ = socket.disconnect();
+                return;
+            };
+            if auth_user.require_permission("terminal", "execute").is_err() {
+                let _ = socket.emit("terminal:error", &json!({ "message": "Forbidden: missing terminal:execute permission" }));
                 let _ = socket.disconnect();
                 return;
             }
+            let owner_id = auth_user.id.clone();
 
             socket.on("terminal:ping", |socket: SocketRef| async move {
                 let _ = socket.emit("terminal:pong", &json!({}));
             });
 
             let sessions_create = Arc::clone(&sessions);
+            let owner_create = owner_id.clone();
             socket.on("terminal:create", move |socket: SocketRef, Data(payload): Data<Option<Value>>| {
                 let sessions = Arc::clone(&sessions_create);
+                let owner_user_id = owner_create.clone();
                 async move {
                     let cols = payload
                         .as_ref()
                         .and_then(|v| v.get("cols"))
                         .and_then(|v| v.as_u64())
-                        .unwrap_or(80) as u16;
+                        .unwrap_or(80)
+                        .clamp(10, 500) as u16;
                     let rows = payload
                         .as_ref()
                         .and_then(|v| v.get("rows"))
                         .and_then(|v| v.as_u64())
-                        .unwrap_or(24) as u16;
+                        .unwrap_or(24)
+                        .clamp(5, 200) as u16;
 
                     let pty_system = native_pty_system();
                     let Ok(pair) = pty_system.openpty(PtySize {
@@ -228,28 +257,25 @@ pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLa
                         return;
                     };
 
+                    // Never spawn passwordless `su` to a client-supplied OS user.
+                    // Only allow a server-configured PANELKU_TERMINAL_USER; otherwise require /bin/login.
                     let mut cmd = if cfg!(windows) {
                         CommandBuilder::new("powershell.exe")
                     } else {
-                        let req_user = payload
-                            .as_ref()
-                            .and_then(|v| v.get("osUser"))
-                            .and_then(|v| v.as_str())
-                            .map(str::trim)
-                            .filter(|u| !u.is_empty() && *u != "root" && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
                         let env_user = std::env::var("PANELKU_TERMINAL_USER").ok();
-                        let target_user = req_user.or_else(|| {
-                            env_user
-                                .as_deref()
-                                .map(str::trim)
-                                .filter(|u| !u.is_empty() && *u != "root")
-                        });
+                        let target_user = env_user
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|u| {
+                                !u.is_empty()
+                                    && *u != "root"
+                                    && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                            });
                         if let Some(os_user) = target_user {
                             let mut c = CommandBuilder::new("su");
                             c.args(["-", os_user]);
                             c
                         } else {
-                            // Never auto-login as root; require OS login prompt
                             CommandBuilder::new("/bin/login")
                         }
                     };
@@ -259,7 +285,7 @@ pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLa
                         .as_ref()
                         .and_then(|v| v.get("cwd"))
                         .and_then(|v| v.as_str())
-                        .filter(|s| !s.is_empty())
+                        .filter(|s| !s.is_empty() && !s.contains('\0') && std::path::Path::new(s).is_dir())
                     {
                         cmd.cwd(cwd);
                     }
@@ -279,6 +305,7 @@ pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLa
 
                     let session_id = Uuid::new_v4().to_string();
                     let handle = Arc::new(PtySessionHandle {
+                        owner_user_id,
                         master: Mutex::new(pair.master),
                         writer: Mutex::new(writer),
                     });
@@ -320,12 +347,22 @@ pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLa
             });
 
             let sessions_attach = Arc::clone(&sessions);
+            let owner_attach = owner_id.clone();
             socket.on("terminal:attach", move |socket: SocketRef, Data(payload): Data<Value>| {
                 let sessions = Arc::clone(&sessions_attach);
+                let owner_id = owner_attach.clone();
                 async move {
                     let sid = payload.get("sessionId").and_then(|v| v.as_str()).unwrap_or("");
-                    if sessions.contains_key(sid) {
-                        let _ = socket.emit("terminal:attached", &json!({ "sessionId": sid }));
+                    if let Some(handle) = sessions.get(sid) {
+                        if handle.owner_user_id == owner_id {
+                            let _ = socket.emit("terminal:attached", &json!({ "sessionId": sid }));
+                        } else {
+                            let _ = socket.emit("terminal:error", &json!({
+                                "code": "FORBIDDEN",
+                                "sessionId": sid,
+                                "message": "Forbidden: session belongs to another user"
+                            }));
+                        }
                     } else {
                         let _ = socket.emit("terminal:error", &json!({
                             "code": "SESSION_NOT_FOUND",
@@ -337,46 +374,62 @@ pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLa
             });
 
             let sessions_in = Arc::clone(&sessions);
+            let owner_in = owner_id.clone();
             socket.on("terminal:input", move |_socket: SocketRef, Data(payload): Data<Value>| {
                 let sessions = Arc::clone(&sessions_in);
+                let owner_id = owner_in.clone();
                 async move {
                     let sid = payload.get("sessionId").and_then(|v| v.as_str()).unwrap_or("");
                     let data = payload.get("data").and_then(|v| v.as_str()).unwrap_or("");
                     if let Some(handle) = sessions.get(sid) {
-                        if let Ok(mut w) = handle.writer.lock() {
-                            let _ = w.write_all(data.as_bytes());
-                            let _ = w.flush();
+                        if handle.owner_user_id == owner_id {
+                            if let Ok(mut w) = handle.writer.lock() {
+                                let _ = w.write_all(data.as_bytes());
+                                let _ = w.flush();
+                            }
                         }
                     }
                 }
             });
 
             let sessions_resize = Arc::clone(&sessions);
+            let owner_resize = owner_id.clone();
             socket.on("terminal:resize", move |_socket: SocketRef, Data(payload): Data<Value>| {
                 let sessions = Arc::clone(&sessions_resize);
+                let owner_id = owner_resize.clone();
                 async move {
                     let sid = payload.get("sessionId").and_then(|v| v.as_str()).unwrap_or("");
-                    let cols = payload.get("cols").and_then(|v| v.as_u64()).unwrap_or(80) as u16;
-                    let rows = payload.get("rows").and_then(|v| v.as_u64()).unwrap_or(24) as u16;
+                    let cols = payload.get("cols").and_then(|v| v.as_u64()).unwrap_or(80).clamp(10, 500) as u16;
+                    let rows = payload.get("rows").and_then(|v| v.as_u64()).unwrap_or(24).clamp(5, 200) as u16;
                     if let Some(handle) = sessions.get(sid) {
-                        if let Ok(m) = handle.master.lock() {
-                            let _ = m.resize(PtySize {
-                                rows,
-                                cols,
-                                pixel_width: 0,
-                                pixel_height: 0,
-                            });
+                        if handle.owner_user_id == owner_id {
+                            if let Ok(m) = handle.master.lock() {
+                                let _ = m.resize(PtySize {
+                                    rows,
+                                    cols,
+                                    pixel_width: 0,
+                                    pixel_height: 0,
+                                });
+                            }
                         }
                     }
                 }
             });
 
             let sessions_kill = Arc::clone(&sessions);
+            let owner_kill = owner_id.clone();
             socket.on("terminal:kill", move |_socket: SocketRef, Data(payload): Data<Value>| {
                 let sessions = Arc::clone(&sessions_kill);
+                let owner_id = owner_kill.clone();
                 async move {
                     let sid = payload.get("sessionId").and_then(|v| v.as_str()).unwrap_or("");
-                    sessions.remove(sid);
+                    let is_owner = sessions
+                        .get(sid)
+                        .map(|h| h.owner_user_id == owner_id)
+                        .unwrap_or(false);
+                    if is_owner {
+                        sessions.remove(sid);
+                    }
                 }
             });
 
@@ -387,20 +440,30 @@ pub fn init_socketio(processes: ProcessRunner, app_secret: String) -> SocketIoLa
     });
 
     let secret_notif = app_secret.clone();
+    let db_notif = db.clone();
     io.ns("/notifications", move |socket: SocketRef, Data(auth): Data<Option<Value>>| {
         let secret = secret_notif.clone();
+        let db = db_notif.clone();
         async move {
-            if !validate_socket_jwt(&socket, auth.as_ref(), &secret) {
+            if authenticate_socket(&socket, auth.as_ref(), &db, &secret)
+                .await
+                .is_none()
+            {
                 let _ = socket.disconnect();
             }
         }
     });
 
     let secret_docker = app_secret;
+    let db_docker = db;
     io.ns("/docker", move |socket: SocketRef, Data(auth): Data<Option<Value>>| {
         let secret = secret_docker.clone();
+        let db = db_docker.clone();
         async move {
-            if !validate_socket_jwt(&socket, auth.as_ref(), &secret) {
+            if authenticate_socket(&socket, auth.as_ref(), &db, &secret)
+                .await
+                .is_none()
+            {
                 let _ = socket.disconnect();
             }
         }

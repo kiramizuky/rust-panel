@@ -504,7 +504,7 @@ const WAFPage = {
   },
 
   async quickBlockIp(ip) {
-    if (!(await LP.confirm(`Add permanent WAF block rule for ${ip}?`, 'Block IP'))) return;
+    if (!(await LP.confirm(`Add permanent WAF block rule for ${LP.escHtml(ip)}?`, 'Block IP'))) return;
     try {
       const res = await LP.post('/waf/rules', {
         type: 'ip',
@@ -531,7 +531,7 @@ const WAFPage = {
       return;
     }
 
-    if (!(await LP.confirm(`Are you sure you want to block all incoming traffic from ${countryCode}?`, 'Confirm Geo-Block'))) return;
+    if (!(await LP.confirm(`Are you sure you want to block all incoming traffic from ${LP.escHtml(countryCode)}?`, 'Confirm Geo-Block'))) return;
 
     try {
       const res = await LP.post('/waf/geo-block', {
@@ -644,7 +644,7 @@ const WAFPage = {
 
   async deleteCrowdSecDecision(ip) {
     const cleanIp = LP.cleanText(ip);
-    if (!(await LP.confirm(`Remove ban for IP ${cleanIp}?`, 'Unban IP'))) return;
+    if (!(await LP.confirm(`Remove ban for IP ${LP.escHtml(cleanIp)}?`, 'Unban IP'))) return;
     try {
       const res = await LP.delete(`/waf/crowdsec/decisions/${encodeURIComponent(cleanIp)}`);
       if (res?.success) {

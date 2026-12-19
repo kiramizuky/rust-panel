@@ -104,7 +104,7 @@ check_root() {
 configure_git_ssh() {
   if [ -n "$SSH_KEY_PATH" ]; then
     [ -f "$SSH_KEY_PATH" ] || error "SSH key tidak ditemukan: $SSH_KEY_PATH"
-    export GIT_SSH_COMMAND="ssh -i ${SSH_KEY_PATH} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+    export GIT_SSH_COMMAND="ssh -i \"${SSH_KEY_PATH}\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
     info "Menggunakan SSH key: $SSH_KEY_PATH"
     return
   fi
@@ -121,7 +121,7 @@ configure_git_ssh() {
       sudo_home="$(getent passwd "$SUDO_USER" | cut -d: -f6 || true)"
       for k in "${sudo_home}/.ssh/id_ed25519" "${sudo_home}/.ssh/id_rsa" "${sudo_home}/.ssh/id_ecdsa"; do
         if [ -f "$k" ]; then
-          export GIT_SSH_COMMAND="ssh -i ${k} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          export GIT_SSH_COMMAND="ssh -i \"${k}\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
           info "Menggunakan SSH key milik ${SUDO_USER}: ${k}"
           return
         fi
@@ -380,6 +380,11 @@ cmd_restore() {
   [ -f "$tmp_dir/.env" ] && cp -f "$tmp_dir/.env" "$PANEL_DIR/.env" && chmod 600 "$PANEL_DIR/.env"
   [ -f "$tmp_dir/panelku-server" ] && cp -f "$tmp_dir/panelku-server" "$PANEL_DIR/bin/panelku-server" && chmod +x "$PANEL_DIR/bin/panelku-server"
   [ -d "$tmp_dir/storage" ] && cp -a "$tmp_dir/storage/." "$PANEL_DIR/storage/"
+  chmod 700 "$PANEL_DIR/storage"
+  [ -f "$PANEL_DIR/.env" ] && chmod 600 "$PANEL_DIR/.env"
+  if [ "$PANEL_USER" != "root" ] && id "$PANEL_USER" >/dev/null 2>&1; then
+    chown -R "${PANEL_USER}:${PANEL_USER}" "$PANEL_DIR/storage" "$PANEL_DIR/.env" 2>/dev/null || true
+  fi
 
   rm -rf "$tmp_dir"
   systemctl start "$SERVICE_NAME" 2>/dev/null || true
@@ -432,6 +437,10 @@ cmd_reset() {
   fi
 
   systemctl start "$SERVICE_NAME"
+  if [ "$HARD_RESET" = "1" ] && [ -f "$PANEL_DIR/.env" ]; then
+    sleep 2
+    sed -i '/^ADMIN_INIT_PASSWORD=/d' "$PANEL_DIR/.env" 2>/dev/null || true
+  fi
   log "Reset selesai."
   if [ -n "$NEW_ADMIN_PASSWORD" ]; then
     echo -e "  Login baru: ${YELLOW}admin${NC} / ${YELLOW}${NEW_ADMIN_PASSWORD}${NC}"
@@ -445,6 +454,9 @@ cmd_install() {
   build_binary
   write_env_if_missing
   install_service
+  if [ -n "$NEW_ADMIN_PASSWORD" ] && [ -f "$PANEL_DIR/.env" ]; then
+    sed -i '/^ADMIN_INIT_PASSWORD=/d' "$PANEL_DIR/.env" 2>/dev/null || true
+  fi
 
   if command -v ufw >/dev/null 2>&1; then
     ufw allow "${PANEL_PORT}/tcp" comment 'PanelKu Rust' >/dev/null 2>&1 || true

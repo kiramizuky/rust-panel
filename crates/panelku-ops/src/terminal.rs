@@ -139,13 +139,10 @@ pub async fn terminal_ws(
     ws: WebSocketUpgrade,
 ) -> Result<impl IntoResponse, AppError> {
     let token = q.token.ok_or_else(|| AppError::Unauthorized("WebSocket token required".into()))?;
-    let claims = verify_token(&ctx.app_secret, &token)
-        .map_err(|_| AppError::Unauthorized("Invalid WebSocket token".into()))?;
-    if claims.token_type != "access" {
-        return Err(AppError::Unauthorized("Invalid token type".into()));
-    }
+    let auth_user = panelku_auth::rbac::authenticate_jwt_user(&ctx.db, &ctx.app_secret, &token).await?;
+    auth_user.require_permission("terminal", "execute")?;
 
-    Ok(ws.on_upgrade(move |socket| handle_pty_socket(socket, ctx, claims.sub, claims.username)))
+    Ok(ws.on_upgrade(move |socket| handle_pty_socket(socket, ctx, auth_user.id, auth_user.username)))
 }
 
 async fn handle_pty_socket(

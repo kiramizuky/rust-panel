@@ -371,12 +371,24 @@ pub async fn add_site(
         v.as_u64()
             .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
     });
+    let validate_caddy_token = |val: &str, field: &str| -> Result<(), AppError> {
+        if val
+            .chars()
+            .any(|c| matches!(c, '\r' | '\n' | '{' | '}' | ';' | '\0'))
+        {
+            return Err(AppError::BadRequest(format!(
+                "Invalid characters in Caddy field '{field}'"
+            )));
+        }
+        Ok(())
+    };
     let root_dir = body
         .root_dir
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("/var/www/html");
+    validate_caddy_token(root_dir, "rootDir")?;
     let mut directives = Vec::new();
     match site_type.as_str() {
         "static" => {
@@ -394,6 +406,7 @@ pub async fn add_site(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("unix//run/php/php8.2-fpm.sock");
+            validate_caddy_token(sock, "phpSocket")?;
             directives.push(format!("    root * {root_dir}"));
             directives.push(format!("    php_fastcgi {sock}"));
             directives.push("    file_server".to_string());
@@ -405,6 +418,7 @@ pub async fn add_site(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("https://example.com");
+            validate_caddy_token(target, "redirectTarget")?;
             let code = body
                 .redirect_code
                 .as_ref()
@@ -423,6 +437,7 @@ pub async fn add_site(
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("127.0.0.1:{}", port_val.unwrap_or(8080)));
+            validate_caddy_token(&upstream, "upstream")?;
             directives.push(format!("    reverse_proxy {upstream}"));
         }
     }
@@ -430,6 +445,8 @@ pub async fn add_site(
         body.basic_auth_user.as_deref().map(str::trim).filter(|s| !s.is_empty()),
         body.basic_auth_pass.as_deref().map(str::trim).filter(|s| !s.is_empty()),
     ) {
+        validate_caddy_token(u, "basicAuthUser")?;
+        validate_caddy_token(p, "basicAuthPass")?;
         directives.push(format!("    basicauth /* {{\n        {u} {p}\n    }}"));
     }
 

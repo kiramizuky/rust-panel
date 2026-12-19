@@ -1114,7 +1114,7 @@ services:
 
   async function deleteStack(name) {
     name = LP.cleanText(name);
-    if (!(await LP.confirm(`Are you sure you want to delete Compose Stack "${name}"? This will stop all associated containers.`, 'Delete Compose Stack'))) return;
+    if (!(await LP.confirm(`Are you sure you want to delete Compose Stack "${LP.escHtml(name)}"? This will stop all associated containers.`, 'Delete Compose Stack'))) return;
     LP.toast(`Deleting stack ${name}...`, 'info');
     const res = await LP.delete(`/docker/compose/stacks/${encodeURIComponent(name)}`);
     if (res?.success) {

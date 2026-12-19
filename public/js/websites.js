@@ -44,14 +44,14 @@ const WebsitesPage = (() => {
           <tr>
             <td>
               <div style="font-weight:600;color:var(--text-primary)">
-                <a href="${protocol}://${w.domain}" target="_blank" style="color:inherit;text-decoration:none">
+                <a href="${protocol}://${encodeURIComponent(w.domain)}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:none">
                   ${LP.escHtml(w.domain)} <i class="bi bi-box-arrow-up-right" style="font-size:10px;color:var(--text-muted)"></i>
                 </a>
               </div>
               ${w.aliases && w.aliases.length ? `<div style="font-size:11px;color:var(--text-muted)">${LP.escHtml(w.aliases.join(', '))}</div>` : ''}
             </td>
-            <td><span class="lp-badge ${w.status === 'active' ? 'lp-badge-success' : 'lp-badge-warning'}"><span class="lp-badge-dot"></span>${w.status}</span></td>
-            <td><span class="lp-badge" style="background:var(--bg-secondary);border:1px solid var(--border-color);text-transform:uppercase">${w.type}</span></td>
+            <td><span class="lp-badge ${w.status === 'active' ? 'lp-badge-success' : 'lp-badge-warning'}"><span class="lp-badge-dot"></span>${LP.escHtml(w.status)}</span></td>
+            <td><span class="lp-badge" style="background:var(--bg-secondary);border:1px solid var(--border-color);text-transform:uppercase">${LP.escHtml(w.type)}</span></td>
             <td class="font-mono" style="font-size:12px;color:var(--text-muted)">
               ${isProxy ? `${LP.escHtml(w.targetHost || '127.0.0.1')}:${w.port || 8080}` : LP.escHtml(w.rootDirectory || '')}
             </td>

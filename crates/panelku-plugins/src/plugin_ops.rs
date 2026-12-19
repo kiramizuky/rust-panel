@@ -42,6 +42,7 @@ fn valid_id(id: &str) -> Result<String, AppError> {
 
 fn valid_safe_token(s: &str) -> bool {
     !s.is_empty()
+        && !s.starts_with('-')
         && s.len() <= 128
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || "._-/:@+=".contains(c))
@@ -954,7 +955,7 @@ pub async fn run_plugin_op(
             if !path.starts_with('/') || path.contains("..") || !valid_safe_token(branch) {
                 return Err(AppError::BadRequest("Path atau branch tidak valid".into()));
             }
-            let out = run_safe_command("git", &["-C", path, "pull", "origin", branch], 20_000).await;
+            let out = run_safe_command("git", &["-C", path, "pull", "--", "origin", branch], 20_000).await;
             if !out.ok {
                 return Err(AppError::Internal(out.stderr));
             }

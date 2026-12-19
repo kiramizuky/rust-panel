@@ -178,13 +178,21 @@ async fn security_headers(mut req: Request, next: Next) -> Response {
     }
     let headers = res.headers_mut();
     let csp = format!(
-        "default-src 'self'; script-src 'self' 'nonce-{nonce}'; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none';"
+        "default-src 'self'; script-src 'self' 'nonce-{nonce}'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none';"
     );
     if let Ok(val) = HeaderValue::from_str(&csp) {
         headers.insert(header::CONTENT_SECURITY_POLICY, val);
     }
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    headers.insert(
+        header::HeaderName::from_static("permissions-policy"),
+        HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
+    );
     res
 }
 
@@ -211,7 +219,11 @@ async fn main() -> anyhow::Result<()> {
         ui: UiCtx::new(config.templates_dir.clone(), config.plugins_dir.clone()),
     };
 
-    let socketio_layer = init_socketio(state.processes.clone(), config.app_secret.clone());
+    let socketio_layer = init_socketio(
+        state.processes.clone(),
+        state.db.clone(),
+        config.app_secret.clone(),
+    );
     let sec_mw_state = SecurityMiddlewareState::new(state.db.clone(), config.app_secret.clone());
     start_fim_watcher(state.db.clone());
     start_edr_watcher(state.db.clone());

@@ -80,8 +80,8 @@ fn sql_quote_val(v: &Value) -> String {
         Value::Null => "NULL".to_string(),
         Value::Bool(b) => if *b { "TRUE".to_string() } else { "FALSE".to_string() },
         Value::Number(n) => n.to_string(),
-        Value::String(s) => format!("'{}'", s.replace('\'', "''")),
-        other => format!("'{}'", other.to_string().replace('\'', "''")),
+        Value::String(s) => format!("'{}'", s.replace('\\', "\\\\").replace('\'', "''")),
+        other => format!("'{}'", other.to_string().replace('\\', "\\\\").replace('\'', "''")),
     }
 }
 
@@ -1905,7 +1905,7 @@ pub async fn import_csv(
                 if cleaned.is_empty() || cleaned.eq_ignore_ascii_case("NULL") {
                     "NULL".to_string()
                 } else {
-                    format!("'{}'", cleaned.replace('\'', "''"))
+                    format!("'{}'", cleaned.replace('\\', "\\\\").replace('\'', "''"))
                 }
             })
             .collect();
@@ -2031,7 +2031,25 @@ pub async fn explain_query(
     user.require_permission("database", "read")?;
     let engine = normalize_engine(body.engine.as_deref())?;
     validate_identifier(&body.database)?;
-    let sql = format!("EXPLAIN {}", body.sql.trim());
+    let raw_sql = body.sql.trim();
+    let stripped = raw_sql.strip_suffix(';').unwrap_or(raw_sql).trim();
+    let upper = stripped.to_ascii_uppercase();
+    if stripped.is_empty()
+        || stripped.contains(';')
+        || stripped.contains("--")
+        || stripped.contains("/*")
+        || stripped.contains("*/")
+        || !upper.starts_with("SELECT ")
+        || upper.contains("INTO OUTFILE")
+        || upper.contains("INTO DUMPFILE")
+        || upper.contains("COPY ")
+        || upper.contains("PROGRAM")
+    {
+        return Err(AppError::BadRequest(
+            "EXPLAIN only permits a single read-only SELECT statement without comments".into(),
+        ));
+    }
+    let sql = format!("EXPLAIN {stripped}");
     let out = match engine {
         "mysql" => run_safe_command("mysql", &["-B", &body.database, "-e", &sql], 10_000).await,
         "postgres" => {

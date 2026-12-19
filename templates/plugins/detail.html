@@ -81,6 +81,38 @@
             <label class="form-check-label" for="plAutoUpdateSwitch">Enable automatic updates for this plugin</label>
           </div>
           <hr style="border-color:var(--glass-border);">
+          <h6 style="font-size:13px;font-weight:600;margin-bottom:10px;">
+            <i class="bi bi-globe2 text-info me-1"></i> Domain Reverse Proxy &amp; SSL
+          </h6>
+          <div class="mb-2">
+            <label class="lp-label" for="plDomainInput">Public Domain / Subdomain</label>
+            <input type="text" id="plDomainInput" class="form-control lp-input font-mono" placeholder="e.g. adguard.example.com" style="font-size:12px;">
+          </div>
+          <div class="row g-2 align-items-center mb-2">
+            <div class="col-6">
+              <select id="plDomainWebServer" class="form-select lp-input" style="font-size:12px;">
+                <option value="auto" selected>Auto (Nginx / Caddy)</option>
+                <option value="nginx">Nginx</option>
+                <option value="caddy">Caddy</option>
+              </select>
+            </div>
+            <div class="col-6">
+              <div class="form-check form-switch mb-0" style="font-size:12px;color:var(--text-secondary);">
+                <input class="form-check-input" type="checkbox" id="plDomainSslCheck" checked>
+                <label class="form-check-label" for="plDomainSslCheck">Enable HTTPS / SSL</label>
+              </div>
+            </div>
+          </div>
+          <div class="d-flex gap-2 mb-2">
+            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm flex-grow-1" id="btnPublishDomain">
+              <i class="bi bi-cloud-upload me-1"></i> Publish Domain
+            </button>
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-danger" id="btnUnpublishDomain">
+              <i class="bi bi-trash me-1"></i> Remove
+            </button>
+          </div>
+          <div id="plDomainStatusBox" class="p-2 rounded mb-3" style="display:none;font-size:11.5px;background:rgba(0,0,0,0.22);border:1px solid var(--glass-border);"></div>
+          <hr style="border-color:var(--glass-border);">
           <div id="plMetaDetails" style="font-size:12px;color:var(--text-secondary);line-height:1.8;"></div>
         </div>
       </div>
@@ -120,8 +152,15 @@
             <div id="plInstallState" style="font-size:14px;font-weight:600;color:var(--text-primary);margin-top:4px;">-</div>
           </div>
           <div class="mb-3" id="plDeployPortRow" style="display:none;">
-            <label class="lp-label" for="plPortInput">Default Host Port</label>
-            <input type="number" id="plPortInput" class="form-control lp-input" min="1" max="65535" placeholder="3000">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <label class="lp-label mb-0" for="plPortInput">Host Port</label>
+              <span id="plPortStatusBadge" class="badge bg-secondary" style="font-size:10px;">-</span>
+            </div>
+            <input type="number" id="plPortInput" class="form-control lp-input mb-2" min="1" max="65535" placeholder="3000">
+            <div class="form-check form-switch mb-0" style="font-size:11.5px;color:var(--text-secondary);">
+              <input class="form-check-input" type="checkbox" id="plAutoPortCheck">
+              <label class="form-check-label" for="plAutoPortCheck">Auto-pick free port if busy</label>
+            </div>
           </div>
           <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px;">
             <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="btnDeployPlugin">
@@ -713,22 +752,53 @@
         if (p.dockerImage) metaLines.push(`<div><strong>Docker Image:</strong> <code>${LP.escHtml(p.dockerImage)}</code></div>`);
         if (p.containerName) metaLines.push(`<div><strong>Container:</strong> <code>${LP.escHtml(p.containerName)}</code></div>`);
         if (p.defaultPort) {
-          metaLines.push(`<div><strong>Default Port:</strong> <code>${LP.escHtml(String(p.defaultPort))}</code></div>`);
+          const shownPort = p.activePort || p.defaultPort;
+          metaLines.push(`<div><strong>Active / Default Port:</strong> <code>${LP.escHtml(String(shownPort))}</code>${p.containerPort && p.containerPort !== shownPort ? ` &rarr; <code>${LP.escHtml(String(p.containerPort))}</code>` : ''}</div>`);
           document.getElementById('plDeployPortRow').style.display = '';
           const portInput = document.getElementById('plPortInput');
-          if (portInput && !portInput.value) portInput.value = String(p.defaultPort);
+          if (portInput && !portInput.value) portInput.value = String(shownPort);
+          const psBadge = document.getElementById('plPortStatusBadge');
+          const ps = res.data.portStatus;
+          if (psBadge && ps) {
+            if (ps.inUse) {
+              psBadge.className = 'badge bg-danger';
+              psBadge.textContent = `In Use (suggested: ${ps.suggestedPort})`;
+            } else if (ps.ownPort) {
+              psBadge.className = 'badge bg-info';
+              psBadge.textContent = `Bound (${ps.ownPort})`;
+            } else {
+              psBadge.className = 'badge bg-success';
+              psBadge.textContent = 'Free';
+            }
+          }
         }
         document.getElementById('plMetaDetails').innerHTML = metaLines.join('');
 
         document.getElementById('plProxyInput').value = p.proxyUrl || '';
         document.getElementById('plAutoUpdateSwitch').checked = Boolean(p.autoUpdate);
 
+        const domInput = document.getElementById('plDomainInput');
+        if (domInput && p.domain) domInput.value = p.domain;
+        const domWs = document.getElementById('plDomainWebServer');
+        if (domWs && p.webServer) domWs.value = p.webServer;
+        const domBox = document.getElementById('plDomainStatusBox');
+        if (domBox) {
+          if (p.domain) {
+            domBox.style.display = 'block';
+            domBox.innerHTML = `<div><strong>Published:</strong> <code>${LP.escHtml(p.domain)}</code> (${LP.escHtml((p.webServer || 'auto').toUpperCase())}) &middot; ${p.sslEnabled ? '<span class="text-success">HTTPS</span>' : '<span class="text-warning">HTTP</span>'}</div>`;
+          } else {
+            domBox.style.display = 'none';
+          }
+        }
+
+        const safeUrl = (u) => (typeof u === 'string' && /^(\/(?!\/)|https?:\/\/)/i.test(u.trim())) ? u.trim() : '';
         const proxyBtn = document.getElementById('btnOpenProxyUi');
-        if (p.proxyUrl) {
-          proxyBtn.href = p.proxyUrl;
+        const safeProxy = safeUrl(p.proxyUrl);
+        if (safeProxy) {
+          proxyBtn.href = safeProxy;
           proxyBtn.classList.remove('d-none');
         } else if (p.defaultPort && p.runtimeStatus === 'running') {
-          const uiPort = currentWorkspace?.data?.webPort || p.defaultPort;
+          const uiPort = currentWorkspace?.data?.webPort || p.activePort || p.defaultPort;
           proxyBtn.href = `${window.location.protocol}//${window.location.hostname}:${uiPort}`;
           proxyBtn.classList.remove('d-none');
         } else {
@@ -736,8 +806,9 @@
         }
 
         const nativeBtn = document.getElementById('btnOpenNativeUi');
-        if (p.nativeRoute) {
-          nativeBtn.href = p.nativeRoute;
+        const safeNative = safeUrl(p.nativeRoute);
+        if (safeNative) {
+          nativeBtn.href = safeNative;
           nativeBtn.classList.remove('d-none');
         } else {
           nativeBtn.classList.add('d-none');
@@ -757,8 +828,10 @@
 
     async function runAction(action) {
       const portVal = Number(document.getElementById('plPortInput')?.value || 0);
+      const autoPort = Boolean(document.getElementById('plAutoPortCheck')?.checked);
       const body = { action };
       if (portVal > 0) body.port = portVal;
+      if (action === 'deploy' || action === 'install') body.autoPort = autoPort;
       try {
         const res = await LP.post(`/plugins/${encodeURIComponent(pluginId)}/action`, body);
         if (res?.success) {
@@ -795,6 +868,71 @@
       }
     }
 
+    async function publishDomain() {
+      const domain = (document.getElementById('plDomainInput')?.value || '').trim();
+      const webServer = document.getElementById('plDomainWebServer')?.value || 'auto';
+      const ssl = Boolean(document.getElementById('plDomainSslCheck')?.checked);
+      const portVal = Number(document.getElementById('plPortInput')?.value || 0);
+      if (!domain) {
+        LP.toast('Masukkan nama domain terlebih dahulu', 'warning');
+        return;
+      }
+      const btn = document.getElementById('btnPublishDomain');
+      if (btn) btn.disabled = true;
+      try {
+        const body = { domain, webServer, ssl, websocket: true };
+        if (portVal > 0) body.port = portVal;
+        const res = await LP.post(`/plugins/${encodeURIComponent(pluginId)}/publish-domain`, body);
+        if (res?.success && res.data) {
+          const d = res.data;
+          LP.toast(res.message || 'Domain published', 'success');
+          const domBox = document.getElementById('plDomainStatusBox');
+          if (domBox) {
+            const ips = Array.isArray(d.resolvedIps) && d.resolvedIps.length ? d.resolvedIps.join(', ') : 'Not resolved yet';
+            const linkOk = typeof d.proxyUrl === 'string' && /^https?:\/\//i.test(d.proxyUrl.trim());
+            const urlHtml = linkOk
+              ? `<a href="${LP.escHtml(d.proxyUrl)}" target="_blank" rel="noopener noreferrer">${LP.escHtml(d.proxyUrl)}</a>`
+              : `<span>${LP.escHtml(d.proxyUrl || '')}</span>`;
+            domBox.style.display = 'block';
+            domBox.innerHTML = `
+              <div><strong>URL:</strong> ${urlHtml}</div>
+              <div><strong>DNS:</strong> ${d.dnsResolved ? '<span class="text-success">Resolved</span>' : '<span class="text-warning">Unresolved</span>'} (${LP.escHtml(ips)})</div>
+              ${d.sslNote ? `<div class="text-muted mt-1">${LP.escHtml(d.sslNote)}</div>` : ''}
+            `;
+          }
+          await loadAll();
+        } else {
+          LP.toast(res?.message || 'Gagal mempublikasikan domain', 'error');
+        }
+      } catch (err) {
+        LP.toast(err?.message || 'Error mempublikasikan domain', 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function unpublishDomain() {
+      if (typeof LP.confirm === 'function') {
+        const ok = await LP.confirm('Hapus konfigurasi reverse proxy domain untuk plugin ini?');
+        if (!ok) return;
+      }
+      try {
+        const res = await LP.del(`/plugins/${encodeURIComponent(pluginId)}/publish-domain`);
+        if (res?.success) {
+          LP.toast(res.message || 'Konfigurasi domain dihapus', 'success');
+          const domInput = document.getElementById('plDomainInput');
+          if (domInput) domInput.value = '';
+          const domBox = document.getElementById('plDomainStatusBox');
+          if (domBox) domBox.style.display = 'none';
+          await loadAll();
+        } else {
+          LP.toast(res?.message || 'Gagal menghapus domain', 'error');
+        }
+      } catch (err) {
+        LP.toast(err?.message || 'Error menghapus domain', 'error');
+      }
+    }
+
     async function toggleAutoUpdate(checked) {
       try {
         const res = await LP.post('/plugins/policy', { pluginId, autoUpdate: checked });
@@ -806,7 +944,7 @@
 
     async function uninstallPlugin() {
       if (typeof LP.confirm === 'function') {
-        const ok = await LP.confirm(`Uninstall/disable plugin ${currentPlugin?.name || pluginId}?`);
+        const ok = await LP.confirm(`Uninstall/disable plugin ${LP.escHtml(currentPlugin?.name || pluginId)}?`);
         if (!ok) return;
       }
       try {
@@ -833,6 +971,8 @@
       document.getElementById('btnStopPlugin')?.addEventListener('click', () => runAction('stop'));
       document.getElementById('btnFetchLogs')?.addEventListener('click', () => runAction('logs'));
       document.getElementById('btnSaveProxy')?.addEventListener('click', saveProxy);
+      document.getElementById('btnPublishDomain')?.addEventListener('click', publishDomain);
+      document.getElementById('btnUnpublishDomain')?.addEventListener('click', unpublishDomain);
       document.getElementById('btnUninstallPlugin')?.addEventListener('click', uninstallPlugin);
       document.getElementById('btnSaveConfigOnly')?.addEventListener('click', () => {
         saveConfigPayload({}, document.getElementById('plConfigFileEditor').value, false);

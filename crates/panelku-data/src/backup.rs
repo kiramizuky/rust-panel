@@ -677,27 +677,55 @@ pub async fn create_local_backup(
         .map_err(AppError::Conflict)?;
 
     let (label, cmd, args) = if kind == "database" {
+        if target.len() > 64
+            || !target
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        {
+            return Err(AppError::BadRequest(
+                "Invalid database name for backup".into(),
+            ));
+        }
         let out_file = dir.join(format!("db_{target}_{ts}.sql"));
         (
             format!("Backup DB {target}"),
-            "bash",
+            "mysqldump",
             vec![
-                "-c".into(),
-                format!("mysqldump \"{target}\" > \"{}\"", out_file.display()),
+                "--result-file".into(),
+                out_file.to_string_lossy().into_owned(),
+                "--".into(),
+                target.clone(),
             ],
         )
     } else {
+        if target.starts_with('-') || !target.starts_with('/') {
+            return Err(AppError::BadRequest(
+                "Backup target must be an absolute path not starting with '-'".into(),
+            ));
+        }
         let base = std::path::Path::new(&target)
             .file_name()
             .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
             .unwrap_or("archive");
-        let out_file = dir.join(format!("{base}_{ts}.tar.gz"));
+        let safe_base: String = base
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let out_file = dir.join(format!("{safe_base}_{ts}.tar.gz"));
         (
             format!("Backup {target}"),
             "tar",
             vec![
                 "-czf".into(),
                 out_file.to_string_lossy().into_owned(),
+                "--".into(),
                 target.clone(),
             ],
         )

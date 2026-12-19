@@ -149,12 +149,18 @@ pub async fn update_user(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("users", "update")?;
 
-    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM users WHERE id = ?1")
-        .bind(&id)
-        .fetch_optional(&ctx.db)
-        .await?;
-    if exists.is_none() {
+    let exists: Option<(String, i64)> =
+        sqlx::query_as("SELECT id, is_super_admin FROM users WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let Some((_uid, target_is_super_admin)) = exists else {
         return Err(AppError::NotFound("User not found".into()));
+    };
+    if target_is_super_admin != 0 && !user.is_super_admin {
+        return Err(AppError::Forbidden(
+            "Only super_admin can modify a super_admin account".into(),
+        ));
     }
 
     let now = Utc::now().to_rfc3339();
@@ -175,7 +181,15 @@ pub async fn update_user(
             .await?;
     }
     if let Some(role_raw) = body.role_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if id == user.id && !user.is_super_admin {
+            return Err(AppError::Forbidden("Cannot change your own role".into()));
+        }
         let resolved_role_id = crate::handlers::resolve_role_id(&ctx.db, Some(role_raw)).await?;
+        if !user.is_super_admin && crate::handlers::role_is_privileged(&ctx.db, &resolved_role_id).await {
+            return Err(AppError::Forbidden(
+                "Only super_admin can assign a privileged role".into(),
+            ));
+        }
         sqlx::query("UPDATE users SET role_id = ?1, updated_at = ?2 WHERE id = ?3")
             .bind(&resolved_role_id)
             .bind(&now)
@@ -737,100 +751,12 @@ pub async fn passkey_auth_verify(
         return Err(AppError::BadRequest("credentialId wajib diisi".into()));
     }
 
-    consume_passkey_challenge(
-        body.client_data_json.as_deref(),
-        body.challenge.as_deref(),
-        "webauthn.get",
-        None,
-    )?;
-
-    let pk_row: Option<(String, String, i64)> = sqlx::query_as(
-        "SELECT id, user_id, counter FROM passkeys WHERE credential_id = ?1",
-    )
-    .bind(cred_id)
-    .fetch_optional(&ctx.db)
-    .await?;
-
-    let (pk_id, user_id, prev_counter) = pk_row
-        .ok_or_else(|| AppError::Unauthorized("Passkey credential tidak terdaftar".into()))?;
-
-    let next_counter = if let Some(c) = body.counter {
-        if prev_counter > 0 && c <= prev_counter {
-            return Err(AppError::Unauthorized(
-                "Passkey signature counter replay detected".into(),
-            ));
-        }
-        c
-    } else {
-        prev_counter + 1
-    };
-
-    let user_row: Option<(String, String, String, i64, i64)> = sqlx::query_as(
-        "SELECT id, username, role_id, is_super_admin, is_active FROM users WHERE id = ?1",
-    )
-    .bind(&user_id)
-    .fetch_optional(&ctx.db)
-    .await?;
-
-    let (uid, username, role_id, is_super_admin, is_active) =
-        user_row.ok_or_else(|| AppError::Unauthorized("User passkey tidak ditemukan".into()))?;
-    if is_active == 0 {
-        return Err(AppError::Forbidden("Account is disabled".into()));
-    }
-
-    let now = Utc::now();
-    let now_iso = now.to_rfc3339();
-    let _ = sqlx::query("UPDATE passkeys SET counter = ?1, last_used_at = ?2 WHERE id = ?3")
-        .bind(next_counter)
-        .bind(&now_iso)
-        .bind(&pk_id)
-        .execute(&ctx.db)
-        .await;
-
-    let access_token =
-        crate::jwt::sign_access_token(&ctx.app_secret, &uid, &username, &role_id, is_super_admin != 0)?;
-    let refresh_token = format!("rt_{}", Uuid::new_v4().simple());
-    let expires_at = (now + chrono::Duration::days(7)).to_rfc3339();
-    let ua = headers
-        .get(axum::http::header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("unknown");
-
-    sqlx::query(
-        "INSERT INTO sessions (id, user_id, refresh_token, user_agent, is_active, last_active, expires_at, created_at)
-         VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?5)",
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(&uid)
-    .bind(&refresh_token)
-    .bind(ua)
-    .bind(&now_iso)
-    .bind(&expires_at)
-    .execute(&ctx.db)
-    .await?;
-
-    panelku_core::audit::record_audit(
-        &ctx.db,
-        &uid,
-        &username,
-        "auth.passkey.login",
-        "auth",
-        Some(pk_id),
-        None,
-    );
-
-    Ok(ok(
-        json!({
-            "accessToken": access_token,
-            "refreshToken": refresh_token,
-            "user": {
-                "id": uid,
-                "username": username,
-                "roleId": role_id,
-                "isSuperAdmin": is_super_admin != 0,
-            }
-        }),
-        "Passkey authentication succeeded",
+    // Fail closed: cryptographic WebAuthn assertion verification (authenticatorData +
+    // clientDataJSON + COSE public key signature) is not yet implemented on this server.
+    // Never issue tokens based on credentialId + challenge alone.
+    let _ = (&ctx, &headers, &body.counter, &body.client_data_json, &body.challenge);
+    Err::<axum::response::Response, AppError>(AppError::Forbidden(
+        "WebAuthn cryptographic signature verification is not enabled on this server. Please sign in with username/password and 2FA.".into(),
     ))
 }
 
@@ -1304,8 +1230,7 @@ pub async fn seed_default_admin(db: &sqlx::SqlitePool) {
         if res.is_ok() {
             tracing::warn!(
                 username = "admin",
-                password = %init_pw,
-                "Seeded initial super-admin account on fresh database (change password after first login)"
+                "Seeded initial super-admin account on fresh database (password NOT logged for security; change after first login)"
             );
         }
     }
@@ -1369,6 +1294,21 @@ pub async fn update_role(
     Json(body): Json<UpdateRoleBody>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("roles", "update")?;
+    let role_row: Option<(i64,)> = sqlx::query_as("SELECT is_system FROM roles WHERE id = ?1")
+        .bind(&id)
+        .fetch_optional(&ctx.db)
+        .await?;
+    let Some((is_system,)) = role_row else {
+        return Err(AppError::NotFound("Role not found".into()));
+    };
+    if is_system != 0 && !user.is_super_admin {
+        return Err(AppError::Forbidden(
+            "Only super_admin can modify a system role".into(),
+        ));
+    }
+    if let Some(perms) = &body.permissions {
+        crate::handlers::validate_role_permissions_ceiling(&user, perms)?;
+    }
     let now = Utc::now().to_rfc3339();
     if let Some(name) = &body.name {
         sqlx::query("UPDATE roles SET name = ?1, updated_at = ?2 WHERE id = ?3")
@@ -1989,6 +1929,24 @@ pub async fn create_scoped_token(
         return Err(AppError::BadRequest(
             "Minimal satu scope (misal read:monitor, deploy:websites, sec:contain) harus dipilih".into(),
         ));
+    }
+    if !user.is_super_admin {
+        let mut expanded = std::collections::HashSet::new();
+        for scope in &clean_scopes {
+            if scope.contains('*') {
+                return Err(AppError::Forbidden(
+                    "Only super_admin can create wildcard scoped tokens".into(),
+                ));
+            }
+            crate::rbac::expand_scope_permissions(scope, &mut expanded);
+        }
+        for perm in &expanded {
+            if let Some((res, act)) = perm.split_once(':') {
+                user.require_permission(res, act)?;
+            } else {
+                return Err(AppError::Forbidden(format!("Scope permission not allowed: {perm}")));
+            }
+        }
     }
 
     let id = Uuid::new_v4().to_string();

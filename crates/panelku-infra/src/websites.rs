@@ -50,6 +50,13 @@ pub struct CreateWebsiteRequest {
     pub auto_deploy: Option<bool>,
 }
 
+fn sanitize_config_token(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| !matches!(c, '\r' | '\n' | ';' | '{' | '}' | '\0'))
+        .collect()
+}
+
 pub(crate) fn render_nginx_vhost_config(
     domain: &str,
     aliases: &[String],
@@ -61,18 +68,22 @@ pub(crate) fn render_nginx_vhost_config(
     ssl_cert: Option<&str>,
     ssl_key: Option<&str>,
 ) -> String {
-    let mut server_names = vec![domain.to_string()];
+    let domain = sanitize_config_token(domain);
+    let root_dir = sanitize_config_token(root_dir);
+    let php_version = sanitize_config_token(php_version);
+    let mut server_names = vec![domain.clone()];
     for a in aliases {
-        let trimmed = a.trim();
-        if !trimmed.is_empty() && !server_names.iter().any(|s| s == trimmed) {
-            server_names.push(trimmed.to_string());
+        let trimmed = sanitize_config_token(a);
+        if !trimmed.is_empty() && !trimmed.contains(char::is_whitespace) && !server_names.iter().any(|s| s == &trimmed) {
+            server_names.push(trimmed);
         }
     }
     let server_name_line = server_names.join(" ");
-    let host = if target_host.trim().is_empty() {
+    let host_clean = sanitize_config_token(target_host);
+    let host = if host_clean.is_empty() {
         "127.0.0.1"
     } else {
-        target_host.trim()
+        host_clean.as_str()
     };
     let port_num = port.unwrap_or(3000);
 

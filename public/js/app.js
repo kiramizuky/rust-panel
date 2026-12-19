@@ -1409,8 +1409,10 @@ window.LP = LP;
   document.addEventListener('click', (e) => {
     const hrefEl = e.target.closest('[data-lp-href]');
     if (hrefEl) {
-      const url = hrefEl.getAttribute('data-lp-href');
-      if (url) window.location.href = url;
+      const url = (hrefEl.getAttribute('data-lp-href') || '').trim();
+      if (url && /^(\/(?!\/)|https?:\/\/)/i.test(url)) {
+        window.location.href = url;
+      }
       return;
     }
     const trig = e.target.closest('[data-lp-trigger-click]');

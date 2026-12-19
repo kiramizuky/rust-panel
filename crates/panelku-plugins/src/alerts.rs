@@ -283,7 +283,10 @@ pub async fn test_alert(
     if dc["enabled"].as_bool() == Some(true) {
         let url = dc["webhookUrl"].as_str().unwrap_or("").trim();
         if !url.is_empty() {
-            let res = panelku_core::http::post_json(url, &json!({ "content": msg }), 10).await;
+            let res = match panelku_core::http::validate_public_url(url).await {
+                Ok(_) => panelku_core::http::post_json(url, &json!({ "content": msg }), 10).await,
+                Err(e) => Err(e),
+            };
             if res.is_ok() {
                 sent_count += 1;
             }
@@ -298,7 +301,10 @@ pub async fn test_alert(
     if sl["enabled"].as_bool() == Some(true) {
         let url = sl["webhookUrl"].as_str().unwrap_or("").trim();
         if !url.is_empty() {
-            let res = panelku_core::http::post_json(url, &json!({ "text": msg }), 10).await;
+            let res = match panelku_core::http::validate_public_url(url).await {
+                Ok(_) => panelku_core::http::post_json(url, &json!({ "text": msg }), 10).await,
+                Err(e) => Err(e),
+            };
             if res.is_ok() {
                 sent_count += 1;
             }
@@ -313,12 +319,15 @@ pub async fn test_alert(
     if wh["enabled"].as_bool() == Some(true) {
         let url = wh["url"].as_str().unwrap_or("").trim();
         if !url.is_empty() {
-            let res = panelku_core::http::post_json(
-                url,
-                &json!({ "event": "alert.test", "message": msg, "timestamp": now }),
-                10,
-            )
-            .await;
+            let res = match panelku_core::http::validate_public_url(url).await {
+                Ok(_) => panelku_core::http::post_json(
+                    url,
+                    &json!({ "event": "alert.test", "message": msg, "timestamp": now }),
+                    10,
+                )
+                .await,
+                Err(e) => Err(e),
+            };
             if res.is_ok() {
                 sent_count += 1;
             }

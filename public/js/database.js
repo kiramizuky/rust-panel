@@ -267,7 +267,7 @@ const DB = (() => {
   async function deleteDb(type, name) {
     type = String(type || '').replace(/^["']|["']$/g, '').trim();
     name = String(name || '').replace(/^["']|["']$/g, '').trim();
-    if (!(await LP.confirm(`Delete ${type} database "${name}"?`, 'Delete Database'))) return;
+    if (!(await LP.confirm(`Delete ${LP.escHtml(type)} database "${LP.escHtml(name)}"?`, 'Delete Database'))) return;
     try {
       const res = await LP.delete('/database', { type, name });
       if (res?.success) { LP.toast('Database deleted', 'success'); loadData(); }
@@ -899,7 +899,7 @@ const DB = (() => {
   }
 
   async function deleteRow(pkCol, pkVal) {
-    if (!(await LP.confirm(`Delete row where ${pkCol} = "${pkVal}"?`, 'Delete Row'))) return;
+    if (!(await LP.confirm(`Delete row where ${LP.escHtml(pkCol)} = "${LP.escHtml(String(pkVal))}"?`, 'Delete Row'))) return;
     try {
       const res = await LP.post('/database/row/delete', {
         type: activeType,
@@ -1022,7 +1022,7 @@ const DB = (() => {
           body.innerHTML = rows.map(row => `<tr>${columns.map(c => `<td>${formatCellValue(row[c], c)}</td>`).join('')}</tr>`).join('');
         } else {
           head.innerHTML = '<tr><th>Plan</th></tr>';
-          body.innerHTML = `<tr><td class="font-mono">${JSON.stringify(rows, null, 2)}</td></tr>`;
+          body.innerHTML = `<tr><td class="font-mono">${LP.escHtml(JSON.stringify(rows, null, 2))}</td></tr>`;
         }
       } else {
         if (statusEl) {

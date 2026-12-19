@@ -34,8 +34,15 @@ impl AppConfig {
                 panic!("FATAL: APP_SECRET must be set (>= 16 chars) when PANELKU_ENV=production");
             }
             _ => {
-                tracing::warn!("APP_SECRET not set; using development fallback secret");
-                "panelku-dev-secret-change-in-production".to_string()
+                let generated = format!(
+                    "{}{}",
+                    uuid::Uuid::new_v4().simple(),
+                    uuid::Uuid::new_v4().simple()
+                );
+                tracing::warn!(
+                    "APP_SECRET not set; generated ephemeral CSPRNG secret for this session (set APP_SECRET in production)"
+                );
+                generated
             }
         };
 

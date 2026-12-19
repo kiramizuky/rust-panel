@@ -14,6 +14,12 @@
     <button class="btn-lp btn-lp-primary" data-lp-click="FMPage.createFile"><i class="bi bi-file-earmark-plus"></i> New File</button>
     <button class="btn-lp btn-lp-primary" data-lp-click="FMPage.createFolder"><i class="bi bi-folder-plus"></i> New Folder</button>
     <button class="btn-lp btn-lp-primary" data-lp-click="FMPage.showUploadModal"><i class="bi bi-upload"></i> Upload</button>
+    <button class="btn-lp btn-lp-ghost text-info" data-lp-click="FMPage.openFetchUrlModal" title="Download File from Remote URL"><i class="bi bi-cloud-download"></i> Fetch URL</button>
+    <button class="btn-lp btn-lp-ghost text-primary" data-lp-click="FMPage.openDiskUsageModal" title="Disk Usage Analyzer"><i class="bi bi-pie-chart"></i> Disk Usage</button>
+    <button class="btn-lp btn-lp-ghost text-success" data-lp-click="FMPage.openShareModal" title="Manage Temporary Share Links"><i class="bi bi-share"></i> Shares</button>
+    <button class="btn-lp btn-lp-ghost text-warning" data-lp-click="FMPage.openGitModal" title="Git Status / Diff / Pull"><i class="bi bi-git"></i> Git</button>
+    <button class="btn-lp btn-lp-ghost text-info" data-lp-click="FMPage.openDiffModal" title="Side-by-Side File Diff"><i class="bi bi-file-diff"></i> Diff</button>
+    <button class="btn-lp btn-lp-ghost text-warning" id="fmTrashBtn" data-lp-click="FMPage.openTrashModal" title="Recycle Bin"><i class="bi bi-trash3"></i> Trash <span id="fmTrashCount" class="badge bg-warning text-dark ms-1" style="display:none;font-size:10px;">0</span></button>
     <button class="btn-lp btn-lp-ghost text-info" data-lp-click="FMPage.openTerminal" title="Open Terminal at Current Path"><i class="bi bi-terminal-fill me-1"></i> Open Terminal</button>
   </div>
 </div>
@@ -34,6 +40,9 @@
         <li><button type="button" class="dropdown-item" data-lp-click="FMPage.navigate" data-lp-arg="/var/log"><i class="bi bi-card-text me-2"></i>/var/log</button></li>
         <li><button type="button" class="dropdown-item" data-lp-click="FMPage.navigate" data-lp-arg="/etc"><i class="bi bi-gear me-2"></i>/etc</button></li>
         <li><button type="button" class="dropdown-item" data-lp-click="FMPage.navigate" data-lp-arg="/home"><i class="bi bi-house me-2"></i>/home</button></li>
+        <li><hr class="dropdown-divider"></li>
+        <li><button type="button" class="dropdown-item text-warning" data-lp-click="FMPage.pinCurrentFolder"><i class="bi bi-pin-angle-fill me-2"></i>Pin Current Folder</button></li>
+        <div id="fmCustomBookmarks"></div>
       </ul>
     </div>
 
@@ -50,6 +59,7 @@
       <span class="input-group-text" style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-right:none; font-size:12px;"><i class="bi bi-search"></i></span>
       <input type="text" id="fmSearchInput" class="lp-input" style="height:32px; font-size:12px; border-left:none;" placeholder="Search files..." data-lp-enter="FMPage.searchFiles" data-lp-pass-value>
     </div>
+    <button class="btn-lp btn-lp-ghost btn-lp-sm text-primary" data-lp-click="FMPage.openGrepModal" title="Search Inside Files (grep)"><i class="bi bi-file-earmark-code me-1"></i> Grep</button>
 
     <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="FMPage.openTerminal" title="Open Terminal Here"><i class="bi bi-terminal-fill me-1"></i> Terminal</button>
   </div>
@@ -139,6 +149,9 @@
           </button>
           <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="FM.jumpToLinePrompt" title="Jump to Line (Ctrl+G)" style="padding:2px 8px; font-size:12px;">
             <i class="bi bi-arrow-return-right me-1"></i>Go to Line
+          </button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm text-warning" id="fmEditorBackupsBtn" data-lp-click="FM.openBackupsModal" title="Config Auto-Backup History &amp; Rollback" style="padding:2px 8px; font-size:12px;">
+            <i class="bi bi-clock-history me-1"></i>History
           </button>
           <button class="btn-lp btn-lp-ghost btn-lp-sm" id="fmThemeToggle" data-lp-click="FM.toggleEditorTheme" title="Toggle Editor Theme" style="padding:2px 8px; font-size:13px;">
             <i class="bi bi-sun-fill" id="fmThemeIcon"></i>
@@ -234,6 +247,7 @@
 <!-- Context Menu -->
 <div id="fmContextMenu" style="display:none; position:fixed; background:var(--bg-secondary); border:1px solid var(--glass-border); border-radius:8px; min-width:170px; z-index:9000; box-shadow:0 8px 24px rgba(0,0,0,0.4); padding:4px 0;">
   <div class="fm-ctx-item" data-lp-click="FMPage.openSelected"><i class="bi bi-folder2-open"></i> Open</div>
+  <div class="fm-ctx-item text-info" id="fmCtxPreviewArchive" data-lp-click="FMPage.previewArchiveSelected" style="display:none;"><i class="bi bi-eye"></i> Preview Archive</div>
   <div class="fm-ctx-item text-warning" id="fmCtxExtract" data-lp-click="FMPage.extractSelected" style="display:none;"><i class="bi bi-box-arrow-up-right"></i> Extract / Unzip</div>
   <div class="fm-ctx-item" data-lp-click="FMPage.zipSelected"><i class="bi bi-file-zip"></i> Compress (ZIP)</div>
   <div class="fm-ctx-item" data-lp-click="FMPage.renameSelected"><i class="bi bi-pencil"></i> Rename</div>
@@ -241,6 +255,10 @@
   <div class="fm-ctx-item" data-lp-click="FMPage.moveSelected"><i class="bi bi-scissors"></i> Cut</div>
   <div class="fm-ctx-item" id="fmCtxPaste" data-lp-click="FMPage.pasteItem" style="display:none;"><i class="bi bi-clipboard-check"></i> Paste</div>
   <div class="fm-ctx-item" data-lp-click="FMPage.downloadSelected"><i class="bi bi-download"></i> Download</div>
+  <div class="fm-ctx-item text-success" id="fmCtxShare" data-lp-click="FMPage.shareSelected" style="display:none;"><i class="bi bi-share"></i> Share Link</div>
+  <div class="fm-ctx-item text-info" id="fmCtxTail" data-lp-click="FMPage.tailSelected" style="display:none;"><i class="bi bi-broadcast"></i> Live Tail Log</div>
+  <div class="fm-ctx-item text-primary" id="fmCtxDiff" data-lp-click="FMPage.diffSelected" style="display:none;"><i class="bi bi-file-diff"></i> Compare / Diff</div>
+  <div class="fm-ctx-item text-warning" id="fmCtxChecksum" data-lp-click="FMPage.checksumSelected" style="display:none;"><i class="bi bi-shield-check"></i> Checksum (SHA256)</div>
   <div class="fm-ctx-item text-info" data-lp-click="FMPage.openTerminal"><i class="bi bi-terminal"></i> Open Terminal Here</div>
   <hr style="margin:4px 0; border-color:var(--glass-border)">
   <div class="fm-ctx-item text-primary" data-lp-click="FMPage.showProperties"><i class="bi bi-info-circle"></i> Properties</div>
@@ -294,9 +312,28 @@
             </tr>
           </tbody>
         </table>
+
+        <div class="mt-3 pt-3" style="border-top:1px solid rgba(255,255,255,0.08);">
+          <div class="text-white fw-semibold mb-2" style="font-size:12.5px;"><i class="bi bi-shield-lock text-warning me-1"></i> Edit Permissions &amp; Ownership</div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label text-muted mb-1" style="font-size:11px;">Chmod (Octal)</label>
+              <input type="text" id="propChmodInput" class="lp-input font-mono" placeholder="0644" style="font-size:12px;height:32px;margin:0;">
+            </div>
+            <div class="col-6">
+              <label class="form-label text-muted mb-1" style="font-size:11px;">Owner:Group</label>
+              <input type="text" id="propChownInput" class="lp-input font-mono" placeholder="www-data:www-data" style="font-size:12px;height:32px;margin:0;">
+            </div>
+          </div>
+          <div class="form-check mt-2" id="propRecursiveWrap">
+            <input class="form-check-input" type="checkbox" id="propRecursiveCheck">
+            <label class="form-check-label text-muted" for="propRecursiveCheck" style="font-size:11.5px;">Apply recursively to subfolders &amp; files</label>
+          </div>
+        </div>
       </div>
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:12px 20px;">
         <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="FMPage.copyPropPath"><i class="bi bi-clipboard me-1"></i> Copy Path</button>
+        <button type="button" class="btn-lp btn-lp-warning btn-lp-sm" data-lp-click="FMPage.applyPropertiesPermissions"><i class="bi bi-check2-circle me-1"></i> Apply Perms</button>
         <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-bs-dismiss="modal">Close</button>
       </div>
     </div>
@@ -324,11 +361,16 @@
       <div class="modal-body" style="padding: 20px;">
         
         <!-- Drag & Drop Zone inside Modal -->
-        <div id="modalDragZone" style="border: 2px dashed rgba(255,255,255,0.25); border-radius: 10px; padding: 30px 20px; text-align: center; background: rgba(0,0,0,0.3); cursor: pointer; transition: all 0.2s;" data-lp-trigger-click="modalFileInput">
-          <i class="bi bi-cloud-arrow-up-fill text-muted" style="font-size: 40px; display: block; margin-bottom: 12px; transition: color 0.2s;"></i>
-          <span class="text-white" style="font-size: 13.5px; font-weight: 600; display: block;">Drag & Drop files here</span>
-          <span style="font-size: 11.5px; color: var(--text-muted); display: block; margin-top: 4px;">or click to browse local files</span>
+        <div id="modalDragZone" style="border: 2px dashed rgba(255,255,255,0.25); border-radius: 10px; padding: 26px 20px; text-align: center; background: rgba(0,0,0,0.3); cursor: pointer; transition: all 0.2s;" data-lp-trigger-click="modalFileInput">
+          <i class="bi bi-cloud-arrow-up-fill text-muted" style="font-size: 40px; display: block; margin-bottom: 10px; transition: color 0.2s;"></i>
+          <span class="text-white" style="font-size: 13.5px; font-weight: 600; display: block;">Drag &amp; Drop files or folders here</span>
+          <span style="font-size: 11.5px; color: var(--text-muted); display: block; margin-top: 4px;">or click to browse local files (folder structure is preserved)</span>
           <input type="file" id="modalFileInput" style="display:none;" multiple data-lp-change="FMPage.handleSelectedUploads" data-lp-pass-files>
+          <input type="file" id="modalFolderInput" style="display:none;" webkitdirectory directory multiple data-lp-change="FMPage.handleSelectedUploads" data-lp-pass-files>
+        </div>
+        <div class="d-flex gap-2 justify-content-center mt-2">
+          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-trigger-click="modalFileInput"><i class="bi bi-file-earmark-plus me-1"></i> Browse Files</button>
+          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-warning" data-lp-trigger-click="modalFolderInput"><i class="bi bi-folder-plus me-1"></i> Browse Folder</button>
         </div>
 
         <!-- Files list preview -->
@@ -372,6 +414,355 @@
       <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1); padding:15px 20px;">
         <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Cancel</button>
         <button type="button" id="btnStartExtract" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="FMPage.confirmExtract"><i class="bi bi-box-arrow-up-right me-1"></i> Extract</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Recycle Bin / Trash Modal -->
+<div class="modal fade" id="fmTrashModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(20,20,28,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-trash3 text-warning"></i> Recycle Bin
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:16px 20px;">
+        <div id="fmTrashList" style="min-height:120px;">
+          <div class="text-center text-muted py-4">Loading...</div>
+        </div>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:12px 20px;">
+        <button type="button" class="btn-lp btn-lp-danger btn-lp-sm me-auto" data-lp-click="FMPage.emptyTrash"><i class="bi bi-trash-fill me-1"></i> Empty Trash</button>
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Global Content Search (Grep) Modal -->
+<div class="modal fade" id="fmGrepModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(20,20,28,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-file-earmark-code text-primary"></i> Global Content Search (grep)
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:16px 20px;">
+        <div class="d-flex gap-2 mb-2">
+          <input type="text" id="fmGrepQuery" class="lp-input font-mono" placeholder="Search text or regex inside files..." style="margin:0;" data-lp-enter="FMPage.runGrepSearch">
+          <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" style="white-space:nowrap;" data-lp-click="FMPage.runGrepSearch"><i class="bi bi-search me-1"></i> Search</button>
+        </div>
+        <div class="d-flex align-items-center gap-3 mb-3" style="font-size:12px;">
+          <span class="text-muted">Scope: <code id="fmGrepScope">/</code></span>
+          <label class="form-check-label text-muted d-flex align-items-center gap-1" style="cursor:pointer;">
+            <input type="checkbox" class="form-check-input mt-0" id="fmGrepRegex"> Regex
+          </label>
+          <label class="form-check-label text-muted d-flex align-items-center gap-1" style="cursor:pointer;">
+            <input type="checkbox" class="form-check-input mt-0" id="fmGrepCase"> Case Sensitive
+          </label>
+        </div>
+        <div id="fmGrepResults" style="max-height:380px;overflow-y:auto;">
+          <div class="text-center text-muted py-4" style="font-size:12.5px;">Enter a query to search file contents inside the current directory.</div>
+        </div>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:12px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Config Auto-Backup History Modal -->
+<div class="modal fade" id="fmBackupsModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(20,20,28,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-clock-history text-warning"></i> Auto-Backup History
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:16px 20px;">
+        <div class="text-muted mb-2 font-mono" style="font-size:11.5px;">File: <span id="fmBackupsFilePath" class="text-white">-</span></div>
+        <div id="fmBackupsList" style="min-height:100px;">
+          <div class="text-center text-muted py-4">Loading...</div>
+        </div>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:12px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Disk Usage Analyzer Modal -->
+<div class="modal fade" id="fmDiskUsageModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(20,20,28,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-pie-chart text-primary"></i> Disk Usage Analyzer
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:16px 20px;">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3" style="font-size:12px;">
+          <div class="text-muted">Path: <code id="fmDiskUsagePath">/</code></div>
+          <div class="text-white">Total: <strong id="fmDiskUsageTotal">-</strong></div>
+        </div>
+        <div id="fmDiskUsageList" style="min-height:140px;max-height:420px;overflow-y:auto;">
+          <div class="text-center text-muted py-4">Analyzing...</div>
+        </div>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:12px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm me-auto" data-lp-click="FMPage.openDiskUsageModal"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Remote URL Fetch Modal -->
+<div class="modal fade" id="fmFetchUrlModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(20,20,28,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-cloud-download text-info"></i> Fetch File from Remote URL
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:18px 20px;">
+        <div class="mb-2 text-muted" style="font-size:12px;">Destination: <code id="fmFetchTargetPath">/</code></div>
+        <div class="mb-3">
+          <label for="fmFetchUrlInput" class="form-label text-muted mb-1" style="font-size:12px;">URL (http / https)</label>
+          <input type="url" id="fmFetchUrlInput" class="lp-input font-mono" placeholder="https://example.com/archive.tar.gz" style="margin:0;" data-lp-enter="FMPage.submitFetchUrl">
+        </div>
+        <div class="mb-2">
+          <label for="fmFetchFilenameInput" class="form-label text-muted mb-1" style="font-size:12px;">Save As (optional)</label>
+          <input type="text" id="fmFetchFilenameInput" class="lp-input font-mono" placeholder="Auto-detected from URL" style="margin:0;" data-lp-enter="FMPage.submitFetchUrl">
+        </div>
+        <small class="text-muted" style="font-size:11px;">Max 500 MB &middot; Timeout 120s &middot; Internal/loopback hosts are blocked.</small>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:12px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" id="btnStartFetchUrl" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="FMPage.submitFetchUrl"><i class="bi bi-download me-1"></i> Download to Folder</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Archive Contents Preview Modal -->
+<div class="modal fade" id="fmArchiveModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(20,20,28,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-file-zip text-info"></i> Archive Preview: <span id="fmArchiveName" class="font-mono text-truncate" style="max-width:420px;">-</span>
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:16px 20px;">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+          <div id="fmArchiveMeta" class="text-muted" style="font-size:12px;">-</div>
+          <input type="text" id="fmArchiveFilter" class="lp-input" placeholder="Filter entries..." style="margin:0;width:220px;height:30px;font-size:12px;">
+        </div>
+        <div id="fmArchiveEntries" style="max-height:400px;overflow-y:auto;">
+          <div class="text-center text-muted py-4">Loading archive contents...</div>
+        </div>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:12px 20px;">
+        <button type="button" id="btnArchiveExtractAll" class="btn-lp btn-lp-warning btn-lp-sm me-auto" data-lp-click="FMPage.extractPreviewedArchive"><i class="bi bi-box-arrow-up-right me-1"></i> Extract Archive</button>
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Temporary Share Links Modal -->
+<div class="modal fade" id="fmShareModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(20,20,28,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-share text-success"></i> Temporary Share Links
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:16px 20px;">
+        <div id="fmShareCreateSection" class="p-3 mb-3 rounded" style="display:none;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);">
+          <div class="text-white fw-semibold mb-2" style="font-size:13px;">Create Temporary Link</div>
+          <div class="text-muted font-mono text-break mb-2" style="font-size:11.5px;">File: <span id="fmShareFilePath" class="text-info">-</span></div>
+          <div class="row g-2 align-items-end">
+            <div class="col-sm-5">
+              <label for="fmShareTtlSelect" class="form-label text-muted mb-1" style="font-size:11px;">Expiration</label>
+              <select id="fmShareTtlSelect" class="lp-input" style="margin:0;height:34px;font-size:12px;">
+                <option value="15">15 minutes</option>
+                <option value="60" selected>1 hour</option>
+                <option value="1440">24 hours</option>
+                <option value="10080">7 days</option>
+                <option value="43200">30 days</option>
+              </select>
+            </div>
+            <div class="col-sm-4">
+              <label for="fmShareMaxDownloads" class="form-label text-muted mb-1" style="font-size:11px;">Max Downloads (0 = unlimited)</label>
+              <input type="number" id="fmShareMaxDownloads" class="lp-input" value="0" min="0" max="1000" style="margin:0;height:34px;font-size:12px;">
+            </div>
+            <div class="col-sm-3">
+              <button type="button" class="btn-lp btn-lp-primary btn-lp-sm w-100" style="height:34px;" data-lp-click="FMPage.createShareLink"><i class="bi bi-link-45deg me-1"></i> Generate</button>
+            </div>
+          </div>
+          <div id="fmShareResultBox" class="mt-3 p-2 rounded" style="display:none;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);">
+            <div class="d-flex gap-2 align-items-center">
+              <input type="text" id="fmShareGeneratedUrl" class="lp-input font-mono" readonly style="margin:0;height:32px;font-size:11.5px;">
+              <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" style="white-space:nowrap;" data-lp-click="FMPage.copyGeneratedShareUrl"><i class="bi bi-clipboard me-1"></i> Copy</button>
+            </div>
+          </div>
+        </div>
+        <div class="text-white fw-semibold mb-2" style="font-size:12.5px;">Active Share Links</div>
+        <div id="fmActiveSharesList" style="min-height:100px;max-height:320px;overflow-y:auto;">
+          <div class="text-center text-muted py-4">Loading...</div>
+        </div>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:12px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Live Log Tail Modal -->
+<div class="modal fade" id="fmTailModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(14,16,24,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-broadcast text-info"></i> Live Log Tail: <code id="fmTailPath" style="font-size:12px;">-</code>
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:14px 20px;">
+        <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+          <select id="fmTailLines" class="lp-input" style="margin:0;width:120px;height:32px;font-size:12px;">
+            <option value="100">100 lines</option>
+            <option value="200" selected>200 lines</option>
+            <option value="500">500 lines</option>
+          </select>
+          <input type="text" id="fmTailFilter" class="lp-input font-mono" placeholder="Filter lines (e.g. error, 502)..." style="margin:0;flex:1;min-width:180px;height:32px;font-size:12px;">
+          <div class="form-check form-switch mb-0" style="font-size:12px;">
+            <input class="form-check-input" type="checkbox" id="fmTailAutoToggle">
+            <label class="form-check-label text-muted" for="fmTailAutoToggle">Auto (2s)</label>
+          </div>
+          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="FMPage.fetchTailOnce"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
+        </div>
+        <div id="fmTailMeta" class="text-muted mb-2 font-mono" style="font-size:11px;">-</div>
+        <pre id="fmTailOutput" style="background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;line-height:1.45;height:420px;overflow:auto;color:#e2e8f0;margin:0;white-space:pre-wrap;word-break:break-word;">Loading...</pre>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:10px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Side-by-Side Diff Modal -->
+<div class="modal fade" id="fmDiffModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(14,16,24,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-file-diff text-primary"></i> Side-by-Side File Diff
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:14px 20px;">
+        <div class="row g-2 align-items-end mb-3">
+          <div class="col-md-5">
+            <label for="fmDiffLeftPath" class="form-label text-muted mb-1" style="font-size:11px;">Left File Path</label>
+            <input type="text" id="fmDiffLeftPath" class="lp-input font-mono" placeholder="/etc/nginx/nginx.conf" style="margin:0;height:32px;font-size:12px;">
+          </div>
+          <div class="col-md-5">
+            <label for="fmDiffRightPath" class="form-label text-muted mb-1" style="font-size:11px;">Right File Path</label>
+            <input type="text" id="fmDiffRightPath" class="lp-input font-mono" placeholder="/etc/nginx/nginx.conf.bak" style="margin:0;height:32px;font-size:12px;" data-lp-enter="FMPage.runDiffCompare">
+          </div>
+          <div class="col-md-2">
+            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm w-100" style="height:32px;" data-lp-click="FMPage.runDiffCompare"><i class="bi bi-columns-gap me-1"></i> Compare</button>
+          </div>
+        </div>
+        <div id="fmDiffStats" class="text-muted mb-2" style="font-size:12px;">Enter two file paths (max 1 MB each) to compare side by side.</div>
+        <div id="fmDiffContainer" style="max-height:440px;overflow:auto;border:1px solid rgba(255,255,255,0.08);border-radius:8px;background:rgba(0,0,0,0.4);"></div>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:10px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Git Status / Diff / Pull Modal -->
+<div class="modal fade" id="fmGitModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(14,16,24,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-git text-warning"></i> Git Repository <span id="fmGitBranch" class="badge bg-primary bg-opacity-25 text-info ms-1" style="font-size:11px;">-</span>
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:16px 20px;">
+        <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+          <div class="text-muted font-mono" style="font-size:11.5px;">Folder: <code id="fmGitPathLabel">/</code></div>
+          <div class="d-flex gap-2">
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="FMPage.refreshGitModal"><i class="bi bi-arrow-clockwise me-1"></i> Status</button>
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="FMPage.loadGitDiff"><i class="bi bi-file-diff me-1"></i> Show Diff</button>
+            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="btnFmGitPull" data-lp-click="FMPage.runGitPull"><i class="bi bi-cloud-arrow-down me-1"></i> Git Pull</button>
+          </div>
+        </div>
+        <div id="fmGitStatusBody" class="mb-3">
+          <div class="text-center text-muted py-4">Checking repository...</div>
+        </div>
+        <div id="fmGitDiffWrap" class="mb-3" style="display:none;">
+          <div class="text-white fw-semibold mb-1" style="font-size:12px;">Working Tree Diff</div>
+          <pre id="fmGitDiffPre" style="background:rgba(0,0,0,0.45);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:10px;font-family:monospace;font-size:11px;max-height:240px;overflow:auto;color:#e2e8f0;margin:0;"></pre>
+        </div>
+        <div id="fmGitCommitsBody"></div>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:10px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SHA-256 Checksum Modal -->
+<div class="modal fade" id="fmChecksumModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(20,20,28,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-shield-check text-warning"></i> File Checksum (SHA-256)
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:18px 20px;">
+        <div class="text-muted font-mono text-break mb-1" style="font-size:11.5px;">File: <span id="fmChecksumPath" class="text-white">-</span></div>
+        <div class="text-muted mb-3" style="font-size:11.5px;">Size: <span id="fmChecksumSize">-</span></div>
+        <label for="fmChecksumSha256" class="form-label text-muted mb-1" style="font-size:11px;">Computed SHA-256</label>
+        <div class="d-flex gap-2 mb-3">
+          <input type="text" id="fmChecksumSha256" class="lp-input font-mono" readonly style="margin:0;font-size:11.5px;height:34px;">
+          <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="FMPage.copyChecksum"><i class="bi bi-clipboard"></i></button>
+        </div>
+        <label for="fmChecksumVerifyInput" class="form-label text-muted mb-1" style="font-size:11px;">Verify Expected SHA-256 (optional)</label>
+        <input type="text" id="fmChecksumVerifyInput" class="lp-input font-mono" placeholder="Paste expected SHA-256 hash to compare..." style="margin:0;font-size:11.5px;height:34px;">
+        <div id="fmChecksumVerifyResult" class="mt-2" style="font-size:12px;"></div>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:10px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
       </div>
     </div>
   </div>
@@ -1412,6 +1803,138 @@
   <h3 class="text-white fw-bold">Drop files here to upload</h3>
   <p class="text-muted">Files will be queued for upload into current directory</p>
 </div>
+<!-- Live Log Tail Modal -->
+<div class="modal fade" id="fmTailModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(14,16,24,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-broadcast text-info"></i> Live Log Tail: <code id="fmTailPath" style="font-size:12px;">-</code>
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:14px 20px;">
+        <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+          <select id="fmTailLines" class="lp-input" style="margin:0;width:120px;height:32px;font-size:12px;">
+            <option value="100">100 lines</option>
+            <option value="200" selected>200 lines</option>
+            <option value="500">500 lines</option>
+          </select>
+          <input type="text" id="fmTailFilter" class="lp-input font-mono" placeholder="Filter lines (e.g. error, 502)..." style="margin:0;flex:1;min-width:180px;height:32px;font-size:12px;">
+          <div class="form-check form-switch mb-0" style="font-size:12px;">
+            <input class="form-check-input" type="checkbox" id="fmTailAutoToggle">
+            <label class="form-check-label text-muted" for="fmTailAutoToggle">Auto (2s)</label>
+          </div>
+          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="FMPage.fetchTailOnce"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
+        </div>
+        <div id="fmTailMeta" class="text-muted mb-2 font-mono" style="font-size:11px;">-</div>
+        <pre id="fmTailOutput" style="background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;line-height:1.45;height:420px;overflow:auto;color:#e2e8f0;margin:0;white-space:pre-wrap;word-break:break-word;">Loading...</pre>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:10px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Side-by-Side Diff Modal -->
+<div class="modal fade" id="fmDiffModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(14,16,24,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-file-diff text-primary"></i> Side-by-Side File Diff
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:14px 20px;">
+        <div class="row g-2 align-items-end mb-3">
+          <div class="col-md-5">
+            <label for="fmDiffLeftPath" class="form-label text-muted mb-1" style="font-size:11px;">Left File Path</label>
+            <input type="text" id="fmDiffLeftPath" class="lp-input font-mono" placeholder="/etc/nginx/nginx.conf" style="margin:0;height:32px;font-size:12px;">
+          </div>
+          <div class="col-md-5">
+            <label for="fmDiffRightPath" class="form-label text-muted mb-1" style="font-size:11px;">Right File Path</label>
+            <input type="text" id="fmDiffRightPath" class="lp-input font-mono" placeholder="/etc/nginx/nginx.conf.bak" style="margin:0;height:32px;font-size:12px;" data-lp-enter="FMPage.runDiffCompare">
+          </div>
+          <div class="col-md-2">
+            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm w-100" style="height:32px;" data-lp-click="FMPage.runDiffCompare"><i class="bi bi-columns-gap me-1"></i> Compare</button>
+          </div>
+        </div>
+        <div id="fmDiffStats" class="text-muted mb-2" style="font-size:12px;">Enter two file paths (max 1 MB each) to compare side by side.</div>
+        <div id="fmDiffContainer" style="max-height:440px;overflow:auto;border:1px solid rgba(255,255,255,0.08);border-radius:8px;background:rgba(0,0,0,0.4);"></div>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:10px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Git Status / Diff / Pull Modal -->
+<div class="modal fade" id="fmGitModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(14,16,24,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-git text-warning"></i> Git Repository <span id="fmGitBranch" class="badge bg-primary bg-opacity-25 text-info ms-1" style="font-size:11px;">-</span>
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:16px 20px;">
+        <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+          <div class="text-muted font-mono" style="font-size:11.5px;">Folder: <code id="fmGitPathLabel">/</code></div>
+          <div class="d-flex gap-2">
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="FMPage.refreshGitModal"><i class="bi bi-arrow-clockwise me-1"></i> Status</button>
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="FMPage.loadGitDiff"><i class="bi bi-file-diff me-1"></i> Show Diff</button>
+            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="btnFmGitPull" data-lp-click="FMPage.runGitPull"><i class="bi bi-cloud-arrow-down me-1"></i> Git Pull</button>
+          </div>
+        </div>
+        <div id="fmGitStatusBody" class="mb-3">
+          <div class="text-center text-muted py-4">Checking repository...</div>
+        </div>
+        <div id="fmGitDiffWrap" class="mb-3" style="display:none;">
+          <div class="text-white fw-semibold mb-1" style="font-size:12px;">Working Tree Diff</div>
+          <pre id="fmGitDiffPre" style="background:rgba(0,0,0,0.45);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:10px;font-family:monospace;font-size:11px;max-height:240px;overflow:auto;color:#e2e8f0;margin:0;"></pre>
+        </div>
+        <div id="fmGitCommitsBody"></div>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:10px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SHA-256 Checksum Modal -->
+<div class="modal fade" id="fmChecksumModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content lp-glass-card" style="border: 1px solid rgba(255,255,255,0.12); background: rgba(20,20,28,0.98); border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding:14px 20px;">
+        <h5 class="modal-title text-white d-flex align-items-center gap-2" style="font-size:15px;font-weight:600;">
+          <i class="bi bi-shield-check text-warning"></i> File Checksum (SHA-256)
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="padding:18px 20px;">
+        <div class="text-muted font-mono text-break mb-1" style="font-size:11.5px;">File: <span id="fmChecksumPath" class="text-white">-</span></div>
+        <div class="text-muted mb-3" style="font-size:11.5px;">Size: <span id="fmChecksumSize">-</span></div>
+        <label for="fmChecksumSha256" class="form-label text-muted mb-1" style="font-size:11px;">Computed SHA-256</label>
+        <div class="d-flex gap-2 mb-3">
+          <input type="text" id="fmChecksumSha256" class="lp-input font-mono" readonly style="margin:0;font-size:11.5px;height:34px;">
+          <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="FMPage.copyChecksum"><i class="bi bi-clipboard"></i></button>
+        </div>
+        <label for="fmChecksumVerifyInput" class="form-label text-muted mb-1" style="font-size:11px;">Verify Expected SHA-256 (optional)</label>
+        <input type="text" id="fmChecksumVerifyInput" class="lp-input font-mono" placeholder="Paste expected SHA-256 hash to compare..." style="margin:0;font-size:11.5px;height:34px;">
+        <div id="fmChecksumVerifyResult" class="mt-2" style="font-size:12px;"></div>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.08); padding:10px 20px;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <style>
   #dropOverlay.visible { display: flex !important; }
 </style>

@@ -365,21 +365,30 @@ pub async fn run_query(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("mongodb", "read")?;
     validate_mongo_name(&body.database)?;
-    let eval = if let Some(q) = body.query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        format!("JSON.stringify((function(){{ return {q}; }})())")
+    let col = body
+        .collection
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::BadRequest("collection wajib diisi".into()))?;
+    validate_mongo_name(col)?;
+
+    let filter_val = if let Some(f) = body.filter {
+        f
+    } else if let Some(q) = body.query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        serde_json::from_str::<Value>(q).map_err(|_| {
+            AppError::BadRequest("Query must be a valid JSON filter object (raw JS eval is disabled for security)".into())
+        })?
     } else {
-        let col = body
-            .collection
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| AppError::BadRequest("collection atau query wajib diisi".into()))?;
-        validate_mongo_name(col)?;
-        let filter_str = body.filter.unwrap_or_else(|| json!({})).to_string();
-        format!(
-            "JSON.stringify(db.getCollection('{col}').find({filter_str}).limit(50).toArray())"
-        )
+        json!({})
     };
+    if !filter_val.is_object() {
+        return Err(AppError::BadRequest("MongoDB filter must be a JSON object".into()));
+    }
+    let filter_str = serde_json::to_string(&filter_val).unwrap_or_else(|_| "{}".into());
+    let eval = format!(
+        "JSON.stringify(db.getCollection('{col}').find({filter_str}).limit(50).toArray())"
+    );
     let out = run_safe_command("mongosh", &[&body.database, "--quiet", "--eval", &eval], 10_000).await;
     if !out.ok {
         return Err(AppError::BadRequest(format!("MongoDB query error: {}", out.stderr)));
@@ -439,9 +448,10 @@ pub async fn create_user(
     } else {
         json!([{ "role": "readWrite", "db": db }]).to_string()
     };
+    let user_js = serde_json::to_string(uname).unwrap_or_else(|_| "\"\"".into());
+    let pwd_js = serde_json::to_string(pwd).unwrap_or_else(|_| "\"\"".into());
     let eval = format!(
-        "db.createUser({{ user: '{uname}', pwd: '{}', roles: {roles_json} }})",
-        pwd.replace('\'', "\\'")
+        "db.createUser({{ user: {user_js}, pwd: {pwd_js}, roles: {roles_json} }})"
     );
     let out = run_safe_command("mongosh", &[db, "--quiet", "--eval", &eval], 10_000).await;
     if !out.ok {

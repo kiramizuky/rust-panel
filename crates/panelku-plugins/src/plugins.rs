@@ -45,6 +45,17 @@ pub struct PolicyUpdateBody {
 pub struct PluginActionBody {
     pub action: String,
     pub port: Option<u16>,
+    pub auto_port: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishDomainBody {
+    pub domain: String,
+    pub port: Option<u16>,
+    pub web_server: Option<String>,
+    pub ssl: Option<bool>,
+    pub websocket: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -55,6 +66,10 @@ struct PluginRuntimeState {
     pub auto_update: bool,
     pub version: Option<String>,
     pub downloads: u64,
+    pub port: Option<u16>,
+    pub domain: String,
+    pub web_server: String,
+    pub ssl_enabled: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -86,6 +101,7 @@ struct PluginMeta {
     container_name: &'static str,
     docker_image: &'static str,
     default_port: u16,
+    container_port: u16,
     logical_pkg: &'static str,
     native_route: &'static str,
     downloads: u64,
@@ -105,6 +121,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "adguard-app",
         docker_image: "adguard/adguardhome:latest",
         default_port: 3000,
+        container_port: 3000,
         logical_pkg: "",
         native_route: "",
         downloads: 1840,
@@ -122,6 +139,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 80,
+        container_port: 80,
         logical_pkg: "varnish",
         native_route: "/cdn",
         downloads: 1120,
@@ -139,6 +157,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "adminer-app",
         docker_image: "adminer:latest",
         default_port: 8082,
+        container_port: 8080,
         logical_pkg: "",
         native_route: "",
         downloads: 1590,
@@ -156,6 +175,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 0,
+        container_port: 0,
         logical_pkg: "fail2ban",
         native_route: "",
         downloads: 2150,
@@ -173,6 +193,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 0,
+        container_port: 0,
         logical_pkg: "git",
         native_route: "",
         downloads: 1410,
@@ -190,6 +211,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 0,
+        container_port: 0,
         logical_pkg: "",
         native_route: "/gpu",
         downloads: 940,
@@ -207,6 +229,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "homeassistant",
         docker_image: "ghcr.io/home-assistant/home-assistant:stable",
         default_port: 8123,
+        container_port: 8123,
         logical_pkg: "",
         native_route: "",
         downloads: 1270,
@@ -224,6 +247,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 1883,
+        container_port: 1883,
         logical_pkg: "mosquitto",
         native_route: "/iot",
         downloads: 830,
@@ -241,6 +265,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 0,
+        container_port: 0,
         logical_pkg: "",
         native_route: "",
         downloads: 1320,
@@ -258,6 +283,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 0,
+        container_port: 0,
         logical_pkg: "lvm2",
         native_route: "",
         downloads: 760,
@@ -275,6 +301,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 25,
+        container_port: 25,
         logical_pkg: "postfix",
         native_route: "/mail",
         downloads: 990,
@@ -292,6 +319,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "jellyfin",
         docker_image: "jellyfin/jellyfin:latest",
         default_port: 8096,
+        container_port: 8096,
         logical_pkg: "",
         native_route: "",
         downloads: 1180,
@@ -309,6 +337,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "minio-app",
         docker_image: "quay.io/minio/minio:latest",
         default_port: 9001,
+        container_port: 9001,
         logical_pkg: "",
         native_route: "",
         downloads: 1450,
@@ -326,6 +355,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "nextcloud-app",
         docker_image: "nextcloud:latest",
         default_port: 8088,
+        container_port: 80,
         logical_pkg: "",
         native_route: "",
         downloads: 1680,
@@ -343,6 +373,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 0,
+        container_port: 0,
         logical_pkg: "",
         native_route: "",
         downloads: 640,
@@ -360,6 +391,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 0,
+        container_port: 0,
         logical_pkg: "php",
         native_route: "",
         downloads: 1920,
@@ -377,6 +409,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 0,
+        container_port: 0,
         logical_pkg: "",
         native_route: "",
         downloads: 1540,
@@ -394,6 +427,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 0,
+        container_port: 0,
         logical_pkg: "",
         native_route: "/power",
         downloads: 870,
@@ -411,6 +445,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 0,
+        container_port: 0,
         logical_pkg: "rclone",
         native_route: "",
         downloads: 1380,
@@ -428,6 +463,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 0,
+        container_port: 0,
         logical_pkg: "rclone",
         native_route: "",
         downloads: 1210,
@@ -445,6 +481,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "uptime-kuma",
         docker_image: "louislam/uptime-kuma:1",
         default_port: 3001,
+        container_port: 3001,
         logical_pkg: "",
         native_route: "",
         downloads: 2040,
@@ -462,6 +499,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "whatsapp-api",
         docker_image: "",
         default_port: 3005,
+        container_port: 3000,
         logical_pkg: "",
         native_route: "/whatsapp",
         downloads: 1090,
@@ -479,6 +517,7 @@ const CATALOG: &[PluginMeta] = &[
         container_name: "",
         docker_image: "",
         default_port: 51820,
+        container_port: 51820,
         logical_pkg: "wireguard-tools",
         native_route: "",
         downloads: 1730,
@@ -559,6 +598,87 @@ async fn save_plugins_policy(db: &sqlx::SqlitePool, policy: &PluginsPolicy) -> R
     .execute(db)
     .await?;
     Ok(())
+}
+
+fn valid_domain_name(domain: &str) -> Result<String, AppError> {
+    let clean = domain.trim().to_ascii_lowercase();
+    if clean.len() < 3
+        || clean.len() > 253
+        || !clean.contains('.')
+        || clean.contains("..")
+        || clean.starts_with('.')
+        || clean.ends_with('.')
+        || !clean
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.'))
+    {
+        return Err(AppError::BadRequest(
+            "Nama domain tidak valid (contoh: app.example.com)".into(),
+        ));
+    }
+    Ok(clean)
+}
+
+fn parse_port_from_addr(addr: &str) -> Option<u16> {
+    let trimmed = addr.trim();
+    let (_, port_s) = trimmed.rsplit_once(':')?;
+    port_s.parse::<u16>().ok().filter(|p| *p > 0)
+}
+
+async fn get_used_host_ports() -> HashSet<u16> {
+    let mut used = HashSet::new();
+    let ss_out = run_safe_command("ss", &["-tuln"], 3000).await;
+    if ss_out.ok {
+        for line in ss_out.stdout.lines().skip(1) {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() >= 5 {
+                if let Some(port) = parse_port_from_addr(cols[4]) {
+                    used.insert(port);
+                }
+            }
+        }
+    }
+    let dk_out = run_safe_command("docker", &["ps", "--format", "{{.Ports}}"], 3000).await;
+    if dk_out.ok {
+        for line in dk_out.stdout.lines() {
+            for seg in line.split(',') {
+                if let Some((host_part, _)) = seg.split_once("->") {
+                    if let Some(port) = parse_port_from_addr(host_part) {
+                        used.insert(port);
+                    }
+                }
+            }
+        }
+    }
+    used
+}
+
+async fn get_container_host_port(container_name: &str) -> Option<u16> {
+    if container_name.is_empty() {
+        return None;
+    }
+    let out = run_safe_command("docker", &["port", container_name], 3000).await;
+    if !out.ok {
+        return None;
+    }
+    for line in out.stdout.lines() {
+        if let Some((_, host_part)) = line.split_once("->") {
+            if let Some(port) = parse_port_from_addr(host_part) {
+                return Some(port);
+            }
+        }
+    }
+    None
+}
+
+fn find_next_free_port(preferred: u16, used: &HashSet<u16>) -> u16 {
+    let start = preferred.max(1024);
+    for port in start..=65000 {
+        if !used.contains(&port) {
+            return port;
+        }
+    }
+    preferred
 }
 
 async fn list_running_docker_containers() -> HashMap<String, (String, String)> {
@@ -669,6 +789,11 @@ async fn build_plugin_catalog_items(ctx: &PluginsCtx) -> Vec<Value> {
             "dockerImage": if meta.docker_image.is_empty() { Value::Null } else { json!(meta.docker_image) },
             "containerName": if meta.container_name.is_empty() { Value::Null } else { json!(meta.container_name) },
             "defaultPort": if meta.default_port == 0 { Value::Null } else { json!(meta.default_port) },
+            "containerPort": if meta.container_port == 0 { Value::Null } else { json!(meta.container_port) },
+            "activePort": st.port.or(if meta.default_port == 0 { None } else { Some(meta.default_port) }),
+            "domain": st.domain,
+            "webServer": st.web_server,
+            "sslEnabled": st.ssl_enabled,
         }));
     }
 
@@ -997,6 +1122,41 @@ pub async fn set_auto_update(
     ))
 }
 
+pub async fn list_plugin_ports(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("plugins", "read")?;
+    let used = get_used_host_ports().await;
+    let mut used_vec: Vec<u16> = used.iter().copied().collect();
+    used_vec.sort();
+    let state_map = load_plugins_state(&ctx.db).await;
+    let mut allocated = Vec::new();
+    for meta in CATALOG {
+        if meta.default_port == 0 {
+            continue;
+        }
+        let st = state_map.get(meta.id);
+        let active_port = st.and_then(|s| s.port).unwrap_or(meta.default_port);
+        let own_port = get_container_host_port(meta.container_name).await;
+        let in_use = used.contains(&active_port) && own_port != Some(active_port);
+        allocated.push(json!({
+            "id": meta.id,
+            "name": meta.name,
+            "defaultPort": meta.default_port,
+            "activePort": active_port,
+            "containerPort": meta.container_port,
+            "ownContainerPort": own_port,
+            "conflict": in_use,
+            "suggestedPort": if in_use { Some(find_next_free_port(active_port + 1, &used)) } else { None },
+        }));
+    }
+    Ok(ok(
+        json!({ "usedPorts": used_vec, "allocated": allocated }),
+        "Status alokasi port plugin diambil",
+    ))
+}
+
 pub async fn get_plugin_detail(
     user: AuthUser,
     State(ctx): State<PluginsCtx>,
@@ -1012,6 +1172,7 @@ pub async fn get_plugin_detail(
         .ok_or_else(|| AppError::NotFound("Plugin tidak ditemukan".into()))?;
 
     let mut logs = String::new();
+    let mut port_status = Value::Null;
     if let Some(meta) = find_meta(&id) {
         if !meta.container_name.is_empty() {
             let out = run_safe_command(
@@ -1030,12 +1191,32 @@ pub async fn get_plugin_detail(
             .await;
             logs = out.stdout;
         }
+        if meta.default_port > 0 {
+            let used = get_used_host_ports().await;
+            let state_map = load_plugins_state(&ctx.db).await;
+            let saved_port = state_map.get(&id).and_then(|s| s.port);
+            let desired = saved_port.unwrap_or(meta.default_port);
+            let own_port = get_container_host_port(meta.container_name).await;
+            let in_use = used.contains(&desired) && own_port != Some(desired);
+            let suggested = if in_use {
+                find_next_free_port(desired + 1, &used)
+            } else {
+                desired
+            };
+            port_status = json!({
+                "desiredPort": desired,
+                "ownPort": own_port,
+                "inUse": in_use,
+                "suggestedPort": suggested,
+            });
+        }
     }
 
     Ok(ok(
         json!({
             "plugin": item,
             "logs": logs,
+            "portStatus": port_status,
         }),
         "Detail runtime plugin berhasil diambil",
     ))
@@ -1081,27 +1262,144 @@ pub async fn plugin_action(
                         "Plugin diaktifkan",
                     ));
                 }
-                let port = body.port.unwrap_or(meta.default_port).max(1);
-                let port_map = format!("{port}:{}", meta.default_port);
+
+                let state_map = load_plugins_state(&ctx.db).await;
+                let saved_port = state_map.get(&id).and_then(|s| s.port);
+                let mut host_port = body
+                    .port
+                    .or(saved_port)
+                    .unwrap_or(meta.default_port)
+                    .max(1);
+                let used = get_used_host_ports().await;
+                let own_port = get_container_host_port(meta.container_name).await;
+
+                if used.contains(&host_port) && own_port != Some(host_port) {
+                    let suggested = find_next_free_port(host_port.saturating_add(1), &used);
+                    if body.auto_port == Some(true) {
+                        host_port = suggested;
+                    } else {
+                        return Err(AppError::BadRequest(format!(
+                            "Port {host_port} sudah dipakai service lain. Gunakan port {suggested} atau aktifkan Auto-pick free port."
+                        )));
+                    }
+                }
+
+                let c_port = if meta.container_port > 0 {
+                    meta.container_port
+                } else {
+                    meta.default_port
+                };
+                let mut args: Vec<String> = vec![
+                    "run".into(),
+                    "-d".into(),
+                    "--name".into(),
+                    meta.container_name.into(),
+                    "--restart".into(),
+                    "unless-stopped".into(),
+                ];
+                let mut extra_cmd: Vec<String> = Vec::new();
+                let mut port_note = String::new();
+
+                match meta.id {
+                    "adguard-manager" => {
+                        let _ = tokio::fs::create_dir_all("/opt/panelku-plugins/adguard/work").await;
+                        let _ = tokio::fs::create_dir_all("/opt/panelku-plugins/adguard/conf").await;
+                        args.extend(["-v".into(), "/opt/panelku-plugins/adguard/work:/opt/adguardhome/work".into()]);
+                        args.extend(["-v".into(), "/opt/panelku-plugins/adguard/conf:/opt/adguardhome/conf".into()]);
+                        args.extend(["-p".into(), format!("{host_port}:3000")]);
+                        if !used.contains(&53) || own_port.is_some() {
+                            args.extend(["-p".into(), "53:53/tcp".into(), "-p".into(), "53:53/udp".into()]);
+                        } else {
+                            port_note = " (port 53 DNS sedang terpakai, hanya Web UI dipetakan)".into();
+                        }
+                    }
+                    "minio-manager" => {
+                        let _ = tokio::fs::create_dir_all("/opt/panelku-plugins/minio").await;
+                        let api_port = if !used.contains(&9000) || own_port.is_some() {
+                            9000
+                        } else {
+                            find_next_free_port(9002, &used)
+                        };
+                        let minio_pass = format!("pk_{}", uuid::Uuid::new_v4().simple());
+                        if let Ok(enc) = ctx.vault.encrypt(&minio_pass) {
+                            let cfg_val = json!({
+                                "rootUser": "admin",
+                                "encryptedRootPassword": enc,
+                                "apiPort": api_port,
+                                "consolePort": host_port,
+                            });
+                            let _ = sqlx::query(
+                                "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+                                 VALUES (?1, 'plugin_cfg_minio-manager', ?2, 'json', 'plugins', ?3, ?3)
+                                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                            )
+                            .bind(uuid::Uuid::new_v4().to_string())
+                            .bind(cfg_val.to_string())
+                            .bind(chrono::Utc::now().to_rfc3339())
+                            .execute(&ctx.db)
+                            .await;
+                        }
+                        args.extend(["-v".into(), "/opt/panelku-plugins/minio:/data".into()]);
+                        args.extend(["-p".into(), format!("{api_port}:9000")]);
+                        args.extend(["-p".into(), format!("{host_port}:9001")]);
+                        args.extend(["-e".into(), "MINIO_ROOT_USER=admin".into()]);
+                        args.extend(["-e".into(), format!("MINIO_ROOT_PASSWORD={minio_pass}")]);
+                        extra_cmd.extend(["server".into(), "/data".into(), "--console-address".into(), ":9001".into()]);
+                        port_note = format!(" (S3 API port: {api_port}; user: admin; generated password disimpan terenkripsi di vault)");
+                    }
+                    "home-assistant-manager" => {
+                        let _ = tokio::fs::create_dir_all("/opt/panelku-plugins/homeassistant").await;
+                        args.extend(["-v".into(), "/opt/panelku-plugins/homeassistant:/config".into()]);
+                        args.extend(["-p".into(), format!("{host_port}:8123")]);
+                    }
+                    "media-cloud-manager" => {
+                        let _ = tokio::fs::create_dir_all("/opt/panelku-plugins/jellyfin/config").await;
+                        let _ = tokio::fs::create_dir_all("/opt/panelku-plugins/jellyfin/cache").await;
+                        args.extend(["-v".into(), "/opt/panelku-plugins/jellyfin/config:/config".into()]);
+                        args.extend(["-v".into(), "/opt/panelku-plugins/jellyfin/cache:/cache".into()]);
+                        args.extend(["-p".into(), format!("{host_port}:8096")]);
+                    }
+                    "nextcloud-manager" => {
+                        let _ = tokio::fs::create_dir_all("/opt/panelku-plugins/nextcloud").await;
+                        args.extend(["-v".into(), "/opt/panelku-plugins/nextcloud:/var/www/html".into()]);
+                        args.extend(["-p".into(), format!("{host_port}:80")]);
+                    }
+                    "uptime-kuma-manager" => {
+                        let _ = tokio::fs::create_dir_all("/opt/panelku-plugins/uptime-kuma").await;
+                        args.extend(["-v".into(), "/opt/panelku-plugins/uptime-kuma:/app/data".into()]);
+                        args.extend(["-p".into(), format!("{host_port}:3001")]);
+                    }
+                    "db-admin-manager" => {
+                        args.extend(["-p".into(), format!("{host_port}:8080")]);
+                    }
+                    _ => {
+                        args.extend(["-p".into(), format!("{host_port}:{c_port}")]);
+                    }
+                }
+                args.push(meta.docker_image.into());
+                args.extend(extra_cmd);
+
                 let _ = run_safe_command("docker", &["rm", "-f", meta.container_name], 5000).await;
-                let res = run_safe_command(
-                    "docker",
-                    &[
-                        "run",
-                        "-d",
-                        "--name",
-                        meta.container_name,
-                        "--restart",
-                        "unless-stopped",
-                        "-p",
-                        &port_map,
-                        meta.docker_image,
-                    ],
-                    60_000,
-                )
-                .await;
+                let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                let res = run_safe_command("docker", &arg_refs, 60_000).await;
                 if res.ok {
-                    let _ = apply_install_state(&ctx, &id, None).await;
+                    let mut st_map = load_plugins_state(&ctx.db).await;
+                    let entry = st_map.entry(id.clone()).or_default();
+                    entry.installed = Some(true);
+                    entry.port = Some(host_port);
+                    entry.downloads = entry.downloads.saturating_add(1);
+                    let _ = save_plugins_state(&ctx.db, &st_map).await;
+                    return Ok(ok(
+                        json!({
+                            "pluginId": id,
+                            "action": action,
+                            "ok": true,
+                            "hostPort": host_port,
+                            "containerPort": c_port,
+                            "output": format!("{}\n{}{port_note}", res.stdout, res.stderr).trim().to_string(),
+                        }),
+                        format!("{} berhasil di-deploy pada port {host_port}{port_note}", meta.name),
+                    ));
                 }
                 res
             }
@@ -1193,5 +1491,247 @@ pub async fn plugin_action(
     Ok(ok(
         json!({ "pluginId": id, "action": action, "output": "Plugin aktif dan siap digunakan" }),
         "Aksi plugin selesai",
+    ))
+}
+
+// ── Reverse Proxy + DNS Check + SSL Domain Publishing ────────────────────
+
+pub async fn publish_plugin_domain(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    Path(raw_id): Path<String>,
+    Json(body): Json<PublishDomainBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("plugins", "manage")?;
+    let id = validate_plugin_id(&raw_id)?;
+    let meta = find_meta(&id)
+        .ok_or_else(|| AppError::NotFound("Plugin tidak ditemukan".into()))?;
+    let domain = valid_domain_name(&body.domain)?;
+
+    let state_map = load_plugins_state(&ctx.db).await;
+    let saved_port = state_map.get(&id).and_then(|s| s.port);
+    let target_port = body
+        .port
+        .or(saved_port)
+        .unwrap_or(meta.default_port);
+    if target_port == 0 {
+        return Err(AppError::BadRequest(
+            "Port target plugin belum ditentukan".into(),
+        ));
+    }
+
+    // DNS check using getent ahosts
+    let dns_out = run_safe_command("getent", &["ahosts", &domain], 4000).await;
+    let mut resolved_ips: Vec<String> = Vec::new();
+    if dns_out.ok {
+        for line in dns_out.stdout.lines() {
+            if let Some(ip) = line.split_whitespace().next() {
+                let ip_s = ip.to_string();
+                if !resolved_ips.contains(&ip_s) {
+                    resolved_ips.push(ip_s);
+                }
+            }
+        }
+    }
+    let dns_resolved = !resolved_ips.is_empty();
+
+    let requested_ws = body
+        .web_server
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_else(|| "auto".into());
+    let web_server = match requested_ws.as_str() {
+        "nginx" => "nginx".to_string(),
+        "caddy" => "caddy".to_string(),
+        _ => {
+            let (_u, nginx_active, _) = panelku_core::distro::service_is_active("nginx").await;
+            if nginx_active || run_safe_command("which", &["nginx"], 1500).await.ok {
+                "nginx".to_string()
+            } else {
+                "caddy".to_string()
+            }
+        }
+    };
+
+    let want_ssl = body.ssl.unwrap_or(true);
+    let want_ws = body.websocket.unwrap_or(true);
+    let mut ssl_effective = false;
+    let mut ssl_note = String::new();
+
+    if web_server == "nginx" {
+        let avail_dir = std::path::Path::new("/etc/nginx/sites-available");
+        let enab_dir = std::path::Path::new("/etc/nginx/sites-enabled");
+        let _ = tokio::fs::create_dir_all(avail_dir).await;
+        let _ = tokio::fs::create_dir_all(enab_dir).await;
+        let avail_file = avail_dir.join(format!("plugin-{id}.conf"));
+        let enab_file = enab_dir.join(format!("plugin-{id}.conf"));
+
+        let ws_headers = if want_ws {
+            "        proxy_http_version 1.1;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection \"upgrade\";\n"
+        } else {
+            ""
+        };
+        let conf = format!(
+            "server {{\n    listen 80;\n    server_name {domain};\n\n    location / {{\n        proxy_pass http://127.0.0.1:{target_port};\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n{ws_headers}        proxy_read_timeout 300;\n    }}\n}}\n"
+        );
+        tokio::fs::write(&avail_file, conf.as_bytes())
+            .await
+            .map_err(|e| AppError::Internal(format!("Gagal menulis konfigurasi Nginx: {e}")))?;
+
+        let _ = tokio::fs::remove_file(&enab_file).await;
+        #[cfg(unix)]
+        {
+            if let Err(e) = std::os::unix::fs::symlink(&avail_file, &enab_file) {
+                let _ = tokio::fs::remove_file(&avail_file).await;
+                return Err(AppError::Internal(format!("Gagal membuat symlink Nginx: {e}")));
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = tokio::fs::copy(&avail_file, &enab_file).await;
+        }
+
+        let test_out = run_safe_command("nginx", &["-t"], 6000).await;
+        if !test_out.ok {
+            let _ = tokio::fs::remove_file(&enab_file).await;
+            let _ = tokio::fs::remove_file(&avail_file).await;
+            let msg = if test_out.stderr.trim().is_empty() {
+                test_out.stdout.trim().to_string()
+            } else {
+                test_out.stderr.trim().to_string()
+            };
+            return Err(AppError::Internal(format!("Validasi nginx -t gagal: {msg}")));
+        }
+
+        let _ = panelku_core::distro::service_control("nginx", "reload").await;
+        if want_ssl {
+            if run_safe_command("which", &["certbot"], 1500).await.ok {
+                let cb = run_safe_command(
+                    "certbot",
+                    &[
+                        "--nginx",
+                        "-d",
+                        &domain,
+                        "--non-interactive",
+                        "--agree-tos",
+                        "--register-unsafely-without-email",
+                        "--redirect",
+                    ],
+                    60_000,
+                )
+                .await;
+                if cb.ok {
+                    ssl_effective = true;
+                    ssl_note = "SSL Let's Encrypt berhasil diterbitkan.".into();
+                } else {
+                    ssl_note = format!(
+                        "HTTP aktif, namun certbot gagal: {}",
+                        cb.stderr.trim().chars().take(180).collect::<String>()
+                    );
+                }
+            } else {
+                ssl_note = "HTTP aktif, certbot tidak terpasang di server.".into();
+            }
+        }
+    } else {
+        let caddy_dir = std::path::Path::new("/etc/caddy/conf.d");
+        let _ = tokio::fs::create_dir_all(caddy_dir).await;
+        let caddy_file = caddy_dir.join(format!("plugin-{id}.caddy"));
+        let site_header = if want_ssl {
+            domain.clone()
+        } else {
+            format!("http://{domain}")
+        };
+        let conf = format!(
+            "{site_header} {{\n    reverse_proxy 127.0.0.1:{target_port}\n}}\n"
+        );
+        tokio::fs::write(&caddy_file, conf.as_bytes())
+            .await
+            .map_err(|e| AppError::Internal(format!("Gagal menulis konfigurasi Caddy: {e}")))?;
+        let reload_out = panelku_core::distro::service_control("caddy", "reload").await;
+        ssl_effective = want_ssl && reload_out.ok;
+        ssl_note = if want_ssl {
+            if reload_out.ok {
+                "Caddy Auto-HTTPS diaktifkan.".into()
+            } else {
+                "Config Caddy tersimpan, namun reload Caddy gagal.".into()
+            }
+        } else {
+            "Caddy HTTP proxy diaktifkan.".into()
+        };
+    }
+
+    let scheme = if ssl_effective { "https" } else { "http" };
+    let proxy_url = format!("{scheme}://{domain}");
+
+    let mut st_map = load_plugins_state(&ctx.db).await;
+    let entry = st_map.entry(id.clone()).or_default();
+    entry.installed = Some(true);
+    entry.port = Some(target_port);
+    entry.domain = domain.clone();
+    entry.web_server = web_server.clone();
+    entry.ssl_enabled = ssl_effective;
+    entry.proxy_url = proxy_url.clone();
+    save_plugins_state(&ctx.db, &st_map).await?;
+
+    Ok(ok(
+        json!({
+            "pluginId": id,
+            "domain": domain,
+            "webServer": web_server,
+            "port": target_port,
+            "proxyUrl": proxy_url,
+            "dnsResolved": dns_resolved,
+            "resolvedIps": resolved_ips,
+            "sslEnabled": ssl_effective,
+            "sslNote": ssl_note,
+        }),
+        format!("Domain {domain} berhasil dipublikasikan via {web_server}"),
+    ))
+}
+
+pub async fn unpublish_plugin_domain(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    Path(raw_id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("plugins", "manage")?;
+    let id = validate_plugin_id(&raw_id)?;
+
+    let nginx_enab = std::path::PathBuf::from(format!("/etc/nginx/sites-enabled/plugin-{id}.conf"));
+    let nginx_avail = std::path::PathBuf::from(format!("/etc/nginx/sites-available/plugin-{id}.conf"));
+    let caddy_file = std::path::PathBuf::from(format!("/etc/caddy/conf.d/plugin-{id}.caddy"));
+
+    let touched_nginx = nginx_enab.exists() || nginx_avail.exists();
+    let touched_caddy = caddy_file.exists();
+
+    let _ = tokio::fs::remove_file(&nginx_enab).await;
+    let _ = tokio::fs::remove_file(&nginx_avail).await;
+    let _ = tokio::fs::remove_file(&caddy_file).await;
+
+    if touched_nginx {
+        let (_u, active, _) = panelku_core::distro::service_is_active("nginx").await;
+        if active {
+            let _ = panelku_core::distro::service_control("nginx", "reload").await;
+        }
+    }
+    if touched_caddy {
+        let (_u, active, _) = panelku_core::distro::service_is_active("caddy").await;
+        if active {
+            let _ = panelku_core::distro::service_control("caddy", "reload").await;
+        }
+    }
+
+    let mut st_map = load_plugins_state(&ctx.db).await;
+    let entry = st_map.entry(id.clone()).or_default();
+    entry.domain.clear();
+    entry.web_server.clear();
+    entry.ssl_enabled = false;
+    entry.proxy_url.clear();
+    save_plugins_state(&ctx.db, &st_map).await?;
+
+    Ok(ok(
+        json!({ "pluginId": id, "removed": true }),
+        "Konfigurasi domain reverse proxy dihapus",
     ))
 }

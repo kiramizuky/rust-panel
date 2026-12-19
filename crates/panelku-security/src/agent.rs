@@ -103,16 +103,36 @@ pub async fn exec(
     Json(body): Json<AgentExecBody>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "manage")?;
-    let allowed = ["systemctl", "df", "free", "uptime", "docker", "nginx", "ufw"];
-    if !allowed.contains(&body.command.as_str()) {
-        return Err(AppError::Forbidden(format!(
-            "Command '{}' is not in agent allowlist",
-            body.command
-        )));
-    }
+    let cmd = body.command.trim();
     let args_vec = body.args.unwrap_or_default();
     let arg_refs: Vec<&str> = args_vec.iter().map(String::as_str).collect();
-    let out = run_safe_command(&body.command, &arg_refs, 15_000).await;
+
+    let valid_unit = |u: &str| {
+        !u.is_empty()
+            && u.len() <= 80
+            && !u.starts_with('-')
+            && u.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | '-'))
+    };
+
+    let allowed = match (cmd, arg_refs.as_slice()) {
+        ("df", []) | ("df", ["-h"]) => true,
+        ("free", []) | ("free", ["-m"]) | ("free", ["-b"]) | ("free", ["-h"]) => true,
+        ("uptime", []) | ("uptime", ["-p"]) => true,
+        ("nginx", ["-t"]) | ("nginx", ["-v"]) => true,
+        ("ufw", ["status"]) | ("ufw", ["status", "numbered"]) => true,
+        ("docker", ["ps"]) | ("docker", ["ps", "-a"]) | ("docker", ["info"]) | ("docker", ["version"]) => true,
+        ("systemctl", ["is-active", unit]) if valid_unit(unit) => true,
+        ("systemctl", ["status", unit, "--no-pager"]) if valid_unit(unit) => true,
+        _ => false,
+    };
+
+    if !allowed {
+        return Err(AppError::Forbidden(format!(
+            "Command '{cmd}' with supplied arguments is not in agent allowlist"
+        )));
+    }
+    let out = run_safe_command(cmd, &arg_refs, 15_000).await;
     Ok(ok(
         json!({
             "ok": out.ok,

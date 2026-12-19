@@ -159,7 +159,39 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn expand_scope_permissions(scope: &str, out: &mut HashSet<String>) {
+pub async fn authenticate_jwt_user(
+    db: &SqlitePool,
+    app_secret: &str,
+    token: &str,
+) -> Result<AuthUser, AppError> {
+    let claims = verify_token(app_secret, token)
+        .map_err(|_| AppError::Unauthorized("Invalid or expired token".into()))?;
+    if claims.token_type != "access" {
+        return Err(AppError::Unauthorized("Invalid token type".into()));
+    }
+    let user_row: Option<(String, String, String, i64, i64)> = sqlx::query_as(
+        "SELECT id, username, role_id, is_super_admin, is_active FROM users WHERE id = ?1",
+    )
+    .bind(&claims.sub)
+    .fetch_optional(db)
+    .await
+    .map_err(AppError::from)?;
+    let (id, username, role_id, is_super_admin, is_active) =
+        user_row.ok_or_else(|| AppError::Unauthorized("User not found".into()))?;
+    if is_active == 0 {
+        return Err(AppError::Forbidden("Account is disabled".into()));
+    }
+    let permissions = load_role_permissions(db, &role_id).await;
+    Ok(AuthUser {
+        id,
+        username,
+        role_id,
+        is_super_admin: is_super_admin != 0,
+        permissions,
+    })
+}
+
+pub(crate) fn expand_scope_permissions(scope: &str, out: &mut HashSet<String>) {
     let s = scope.trim().to_ascii_lowercase();
     match s.as_str() {
         "read:monitor" => {
@@ -246,28 +278,55 @@ async fn authenticate_scoped_token(db: &SqlitePool, token: &str) -> Result<AuthU
         .and_then(|v| v.as_str())
         .ok_or_else(|| AppError::Unauthorized("Invalid token owner".into()))?;
 
-    let user_row: Option<(String, String, String, i64)> = sqlx::query_as(
-        "SELECT id, username, role_id, is_active FROM users WHERE id = ?1",
+    let user_row: Option<(String, String, String, i64, i64)> = sqlx::query_as(
+        "SELECT id, username, role_id, is_super_admin, is_active FROM users WHERE id = ?1",
     )
     .bind(owner_id)
     .fetch_optional(db)
     .await
     .map_err(AppError::from)?;
 
-    let (id, username, role_id, is_active) =
+    let (id, username, role_id, is_super_admin, is_active) =
         user_row.ok_or_else(|| AppError::Unauthorized("Token owner not found".into()))?;
     if is_active == 0 {
         return Err(AppError::Forbidden("Token owner account is disabled".into()));
     }
 
-    let mut permissions = HashSet::new();
+    let mut requested_perms = HashSet::new();
     if let Some(scopes) = tok_entry.get("scopes").and_then(|v| v.as_array()) {
         for s in scopes {
             if let Some(scope_str) = s.as_str() {
-                expand_scope_permissions(scope_str, &mut permissions);
+                expand_scope_permissions(scope_str, &mut requested_perms);
             }
         }
     }
+
+    let permissions = if is_super_admin != 0 {
+        requested_perms
+    } else {
+        let role_perms = load_role_permissions(db, &role_id).await;
+        if role_perms.contains("*") {
+            requested_perms
+        } else {
+            requested_perms
+                .into_iter()
+                .filter(|perm| {
+                    if perm == "*" || perm == "*:*" {
+                        return false;
+                    }
+                    if role_perms.contains(perm) {
+                        return true;
+                    }
+                    if let Some((res, _act)) = perm.split_once(':') {
+                        if role_perms.contains(&format!("{res}:*")) {
+                            return true;
+                        }
+                    }
+                    false
+                })
+                .collect()
+        }
+    };
 
     Ok(AuthUser {
         id,
