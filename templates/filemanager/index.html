@@ -245,7 +245,7 @@
 </div>
 
 <!-- Context Menu -->
-<div id="fmContextMenu" style="display:none; position:fixed; background:var(--bg-secondary); border:1px solid var(--glass-border); border-radius:8px; min-width:170px; z-index:9000; box-shadow:0 8px 24px rgba(0,0,0,0.4); padding:4px 0;">
+<div id="fmContextMenu" class="lp-context-menu" style="display:none; position:fixed; background:var(--bg-secondary, #141824); border:1px solid rgba(255,255,255,0.16); border-radius:8px; min-width:190px; max-height:calc(100vh - 16px); overflow-y:auto; z-index:9000; box-shadow:0 12px 32px rgba(0,0,0,0.65); padding:6px 0;">
   <div class="fm-ctx-item" data-lp-click="FMPage.openSelected"><i class="bi bi-folder2-open"></i> Open</div>
   <div class="fm-ctx-item text-info" id="fmCtxPreviewArchive" data-lp-click="FMPage.previewArchiveSelected" style="display:none;"><i class="bi bi-eye"></i> Preview Archive</div>
   <div class="fm-ctx-item text-warning" id="fmCtxExtract" data-lp-click="FMPage.extractSelected" style="display:none;"><i class="bi bi-box-arrow-up-right"></i> Extract / Unzip</div>

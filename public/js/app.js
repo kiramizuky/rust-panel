@@ -704,7 +704,7 @@ const LP = {
    *   data-lp-on-click="${LP.registerInlineHandler('click', function (event) { LP.call('Module.method', '${LP.encJsArg(val1)}', '${LP.encJsArg(val2)}') })}"
    * The module method receives the decoded values directly — no changes needed to handlers.
    */
-  call(fnPath, ...args) {
+  _resolveFn(fnPath) {
     const resolvePath = (path) => {
       const parts = String(path || '').split('.');
       let owner = window;
@@ -752,7 +752,21 @@ const LP = {
       }
     }
 
-    if (typeof fn !== 'function') {
+    return typeof fn === 'function' ? fn : null;
+  },
+
+  callRaw(fnPath, ...args) {
+    const fn = this._resolveFn(fnPath);
+    if (!fn) {
+      console.warn(`LP.callRaw: ${fnPath} is not a function`);
+      return;
+    }
+    return fn(...args);
+  },
+
+  call(fnPath, ...args) {
+    const fn = this._resolveFn(fnPath);
+    if (!fn) {
       console.warn(`LP.call: ${fnPath} is not a function`);
       return;
     }
@@ -1399,11 +1413,11 @@ window.LP = LP;
   const dispatch = (el, attr, ev) => {
     const fn = el.getAttribute(attr);
     if (!fn) return;
-    if (el.hasAttribute('data-lp-pass-files')) return LP.call(fn, el.files);
-    if (el.hasAttribute('data-lp-pass-self')) return LP.call(fn, el);
-    if (el.hasAttribute('data-lp-pass-value')) return LP.call(fn, el.value);
+    if (el.hasAttribute('data-lp-pass-files')) return LP.callRaw(fn, el.files);
+    if (el.hasAttribute('data-lp-pass-self')) return LP.callRaw(fn, el);
+    if (el.hasAttribute('data-lp-pass-value')) return LP.callRaw(fn, el.value);
     if (el.hasAttribute('data-lp-arg')) return LP.call(fn, el.getAttribute('data-lp-arg'));
-    if (attr === 'data-lp-submit') return LP.call(fn, ev);
+    if (attr === 'data-lp-submit') return LP.callRaw(fn, ev);
     return LP.call(fn);
   };
   document.addEventListener('click', (e) => {

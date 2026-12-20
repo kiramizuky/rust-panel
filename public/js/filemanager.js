@@ -331,11 +331,25 @@ const FMPage = (() => {
     }
 
     const menu = document.getElementById('fmContextMenu');
-    menu.style.display = 'block';
-    menu.style.left = Math.min(e.pageX, window.innerWidth - 200) + 'px';
-    menu.style.top = Math.min(e.pageY, window.innerHeight - 200) + 'px';
+    if (!menu) return;
+    if (menu.parentElement !== document.body) {
+      document.body.appendChild(menu);
+    }
 
-    document.addEventListener('click', () => { menu.style.display = 'none'; }, { once: true });
+    menu.style.visibility = 'hidden';
+    menu.style.display = 'block';
+    const rect = menu.getBoundingClientRect();
+    const pad = 8;
+    const maxX = Math.max(pad, window.innerWidth - rect.width - pad);
+    const maxY = Math.max(pad, window.innerHeight - rect.height - pad);
+    const x = Math.max(pad, Math.min(e.clientX, maxX));
+    const y = Math.max(pad, Math.min(e.clientY, maxY));
+    menu.style.left = `${x}px`;
+    menu.style.top = `${y}px`;
+    menu.style.visibility = 'visible';
+
+    const closeMenu = () => { menu.style.display = 'none'; };
+    document.addEventListener('click', closeMenu, { once: true });
   }
 
   function selectItem(el, e = null) {
@@ -3615,6 +3629,18 @@ const FMPage = (() => {
         const params = new URLSearchParams(window.location.search);
         const p = e.state?.path || params.get('path') || '/';
         navigate(p, false);
+      });
+
+      // Close context menu on scroll or Escape
+      window.addEventListener('scroll', () => {
+        const menu = document.getElementById('fmContextMenu');
+        if (menu) menu.style.display = 'none';
+      }, true);
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          const menu = document.getElementById('fmContextMenu');
+          if (menu) menu.style.display = 'none';
+        }
       });
 
       navigate(targetPath, false);

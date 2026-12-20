@@ -158,13 +158,15 @@ const FirewallPage = {
   },
 
   filterRules(query) {
-    if (!query) return this.renderRules(this.allRules);
-    query = query.toLowerCase();
-    const filtered = LP.asArray(this.allRules).filter(r => 
-      String(r.to).toLowerCase().includes(query) ||
-      String(r.from).toLowerCase().includes(query) ||
-      String(r.action).toLowerCase().includes(query) ||
-      String(r.id).toLowerCase().includes(query)
+    const q = String(query ?? '').trim().toLowerCase();
+    if (!q) return this.renderRules(this.allRules);
+    const filtered = LP.asArray(this.allRules).filter(r =>
+      String(r.to ?? '').toLowerCase().includes(q) ||
+      String(r.from ?? '').toLowerCase().includes(q) ||
+      String(r.action ?? '').toLowerCase().includes(q) ||
+      String(r.direction ?? '').toLowerCase().includes(q) ||
+      `${r.action ?? ''} ${r.direction ?? ''}`.toLowerCase().includes(q) ||
+      String(r.id ?? '').toLowerCase().includes(q)
     );
     this.renderRules(filtered);
   }
