@@ -50,14 +50,94 @@
         <h5 class="settings-section-title">
           <i class="bi bi-file-earmark-text text-primary"></i> Version Changelog
         </h5>
-        <span class="lp-badge lp-badge-success" style="font-size: 10px;">v3.8.0 Active</span>
+        <span class="lp-badge lp-badge-success" style="font-size: 10px;">v4.6.0 Active</span>
       </div>
       <div class="settings-section-body" style="display: flex; flex-direction: column; gap: 20px;">
         
+        <!-- Release Version 4.6.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-primary);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v4.6.0 <span class="lp-badge lp-badge-success" style="font-size: 9px; padding: 2px 6px;">Latest Release</span></h6>
+            <span style="font-size: 11px; color: var(--text-muted);">December 21, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            GitOps &amp; Zero-Downtime Deployment UI, Multi-Profile Database Explorer, Expanded Docker App Store + Docker Hub Search, Cloudflare Tunnel Resilient Terminal, and Command Palette Pro.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>GitOps &amp; Zero-Downtime Deploy (<code>/deploy</code>):</strong> Added dedicated GitOps page in Web Servers Hub with HMAC-SHA256 webhook secret rotation, allowlisted build pipelines, health check probes, Nginx reload, release history with 1-click commit rollback, build log viewer, and AES-256-GCM <strong>Encrypted <code>.env</code> Vault</strong> (reveal/mask, import/export, diff preview, and <code>0600</code> file sync).</li>
+            <li><strong>Multi-Profile Database Explorer (<code>/database</code>):</strong> Added multi-profile credential storage (<code>db_cred_profiles_{engine}</code>) for PostgreSQL and MySQL/MariaDB with live <strong>Test Connection</strong> (latency &amp; version), profile switcher in tabs, show/hide password toggles (also on <code>/login</code>), encrypted credential env injection (<code>MYSQL_PWD</code>/<code>PGPASSWORD</code>) with local <code>unix_socket</code> / <code>runuser -u postgres</code> fallbacks, and SQLite file discovery.</li>
+            <li><strong>Docker App Store &amp; Hub Search (<code>/docker</code>):</strong> Expanded curated 1-Click App Store from 5 to <strong>31 apps</strong> across 6 categories and integrated live <strong>Docker Hub API v2 Search</strong> with 1-click custom image deployment.</li>
+            <li><strong>Cloudflare Tunnel Resilient Terminal (<code>/terminal</code>):</strong> Upgraded <code>socketioxide</code> keepalive (10s ping / 30s timeout), bypassed gzip buffering &amp; WAF rate-limit/PoW on <code>/socket.io/</code>, added per-session 128 KB PTY scrollback buffer for seamless <code>terminal:attach</code> session resume, and added automatic JWT refresh on reconnect.</li>
+            <li><strong>Command Palette Pro (<code>Ctrl+K</code>) &amp; Dashboard Pro (<code>/dashboard</code>):</strong> Added live entity search (Websites, Docker, Databases), all hub sub-routes, recent jumps, mobile trigger, Security Posture card, Quick Maintenance bar, and Recent Activity feed.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 4.4.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-info);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v4.4.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">December 20, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Integration Test Suite, Native Release Packaging (<code>.deb</code> / <code>.rpm</code> / <code>.tar.gz</code>), RAM &amp; System Cleaner, and Solid UI Polish.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>Quality &amp; Release Packaging:</strong> Added unit tests across <code>panelku-core</code>, <code>panelku-auth</code>, <code>panelku-ops</code>, <code>panelku-security</code>, and Axum HTTP integration tests (<code>auth_api.rs</code>), plus <code>packaging/build-packages.sh</code>, <code>install-agent.sh</code>, <code>install-cli.sh</code>, and automated GitHub Release workflow.</li>
+            <li><strong>RAM &amp; System Cleaner + Smart Process Killer (<code>/monitor</code>):</strong> Added safe cache/package/journal cleanup preview &amp; execution and classified process killer with confirmation details.</li>
+            <li><strong>UI &amp; Search Fixes:</strong> Fixed <code>LP.callRaw</code> for raw input values (fixing <code>/firewall</code> search), viewport-clamped non-transparent context menu in <code>/filemanager</code>, and opaque solid dropdown menus across all themes.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 4.3.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-warning);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v4.3.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">December 19, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Full Security Hardening (S0–S2), File Manager Pro (Paket 1–3), Plugin Reverse-Proxy &amp; Port Guard, and Modular Sidebar Hub Architecture.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>Full Security Hardening (S0–S2):</strong> Eliminated all subprocess <code>curl</code> calls in favor of native <code>reqwest</code> + <code>rustls-tls</code> (with SSRF private-IP blocking), hardened path canonicalization &amp; symlink checks, enforced strict CSP and RBAC across all routes, and added CI security gates.</li>
+            <li><strong>File Manager Pro (Paket 1–3):</strong> Added Recycle Bin, Global Content Search (grep), recursive <code>chmod</code>/<code>chown</code>, Custom Bookmarks, Config Auto-Backup, Disk Usage Analyzer, Folder Drag-and-Drop, Remote URL Fetch, Archive Preview, Temporary Share Links, Live Log Tail, Side-by-Side Diff, Git Status/Diff/Pull, and SHA-256 Checksum.</li>
+            <li><strong>Modular Sidebar &amp; Plugin Orchestration:</strong> Consolidated 35 sidebar entries into 21 structured menus across 5 groups with automatic Module Hub Switcher, plus container port conflict detection and 1-click Nginx/Caddy/DNS/SSL plugin publishing.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 4.2.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-danger);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v4.2.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">December 18, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Enterprise Cyber Defense Suite (V1–V6) &amp; Blue Team SecOps Platform (<code>/security-center</code>).
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>V1–V3 Core Defense:</strong> Adaptive Edge Gateway (sliding-window rate limits, Under-Attack PoW challenge, <code>nftables</code>/<code>firewalld</code> sync), Coraza/OWASP CRS WAF tuning, XDR Process/Network/Persistence telemetry, and real-time Anti-Ransomware canary &amp; entropy watch.</li>
+            <li><strong>V4–V6 SecOps &amp; Fleet:</strong> Session Anti-Hijacking &amp; Ephemeral SSH CA, SOAR Playbooks &amp; Case Management, Fleet Mesh Bans, SIEM/Sigma Rule Evaluation, YARA/ClamAV/Trivy orchestration, Forensic Incident Bundle export, and Hash-Chained immutable audit trail.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 4.0.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-success);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v4.0.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">December 16, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Complete Rust Architecture Migration (Axum + Tokio + SQLx + MiniJinja) with Multi-Distro Support.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>11-Crate Rust Workspace:</strong> Rebuilt backend in Rust (<code>panelku-core</code>, <code>panelku-auth</code>, <code>panelku-ops</code>, <code>panelku-infra</code>, <code>panelku-data</code>, <code>panelku-security</code>, <code>panelku-plugins</code>, <code>panelku-ui</code>, <code>panelku-server</code>, <code>panelku-cli</code>, <code>panelku-agent</code>) with AES-256-GCM <code>SecretVault</code> and SQLite WAL migrations.</li>
+            <li><strong>Multi-Distro Linux Abstraction (<code>distro.rs</code>):</strong> Unified package and service orchestration across Debian/Ubuntu (<code>apt</code>), RHEL/Rocky/Alma (<code>dnf</code>), Arch (<code>pacman</code>), and Alpine (<code>apk</code>), including Web Servers (Nginx, Caddy, Apache), Runtimes (Node.js/NVM, Python/Pyenv), and Databases (SQL, MongoDB, Redis).</li>
+          </ul>
+        </div>
+
         <!-- Release Version 3.8.0 -->
         <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-primary);">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
-            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v3.8.0 <span class="lp-badge lp-badge-success" style="font-size: 9px; padding: 2px 6px;">Latest Release</span></h6>
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v3.8.0</h6>
             <span style="font-size: 11px; color: var(--text-muted);">November 26, 2026</span>
           </div>
           <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">

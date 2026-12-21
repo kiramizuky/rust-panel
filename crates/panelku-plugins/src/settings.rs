@@ -93,20 +93,58 @@ pub async fn get_changelog(
 ) -> Result<impl IntoResponse, AppError> {
     Ok(ok(
         json!({
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": "4.6.0",
+            "packageVersion": env!("CARGO_PKG_VERSION"),
             "engine": "rust-axum",
             "entries": [
                 {
-                    "version": "4.0.0-alpha.1",
+                    "version": "4.6.0",
+                    "date": "2026-12-21",
+                    "title": "GitOps Deploy UI, Multi-Profile Database Explorer, Docker Hub Search & Resilient Terminal",
+                    "highlights": [
+                        "GitOps & Zero-Downtime Deploy (/deploy): HMAC-SHA256 webhook, release history, 1-click rollback, dan Encrypted .env Vault",
+                        "Multi-Profile Database Explorer (/database): multi-kredensial PostgreSQL & MySQL, live Test Connection, show/hide password (/database & /login)",
+                        "Docker App Store (/docker): diperluas menjadi 31 aplikasi kurasi + live Docker Hub API v2 Search & 1-click deploy",
+                        "Cloudflare Tunnel Resilient Terminal (/terminal): keepalive 10s/30s, bypass gzip & PoW pada /socket.io/, 128 KB PTY scrollback resume",
+                        "Command Palette Pro (Ctrl+K) & Dashboard Pro: live entity search, Security Posture card, Quick Actions, dan Recent Activity feed"
+                    ]
+                },
+                {
+                    "version": "4.4.0",
+                    "date": "2026-12-20",
+                    "title": "Test Suite, Packaging (.deb/.rpm), RAM Cleaner & Solid UI Polish",
+                    "highlights": [
+                        "Unit & Axum HTTP integration test suite serta packaging .tar.gz/.deb/.rpm + panelku-cli & panelku-agent",
+                        "RAM & System Cleaner + Smart Process Killer dengan penjelasan konfirmasi di /monitor",
+                        "Perbaikan pencarian /firewall (LP.callRaw), posisi & warna solid context menu /filemanager, serta dropdown menu solid"
+                    ]
+                },
+                {
+                    "version": "4.3.0",
+                    "date": "2026-12-19",
+                    "title": "Security Hardening (S0-S2), File Manager Pro & Modular Sidebar",
+                    "highlights": [
+                        "Hardening menyeluruh S0-S2: native reqwest+rustls tanpa subprocess curl, proteksi SSRF, path canonicalization, dan CI security gates",
+                        "File Manager Pro (Paket 1-3): Recycle Bin, Global Grep, Bookmarks, Disk Usage, Share Link, Live Log Tail, Diff, Git & SHA-256",
+                        "Konsolidasi 35 menu sidebar menjadi 21 menu dengan Module Hub Switcher serta perbaikan orkestrasi & reverse-proxy Plugins"
+                    ]
+                },
+                {
+                    "version": "4.2.0",
+                    "date": "2026-12-18",
+                    "title": "Cyber Defense Suite (V1-V6) & Security Center",
+                    "highlights": [
+                        "Adaptive Edge Gateway, Coraza/OWASP CRS WAF, XDR Telemetry, Anti-Ransomware, Session Anti-Hijacking & Ephemeral SSH CA",
+                        "SOAR Playbooks, Fleet Mesh Bans, SIEM/Sigma Rule Engine, Forensic Bundle Export, dan Hash-Chained Audit Trail"
+                    ]
+                },
+                {
+                    "version": "4.0.0",
+                    "date": "2026-12-16",
                     "title": "Migrasi Backend Rust (Axum + SQLx + Tokio)",
                     "highlights": [
-                        "Core security: AES-256-GCM SecretVault, ResourceLocks, ProcessRunner",
-                        "Auth & RBAC: JWT HS256, bcrypt, TOTP 2FA, Audit Logs, CSP Nonce",
-                        "Operations: FileManager, WebSocket PTY Terminal, sysinfo Monitor, Cron",
-                        "Infra: Docker, Websites/Nginx, Caddy, Apache, Node.js/Python, SSL, DNS",
-                        "Data: Streaming SQL Dump (anti-OOM/timeout), MongoDB, Redis, Backup S3/Rclone",
-                        "Security: Vulnerability Scanner, Baseline Hardening, FIM SHA-256, UFW/nftables, WAF, Cluster mTLS",
-                        "Plugins: Katalog & proses instalasi/update asinkron dengan popup progress"
+                        "Arsitektur 11-crate Rust dengan AES-256-GCM SecretVault, JWT HS256, TOTP 2FA, dan CSP Nonce",
+                        "Abstraksi multi-distro Linux (apt, dnf, pacman, apk) untuk Web Servers, Runtimes, Databases, Docker, dan Backup"
                     ]
                 }
             ]
