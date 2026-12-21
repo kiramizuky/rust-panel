@@ -713,7 +713,7 @@ pub async fn drop_database(
 
 pub async fn list_schemas(
     user: AuthUser,
-    State(_ctx): State<DataCtx>,
+    State(ctx): State<DataCtx>,
     Query(q): Query<DbEngineQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "read")?;
@@ -726,16 +726,11 @@ pub async fn list_schemas(
         .as_deref()
         .ok_or_else(|| AppError::BadRequest("Parameter database wajib diisi".into()))?;
     validate_identifier(db_name)?;
-    let out = run_safe_command(
-        "psql",
-        &[
-            "-U",
-            "postgres",
-            "-d",
-            db_name,
-            "-Atc",
-            "SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT LIKE 'pg_%' AND schema_name <> 'information_schema' ORDER BY schema_name;",
-        ],
+    let out = run_pg_cmd(
+        &ctx,
+        Some(db_name),
+        &["-At"],
+        "SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT LIKE 'pg_%' AND schema_name <> 'information_schema' ORDER BY schema_name;",
         10_000,
     )
     .await;
@@ -758,7 +753,7 @@ pub async fn list_schemas(
 
 pub async fn list_tables(
     user: AuthUser,
-    State(_ctx): State<DataCtx>,
+    State(ctx): State<DataCtx>,
     Query(q): Query<DbEngineQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "read")?;
@@ -778,7 +773,7 @@ pub async fn list_tables(
 
     let tables: Vec<String> = match engine {
         "mysql" => {
-            let out = run_safe_command("mysql", &["-N", db_name, "-e", "SHOW TABLES;"], 10_000).await;
+            let out = run_mysql_cmd(&ctx, Some(db_name), &["-N"], "SHOW TABLES;", 10_000).await;
             if !out.ok {
                 return Err(AppError::Internal(format!(
                     "Gagal mengambil daftar tabel: {}",
@@ -796,12 +791,7 @@ pub async fn list_tables(
                 "SELECT tablename FROM pg_tables WHERE schemaname = '{}' ORDER BY tablename;",
                 schema.replace('\'', "''")
             );
-            let out = run_safe_command(
-                "psql",
-                &["-U", "postgres", "-d", db_name, "-Atc", &query],
-                10_000,
-            )
-            .await;
+            let out = run_pg_cmd(&ctx, Some(db_name), &["-At"], &query, 10_000).await;
             if !out.ok {
                 return Err(AppError::Internal(format!(
                     "Gagal mengambil daftar tabel PostgreSQL: {}",
@@ -840,6 +830,7 @@ pub struct TableDataQuery {
 
 pub async fn table_data(
     user: AuthUser,
+    State(ctx): State<DataCtx>,
     Query(q): Query<TableDataQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "read")?;
@@ -879,8 +870,8 @@ pub async fn table_data(
             let c_sql = format!("SELECT COUNT(*) FROM {tbl};");
             let d_sql = format!("SELECT * FROM {tbl}{order_clause} LIMIT {limit} OFFSET {offset};");
             (
-                run_safe_command("mysql", &["-N", &q.database, "-e", &c_sql], 10_000).await,
-                run_safe_command("mysql", &["-B", &q.database, "-e", &d_sql], 10_000).await,
+                run_mysql_cmd(&ctx, Some(&q.database), &["-N"], &c_sql, 10_000).await,
+                run_mysql_cmd(&ctx, Some(&q.database), &["-B"], &d_sql, 10_000).await,
             )
         }
         "postgres" => {
@@ -888,10 +879,12 @@ pub async fn table_data(
             let c_sql = format!("SELECT COUNT(*) FROM {tbl};");
             let d_sql = format!("SELECT * FROM {tbl}{order_clause} LIMIT {limit} OFFSET {offset};");
             (
-                run_safe_command("psql", &["-U", "postgres", "-d", &q.database, "-Atc", &c_sql], 10_000).await,
-                run_safe_command(
-                    "psql",
-                    &["-U", "postgres", "-d", &q.database, "-A", "-F", "\t", "-P", "footer=off", "-c", &d_sql],
+                run_pg_cmd(&ctx, Some(&q.database), &["-At"], &c_sql, 10_000).await,
+                run_pg_cmd(
+                    &ctx,
+                    Some(&q.database),
+                    &["-A", "-F", "\t", "-P", "footer=off"],
+                    &d_sql,
                     10_000,
                 )
                 .await,
@@ -926,11 +919,13 @@ pub async fn execute_query(
     }
 
     let out = match engine {
-        "mysql" => run_safe_command("mysql", &["-B", &body.database, "-e", sql], 15_000).await,
+        "mysql" => run_mysql_cmd(&ctx, Some(&body.database), &["-B"], sql, 15_000).await,
         "postgres" => {
-            run_safe_command(
-                "psql",
-                &["-U", "postgres", "-d", &body.database, "-A", "-F", "\t", "-P", "footer=off", "-c", sql],
+            run_pg_cmd(
+                &ctx,
+                Some(&body.database),
+                &["-A", "-F", "\t", "-P", "footer=off"],
+                sql,
                 15_000,
             )
             .await
@@ -1004,7 +999,7 @@ pub async fn execute_query(
 /// tanpa buffering di RAM agar database berukuran besar tidak timeout / OOM.
 pub async fn dump_database(
     user: AuthUser,
-    State(_ctx): State<DataCtx>,
+    State(ctx): State<DataCtx>,
     Query(q): Query<DbEngineQuery>,
 ) -> Result<Response, AppError> {
     user.require_permission("database", "read")?;
@@ -1017,7 +1012,21 @@ pub async fn dump_database(
 
     let mut cmd = match engine {
         "mysql" => {
+            let cred = load_db_cred(&ctx, "mysql").await;
             let mut c = Command::new("mysqldump");
+            if !cred.password.is_empty() || !is_local_host(&cred.host) {
+                let host_target = if cred.host.eq_ignore_ascii_case("localhost") {
+                    "127.0.0.1"
+                } else {
+                    cred.host.as_str()
+                };
+                c.args(["-h", host_target, "-P", &cred.port.to_string(), "-u", &cred.username]);
+                if !cred.password.is_empty() {
+                    c.env("MYSQL_PWD", &cred.password);
+                }
+            } else {
+                c.args(["-u", &cred.username]);
+            }
             c.args([
                 "--single-transaction",
                 "--quick",
@@ -1028,9 +1037,42 @@ pub async fn dump_database(
             c
         }
         "postgres" => {
-            let mut c = Command::new("pg_dump");
-            c.args(["-U", "postgres", "--no-owner", "--no-acl", db_name]);
-            c
+            let cred = load_db_cred(&ctx, "postgres").await;
+            if !cred.password.is_empty() || !is_local_host(&cred.host) {
+                let host_target = if cred.host.eq_ignore_ascii_case("localhost") {
+                    "127.0.0.1"
+                } else {
+                    cred.host.as_str()
+                };
+                let mut c = Command::new("pg_dump");
+                c.args([
+                    "-h",
+                    host_target,
+                    "-p",
+                    &cred.port.to_string(),
+                    "-U",
+                    &cred.username,
+                    "--no-owner",
+                    "--no-acl",
+                    db_name,
+                ]);
+                if !cred.password.is_empty() {
+                    c.env("PGPASSWORD", &cred.password);
+                }
+                c
+            } else {
+                let mut c = Command::new("runuser");
+                c.args([
+                    "-u",
+                    "postgres",
+                    "--",
+                    "pg_dump",
+                    "--no-owner",
+                    "--no-acl",
+                    db_name,
+                ]);
+                c
+            }
         }
         _ => {
             return Err(AppError::BadRequest(
@@ -1276,6 +1318,7 @@ pub struct TableInfoQuery {
 
 pub async fn table_info(
     user: AuthUser,
+    State(ctx): State<DataCtx>,
     Query(q): Query<TableInfoQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "read")?;
@@ -1292,12 +1335,8 @@ pub async fn table_info(
 
     let (columns, row_count, create_table, raw_out) = match engine {
         "mysql" => {
-            let desc = run_safe_command(
-                "mysql",
-                &["-B", &q.database, "-e", &format!("DESCRIBE {};", mysql_ident(&q.table))],
-                5000,
-            )
-            .await;
+            let desc_sql = format!("DESCRIBE {};", mysql_ident(&q.table));
+            let desc = run_mysql_cmd(&ctx, Some(&q.database), &["-B"], &desc_sql, 5000).await;
             let (_, rows) = parse_tsv_rows(&desc.stdout);
             let cols: Vec<Value> = rows
                 .into_iter()
@@ -1312,18 +1351,10 @@ pub async fn table_info(
                     })
                 })
                 .collect();
-            let cnt = run_safe_command(
-                "mysql",
-                &["-N", &q.database, "-e", &format!("SELECT COUNT(*) FROM {};", mysql_ident(&q.table))],
-                5000,
-            )
-            .await;
-            let ct = run_safe_command(
-                "mysql",
-                &["-N", &q.database, "-e", &format!("SHOW CREATE TABLE {};", mysql_ident(&q.table))],
-                5000,
-            )
-            .await;
+            let cnt_sql = format!("SELECT COUNT(*) FROM {};", mysql_ident(&q.table));
+            let cnt = run_mysql_cmd(&ctx, Some(&q.database), &["-N"], &cnt_sql, 5000).await;
+            let ct_sql_q = format!("SHOW CREATE TABLE {};", mysql_ident(&q.table));
+            let ct = run_mysql_cmd(&ctx, Some(&q.database), &["-N"], &ct_sql_q, 5000).await;
             let ct_sql = ct.stdout.splitn(2, '\t').nth(1).unwrap_or("").trim().to_string();
             (cols, cnt.stdout.trim().parse::<u64>().unwrap_or(0), ct_sql, desc.stdout)
         }
@@ -1333,26 +1364,17 @@ pub async fn table_info(
                 schema.replace('\'', "''"),
                 q.table.replace('\'', "''"),
             );
-            let desc = run_safe_command(
-                "psql",
-                &["-U", "postgres", "-d", &q.database, "-A", "-F", "\t", "-P", "footer=off", "-c", &sql],
+            let desc = run_pg_cmd(
+                &ctx,
+                Some(&q.database),
+                &["-A", "-F", "\t", "-P", "footer=off"],
+                &sql,
                 5000,
             )
             .await;
             let (_, cols) = parse_tsv_rows(&desc.stdout);
-            let cnt = run_safe_command(
-                "psql",
-                &[
-                    "-U",
-                    "postgres",
-                    "-d",
-                    &q.database,
-                    "-Atc",
-                    &format!("SELECT COUNT(*) FROM {}.{};", pg_ident(schema), pg_ident(&q.table)),
-                ],
-                5000,
-            )
-            .await;
+            let cnt_sql = format!("SELECT COUNT(*) FROM {}.{};", pg_ident(schema), pg_ident(&q.table));
+            let cnt = run_pg_cmd(&ctx, Some(&q.database), &["-At"], &cnt_sql, 5000).await;
             (cols, cnt.stdout.trim().parse::<u64>().unwrap_or(0), String::new(), desc.stdout)
         }
         _ => return Err(AppError::BadRequest("Engine tidak didukung".into())),
@@ -1675,10 +1697,8 @@ pub async fn restore_database_file(
     }
 
     let (ok_flag, err_msg) = match engine {
-        "mysql" => run_sql_stdin("mysql", &[&db_name], &sql_bytes).await?,
-        "postgres" => {
-            run_sql_stdin("psql", &["-U", "postgres", "-d", &db_name], &sql_bytes).await?
-        }
+        "mysql" => run_mysql_stdin(&ctx, &db_name, &sql_bytes).await?,
+        "postgres" => run_pg_stdin(&ctx, &db_name, &[], &sql_bytes).await?,
         _ => unreachable!(),
     };
     if !ok_flag {
@@ -2044,8 +2064,8 @@ pub async fn run_migration(
     }
 
     let (ok_flag, err_msg) = match engine {
-        "mysql" => run_sql_stdin("mysql", &[db], sql.as_bytes()).await?,
-        "postgres" => run_sql_stdin("psql", &["-U", "postgres", "-d", db], sql.as_bytes()).await?,
+        "mysql" => run_mysql_stdin(&ctx, db, sql.as_bytes()).await?,
+        "postgres" => run_pg_stdin(&ctx, db, &[], sql.as_bytes()).await?,
         _ => return Err(AppError::BadRequest("Migrasi hanya mendukung MySQL dan PostgreSQL".into())),
     };
     if !ok_flag {
@@ -2133,10 +2153,8 @@ pub async fn rollback_migration(
     }
 
     let (ok_flag, err_msg) = match engine {
-        "mysql" => run_sql_stdin("mysql", &[db], down_sql.as_bytes()).await?,
-        "postgres" => {
-            run_sql_stdin("psql", &["-U", "postgres", "-d", db], down_sql.as_bytes()).await?
-        }
+        "mysql" => run_mysql_stdin(&ctx, db, down_sql.as_bytes()).await?,
+        "postgres" => run_pg_stdin(&ctx, db, &[], down_sql.as_bytes()).await?,
         _ => return Err(AppError::BadRequest("Rollback hanya mendukung MySQL dan PostgreSQL".into())),
     };
     if !ok_flag {
@@ -2161,15 +2179,25 @@ pub async fn rollback_migration(
     Ok(ok(json!({ "rolledBack": true, "migration": list[idx] }), "Rollback migrasi berhasil"))
 }
 
-async fn run_sql_stdin(program: &str, args: &[&str], sql: &[u8]) -> Result<(bool, String), AppError> {
+async fn run_sql_stdin_env(
+    program: &str,
+    args: &[String],
+    envs: &[(&str, &str)],
+    sql: &[u8],
+) -> Result<(bool, String), AppError> {
     use std::process::Stdio;
     use tokio::io::AsyncWriteExt;
 
-    let mut child = tokio::process::Command::new(program)
-        .args(args)
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+
+    let mut child = cmd
         .spawn()
         .map_err(|e| AppError::Internal(format!("Failed to spawn {program}: {e}")))?;
 
@@ -2194,8 +2222,118 @@ async fn run_sql_stdin(program: &str, args: &[&str], sql: &[u8]) -> Result<(bool
     ))
 }
 
+async fn run_mysql_stdin(ctx: &DataCtx, db: &str, sql: &[u8]) -> Result<(bool, String), AppError> {
+    let cred = load_db_cred(ctx, "mysql").await;
+    let host_target = if cred.host.eq_ignore_ascii_case("localhost") {
+        "127.0.0.1".to_string()
+    } else {
+        cred.host.clone()
+    };
+    let tcp_args = vec![
+        "-h".to_string(),
+        host_target,
+        "-P".to_string(),
+        cred.port.to_string(),
+        "-u".to_string(),
+        cred.username.clone(),
+        db.to_string(),
+    ];
+    let envs: Vec<(&str, &str)> = if cred.password.is_empty() {
+        Vec::new()
+    } else {
+        vec![("MYSQL_PWD", cred.password.as_str())]
+    };
+    let res = run_sql_stdin_env("mysql", &tcp_args, &envs, sql).await;
+    if matches!(&res, Ok((true, _))) || !is_local_host(&cred.host) {
+        return res;
+    }
+
+    let sock_args = vec!["-u".to_string(), "root".to_string(), db.to_string()];
+    let sock_res = run_sql_stdin_env("mysql", &sock_args, &[], sql).await;
+    if matches!(&sock_res, Ok((true, _))) {
+        return sock_res;
+    }
+    res
+}
+
+async fn run_pg_stdin(
+    ctx: &DataCtx,
+    db: &str,
+    extra_args: &[&str],
+    sql: &[u8],
+) -> Result<(bool, String), AppError> {
+    let cred = load_db_cred(ctx, "postgres").await;
+    let is_local = is_local_host(&cred.host);
+    let host_target = if cred.host.eq_ignore_ascii_case("localhost") {
+        "127.0.0.1".to_string()
+    } else {
+        cred.host.clone()
+    };
+
+    let mut last_res = None;
+    if !cred.password.is_empty() || !is_local {
+        let mut args = vec![
+            "-h".to_string(),
+            host_target,
+            "-p".to_string(),
+            cred.port.to_string(),
+            "-U".to_string(),
+            cred.username.clone(),
+        ];
+        for ea in extra_args {
+            args.push((*ea).to_string());
+        }
+        args.push("-d".to_string());
+        args.push(db.to_string());
+        let envs: Vec<(&str, &str)> = if cred.password.is_empty() {
+            Vec::new()
+        } else {
+            vec![("PGPASSWORD", cred.password.as_str())]
+        };
+        let res = run_sql_stdin_env("psql", &args, &envs, sql).await;
+        if matches!(&res, Ok((true, _))) || !is_local {
+            return res;
+        }
+        last_res = Some(res);
+    }
+
+    if is_local {
+        let mut peer_args = vec![
+            "-u".to_string(),
+            "postgres".to_string(),
+            "--".to_string(),
+            "psql".to_string(),
+        ];
+        for ea in extra_args {
+            peer_args.push((*ea).to_string());
+        }
+        peer_args.push("-d".to_string());
+        peer_args.push(db.to_string());
+        let peer_res = run_sql_stdin_env("runuser", &peer_args, &[], sql).await;
+        if matches!(&peer_res, Ok((true, _))) {
+            return peer_res;
+        }
+        if last_res.is_none() {
+            last_res = Some(peer_res);
+        }
+    }
+
+    let mut direct_args = vec!["-U".to_string(), "postgres".to_string()];
+    for ea in extra_args {
+        direct_args.push((*ea).to_string());
+    }
+    direct_args.push("-d".to_string());
+    direct_args.push(db.to_string());
+    let direct_res = run_sql_stdin_env("psql", &direct_args, &[], sql).await;
+    if matches!(&direct_res, Ok((true, _))) {
+        return direct_res;
+    }
+    last_res.unwrap_or(direct_res)
+}
+
 pub async fn import_sql(
     user: AuthUser,
+    State(ctx): State<DataCtx>,
     Json(body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "manage")?;
@@ -2207,8 +2345,8 @@ pub async fn import_sql(
         return Err(AppError::BadRequest("SQL content is empty".into()));
     }
     let (ok_flag, err_msg) = match engine {
-        "mysql" => run_sql_stdin("mysql", &[db], sql.as_bytes()).await?,
-        "postgres" => run_sql_stdin("psql", &["-U", "postgres", "-v", "ON_ERROR_STOP=1", "-d", db], sql.as_bytes()).await?,
+        "mysql" => run_mysql_stdin(&ctx, db, sql.as_bytes()).await?,
+        "postgres" => run_pg_stdin(&ctx, db, &["-v", "ON_ERROR_STOP=1"], sql.as_bytes()).await?,
         _ => return Err(AppError::BadRequest("Unsupported engine for SQL import".into())),
     };
     if !ok_flag {
@@ -2219,6 +2357,7 @@ pub async fn import_sql(
 
 pub async fn import_csv(
     user: AuthUser,
+    State(ctx): State<DataCtx>,
     Json(body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "manage")?;
@@ -2279,8 +2418,8 @@ pub async fn import_csv(
         return Err(AppError::BadRequest("No valid CSV rows to import".into()));
     }
     let (ok_flag, err_msg) = match engine {
-        "mysql" => run_sql_stdin("mysql", &[db], stmts.as_bytes()).await?,
-        "postgres" => run_sql_stdin("psql", &["-U", "postgres", "-v", "ON_ERROR_STOP=1", "-d", db], stmts.as_bytes()).await?,
+        "mysql" => run_mysql_stdin(&ctx, db, stmts.as_bytes()).await?,
+        "postgres" => run_pg_stdin(&ctx, db, &["-v", "ON_ERROR_STOP=1"], stmts.as_bytes()).await?,
         _ => return Err(AppError::BadRequest("Unsupported engine".into())),
     };
     if !ok_flag {
@@ -2291,6 +2430,7 @@ pub async fn import_csv(
 
 pub async fn export_table(
     user: AuthUser,
+    State(ctx): State<DataCtx>,
     Json(body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "read")?;
@@ -2310,13 +2450,15 @@ pub async fn export_table(
     let out = match engine {
         "mysql" => {
             let sql = format!("SELECT * FROM {} LIMIT 5000;", mysql_ident(table));
-            run_safe_command("mysql", &["-B", db, "-e", &sql], 15_000).await
+            run_mysql_cmd(&ctx, Some(db), &["-B"], &sql, 15_000).await
         }
         "postgres" => {
             let sql = format!("SELECT * FROM {}.{} LIMIT 5000;", pg_ident(schema), pg_ident(table));
-            run_safe_command(
-                "psql",
-                &["-U", "postgres", "-d", db, "-A", "-F", "\t", "-P", "footer=off", "-c", &sql],
+            run_pg_cmd(
+                &ctx,
+                Some(db),
+                &["-A", "-F", "\t", "-P", "footer=off"],
+                &sql,
                 15_000,
             )
             .await
@@ -2383,6 +2525,7 @@ pub async fn export_table(
 
 pub async fn explain_query(
     user: AuthUser,
+    State(ctx): State<DataCtx>,
     Json(body): Json<QueryBody>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "read")?;
@@ -2408,11 +2551,13 @@ pub async fn explain_query(
     }
     let sql = format!("EXPLAIN {stripped}");
     let out = match engine {
-        "mysql" => run_safe_command("mysql", &["-B", &body.database, "-e", &sql], 10_000).await,
+        "mysql" => run_mysql_cmd(&ctx, Some(&body.database), &["-B"], &sql, 10_000).await,
         "postgres" => {
-            run_safe_command(
-                "psql",
-                &["-U", "postgres", "-d", &body.database, "-A", "-F", "\t", "-P", "footer=off", "-c", &sql],
+            run_pg_cmd(
+                &ctx,
+                Some(&body.database),
+                &["-A", "-F", "\t", "-P", "footer=off"],
+                &sql,
                 10_000,
             )
             .await
@@ -2426,10 +2571,15 @@ pub async fn explain_query(
     ))
 }
 
-async fn exec_row_sql(engine: &str, db: &str, sql: &str) -> Result<impl IntoResponse, AppError> {
+async fn exec_row_sql(
+    ctx: &DataCtx,
+    engine: &str,
+    db: &str,
+    sql: &str,
+) -> Result<impl IntoResponse, AppError> {
     let out = match engine {
-        "mysql" => run_safe_command("mysql", &[db, "-e", sql], 10_000).await,
-        "postgres" => run_safe_command("psql", &["-U", "postgres", "-d", db, "-c", sql], 10_000).await,
+        "mysql" => run_mysql_cmd(ctx, Some(db), &[], sql, 10_000).await,
+        "postgres" => run_pg_cmd(ctx, Some(db), &[], sql, 10_000).await,
         _ => return Err(AppError::BadRequest("Unsupported engine".into())),
     };
     if !out.ok {
@@ -2440,6 +2590,7 @@ async fn exec_row_sql(engine: &str, db: &str, sql: &str) -> Result<impl IntoResp
 
 pub async fn insert_row(
     user: AuthUser,
+    State(ctx): State<DataCtx>,
     Json(body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "manage")?;
@@ -2470,11 +2621,12 @@ pub async fn insert_row(
         mysql_ident(table)
     };
     let sql = format!("INSERT INTO {tbl} ({}) VALUES ({});", cols.join(", "), vals.join(", "));
-    exec_row_sql(engine, db, &sql).await
+    exec_row_sql(&ctx, engine, db, &sql).await
 }
 
 pub async fn update_row(
     user: AuthUser,
+    State(ctx): State<DataCtx>,
     Json(body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "manage")?;
@@ -2507,11 +2659,12 @@ pub async fn update_row(
     let pk_q = if engine == "postgres" { pg_ident(pk_col) } else { mysql_ident(pk_col) };
     let pk_val = sql_quote_val(&body["pkValue"]);
     let sql = format!("UPDATE {tbl} SET {} WHERE {pk_q} = {pk_val};", assigns.join(", "));
-    exec_row_sql(engine, db, &sql).await
+    exec_row_sql(&ctx, engine, db, &sql).await
 }
 
 pub async fn delete_row(
     user: AuthUser,
+    State(ctx): State<DataCtx>,
     Json(body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "manage")?;
@@ -2532,11 +2685,12 @@ pub async fn delete_row(
     let pk_q = if engine == "postgres" { pg_ident(pk_col) } else { mysql_ident(pk_col) };
     let pk_val = sql_quote_val(&body["pkValue"]);
     let sql = format!("DELETE FROM {tbl} WHERE {pk_q} = {pk_val};");
-    exec_row_sql(engine, db, &sql).await
+    exec_row_sql(&ctx, engine, db, &sql).await
 }
 
 pub async fn mutate_row(
     user: AuthUser,
+    State(ctx): State<DataCtx>,
     Json(body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "manage")?;
@@ -2547,5 +2701,5 @@ pub async fn mutate_row(
     if sql.trim().is_empty() {
         return Err(AppError::BadRequest("SQL statement required".into()));
     }
-    exec_row_sql(engine, db, sql).await
+    exec_row_sql(&ctx, engine, db, sql).await
 }
