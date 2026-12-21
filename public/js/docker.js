@@ -1450,6 +1450,129 @@ services:
     renderAppStoreGrid(filtered);
   }
 
+  function formatPulls(n) {
+    const num = Number(n || 0);
+    if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(1)}B`;
+    if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
+    if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
+    return String(num);
+  }
+
+  function clearDockerHubResults() {
+    const sec = document.getElementById('dockerHubResultsSection');
+    const grid = document.getElementById('dockerHubResultsGrid');
+    if (sec) sec.classList.add('d-none');
+    if (grid) grid.innerHTML = '';
+  }
+
+  async function searchDockerHub() {
+    const input = document.getElementById('appStoreSearch');
+    const term = String(input?.value || '').trim();
+    if (!term) {
+      LP.toast('Enter a search term to search Docker Hub', 'warning');
+      input?.focus();
+      return;
+    }
+
+    const sec = document.getElementById('dockerHubResultsSection');
+    const grid = document.getElementById('dockerHubResultsGrid');
+    const badge = document.getElementById('dockerHubSourceBadge');
+    const btn = document.getElementById('btnSearchDockerHub');
+    if (!sec || !grid) return;
+
+    sec.classList.remove('d-none');
+    grid.innerHTML = '<div class="col-12 text-center p-3 text-muted"><i class="spinner-border spinner-border-sm me-2"></i>Searching Docker Hub...</div>';
+    if (btn) btn.disabled = true;
+
+    try {
+      const res = await LP.get(`/docker/images/search?q=${encodeURIComponent(term)}`);
+      const results = LP.asArray(res?.data?.results || res?.data);
+      if (badge) {
+        badge.textContent = res?.data?.source === 'docker_cli' ? 'Docker CLI Fallback' : 'Docker Hub API';
+      }
+      if (!results.length) {
+        grid.innerHTML = '<div class="col-12 text-center p-3 text-muted">No images found on Docker Hub for that query.</div>';
+        return;
+      }
+
+      grid.innerHTML = results.map(img => {
+        const name = img.name || img.Name || '';
+        const imageRef = img.image || (name.includes(':') ? name : `${name}:latest`);
+        const desc = img.description || img.Description || 'No description provided.';
+        const stars = Number(img.star_count ?? img.StarCount ?? 0);
+        const pulls = Number(img.pull_count ?? 0);
+        const isOfficial = !!(img.is_official || img.IsOfficial === '[OK]');
+        return `
+          <div class="col-12 col-md-6 col-xl-4">
+            <div class="lp-glass-card h-100 p-3 d-flex flex-column justify-content-between" style="border-radius:14px;">
+              <div>
+                <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                  <div class="font-mono fw-semibold text-truncate" style="font-size:13px;" title="${LP.escHtml(name)}">${LP.escHtml(name)}</div>
+                  ${isOfficial ? '<span class="lp-badge lp-badge-success" style="font-size:10px;white-space:nowrap;">Official</span>' : '<span class="lp-badge lp-badge-secondary" style="font-size:10px;white-space:nowrap;">Community</span>'}
+                </div>
+                <p class="text-muted mb-2" style="font-size:12px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;">${LP.escHtml(desc)}</p>
+              </div>
+              <div class="d-flex justify-content-between align-items-center pt-2" style="border-top:1px solid rgba(255,255,255,0.06);">
+                <div class="text-muted" style="font-size:11px;">
+                  <i class="bi bi-star-fill text-warning me-1"></i>${stars}
+                  ${pulls > 0 ? `<span class="ms-2"><i class="bi bi-download me-1"></i>${formatPulls(pulls)}</span>` : ''}
+                </div>
+                <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-on-click="${LP.registerInlineHandler('click', function () { DockerPage.showDockerHubInstallModal(imageRef, desc); })}">
+                  <i class="bi bi-rocket-takeoff me-1"></i> Deploy
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    } catch (err) {
+      grid.innerHTML = `<div class="col-12 text-center p-3 text-danger">Docker Hub search failed: ${LP.escHtml(err?.message || err)}</div>`;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function showDockerHubInstallModal(imageRef, description) {
+    const cleanName = String(imageRef || '').split('/').pop().split(':')[0] || 'custom-app';
+    activeTemplate = {
+      id: 'dockerhub',
+      name: imageRef,
+      category: 'Docker Hub',
+      description: description || 'Custom image deployed directly from Docker Hub.',
+      customImage: imageRef,
+      icon: 'bi-box-seam',
+      color: '#38bdf8',
+      fields: [
+        { key: 'port', label: 'Host Port', type: 'number', default: '8080' },
+        { key: 'containerPort', label: 'Container Port', type: 'number', default: '80' },
+      ],
+    };
+
+    document.getElementById('appModalTitle').textContent = `Deploy ${imageRef}`;
+    document.getElementById('appModalCategory').textContent = 'Docker Hub';
+    document.getElementById('appModalDesc').textContent = activeTemplate.description;
+    document.getElementById('appProjectName').value = `${cleanName}-app`;
+
+    const iconEl = document.getElementById('appModalIcon');
+    iconEl.innerHTML = '<i class="bi bi-box-seam"></i>';
+    iconEl.style.color = '#38bdf8';
+    iconEl.style.background = 'rgba(255,255,255,0.06)';
+
+    const fieldsContainer = document.getElementById('appDynamicFields');
+    fieldsContainer.innerHTML = activeTemplate.fields.map(f => `
+      <div class="lp-form-group mb-0">
+        <label class="lp-label" style="font-size:11px; font-weight:600; color:var(--text-muted);">${LP.escHtml(f.label)}</label>
+        <input type="${f.type === 'number' ? 'number' : 'text'}"
+               id="app_field_${f.key}"
+               class="lp-input font-mono"
+               value="${LP.escHtml(String(f.default))}"
+               style="font-size:12px;" required>
+      </div>
+    `).join('');
+
+    new bootstrap.Modal(document.getElementById('appInstallModal')).show();
+  }
+
   function showAppInstallModal(templateId) {
     const template = appStoreCatalog.find(t => t.id === templateId);
     if (!template) return;
@@ -1499,6 +1622,7 @@ services:
       const res = await LP.post('/docker/appstore/install', {
         templateId: activeTemplate.id,
         projectName,
+        customImage: activeTemplate.customImage || undefined,
         customValues,
       });
 
@@ -1596,6 +1720,9 @@ services:
     loadAppStore,
     filterAppStore,
     searchAppStore,
+    searchDockerHub,
+    clearDockerHubResults,
+    showDockerHubInstallModal,
     showAppInstallModal,
     submitAppInstall,
     showResourceModal,

@@ -183,34 +183,388 @@ pub async fn get_status(
     ))
 }
 
+#[derive(Debug, Clone)]
+struct DbCred {
+    host: String,
+    port: u16,
+    username: String,
+    password: String,
+}
+
+async fn load_db_cred(ctx: &DataCtx, engine: &str) -> DbCred {
+    let default_port: u16 = if engine == "postgres" { 5432 } else { 3306 };
+    let default_user = if engine == "postgres" { "postgres" } else { "root" };
+    let env_host = if engine == "postgres" {
+        std::env::var("DB_PG_HOST").ok()
+    } else {
+        std::env::var("DB_MYSQL_HOST").ok()
+    };
+    let env_port = if engine == "postgres" {
+        std::env::var("DB_PG_PORT").ok().and_then(|s| s.parse::<u16>().ok())
+    } else {
+        std::env::var("DB_MYSQL_PORT").ok().and_then(|s| s.parse::<u16>().ok())
+    };
+    let env_user = if engine == "postgres" {
+        std::env::var("DB_PG_USER").ok()
+    } else {
+        std::env::var("DB_MYSQL_USER").ok()
+    };
+    let env_pass = if engine == "postgres" {
+        std::env::var("DB_PG_PASSWORD").ok()
+    } else {
+        std::env::var("DB_MYSQL_PASSWORD").ok()
+    };
+
+    let key = format!("db_cred_{engine}");
+    let row: Option<(Option<String>,)> = sqlx::query_as("SELECT value FROM settings WHERE key = ?1")
+        .bind(&key)
+        .fetch_optional(&ctx.db)
+        .await
+        .ok()
+        .flatten();
+
+    if let Some(meta) = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+    {
+        let host = meta
+            .get("host")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .or(env_host)
+            .unwrap_or_else(|| "127.0.0.1".into());
+        let port = meta
+            .get("port")
+            .and_then(|v| {
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+            })
+            .map(|n| n.clamp(1, 65535) as u16)
+            .or(env_port)
+            .unwrap_or(default_port);
+        let username = meta
+            .get("username")
+            .or_else(|| meta.get("user"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .or(env_user)
+            .unwrap_or_else(|| default_user.into());
+        let password = meta
+            .get("encryptedPassword")
+            .and_then(|v| v.as_str())
+            .and_then(|enc| ctx.vault.decrypt(enc).ok())
+            .or_else(|| {
+                meta.get("password")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            })
+            .or(env_pass)
+            .unwrap_or_default();
+        return DbCred {
+            host,
+            port,
+            username,
+            password,
+        };
+    }
+
+    DbCred {
+        host: env_host.unwrap_or_else(|| "127.0.0.1".into()),
+        port: env_port.unwrap_or(default_port),
+        username: env_user.unwrap_or_else(|| default_user.into()),
+        password: env_pass.unwrap_or_default(),
+    }
+}
+
+async fn run_cli_with_env(
+    program: &str,
+    args: &[String],
+    envs: &[(&str, &str)],
+    timeout_ms: u64,
+) -> panelku_core::guard::CommandOutput {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), cmd.output()).await {
+        Ok(Ok(out)) => panelku_core::guard::CommandOutput {
+            ok: out.status.success(),
+            stdout: String::from_utf8_lossy(&out.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+            exit_code: out.status.code().unwrap_or(if out.status.success() { 0 } else { 1 }),
+        },
+        Ok(Err(e)) => panelku_core::guard::CommandOutput {
+            ok: false,
+            stdout: String::new(),
+            stderr: e.to_string(),
+            exit_code: 1,
+        },
+        Err(_) => panelku_core::guard::CommandOutput {
+            ok: false,
+            stdout: String::new(),
+            stderr: format!("Command {program} timed out after {timeout_ms}ms"),
+            exit_code: 124,
+        },
+    }
+}
+
+fn is_local_host(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    h.is_empty() || h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+async fn run_mysql_cmd(
+    ctx: &DataCtx,
+    db: Option<&str>,
+    extra_args: &[&str],
+    sql: &str,
+    timeout_ms: u64,
+) -> panelku_core::guard::CommandOutput {
+    let cred = load_db_cred(ctx, "mysql").await;
+    let host_target = if cred.host.eq_ignore_ascii_case("localhost") {
+        "127.0.0.1".to_string()
+    } else {
+        cred.host.clone()
+    };
+
+    let mut args = vec![
+        "-h".to_string(),
+        host_target,
+        "-P".to_string(),
+        cred.port.to_string(),
+        "-u".to_string(),
+        cred.username.clone(),
+    ];
+    for a in extra_args {
+        args.push((*a).to_string());
+    }
+    if let Some(d) = db {
+        args.push(d.to_string());
+    }
+    args.push("-e".to_string());
+    args.push(sql.to_string());
+
+    let envs: Vec<(&str, &str)> = if cred.password.is_empty() {
+        Vec::new()
+    } else {
+        vec![("MYSQL_PWD", cred.password.as_str())]
+    };
+    let out = run_cli_with_env("mysql", &args, &envs, timeout_ms).await;
+    if out.ok || !is_local_host(&cred.host) {
+        return out;
+    }
+
+    // Fallback for local unix_socket auth (Debian/Ubuntu/Rocky MariaDB default)
+    let mut sock_args = vec!["-u".to_string(), "root".to_string()];
+    for a in extra_args {
+        sock_args.push((*a).to_string());
+    }
+    if let Some(d) = db {
+        sock_args.push(d.to_string());
+    }
+    sock_args.push("-e".to_string());
+    sock_args.push(sql.to_string());
+    let sock_out = run_cli_with_env("mysql", &sock_args, &[], timeout_ms).await;
+    if sock_out.ok {
+        return sock_out;
+    }
+
+    // Final bare fallback (uses ~/.my.cnf if present)
+    let mut bare_args: Vec<String> = extra_args.iter().map(|s| (*s).to_string()).collect();
+    if let Some(d) = db {
+        bare_args.push(d.to_string());
+    }
+    bare_args.push("-e".to_string());
+    bare_args.push(sql.to_string());
+    let bare_out = run_cli_with_env("mysql", &bare_args, &[], timeout_ms).await;
+    if bare_out.ok {
+        bare_out
+    } else {
+        out
+    }
+}
+
+async fn run_pg_cmd(
+    ctx: &DataCtx,
+    db: Option<&str>,
+    extra_args: &[&str],
+    sql: &str,
+    timeout_ms: u64,
+) -> panelku_core::guard::CommandOutput {
+    let cred = load_db_cred(ctx, "postgres").await;
+    let is_local = is_local_host(&cred.host);
+    let host_target = if cred.host.eq_ignore_ascii_case("localhost") {
+        "127.0.0.1".to_string()
+    } else {
+        cred.host.clone()
+    };
+
+    let build_tcp_args = || {
+        let mut a = vec![
+            "-h".to_string(),
+            host_target.clone(),
+            "-p".to_string(),
+            cred.port.to_string(),
+            "-U".to_string(),
+            cred.username.clone(),
+        ];
+        if let Some(d) = db {
+            a.push("-d".to_string());
+            a.push(d.to_string());
+        }
+        for ea in extra_args {
+            a.push((*ea).to_string());
+        }
+        a.push("-c".to_string());
+        a.push(sql.to_string());
+        a
+    };
+
+    // 1. If password is provided or host is remote, try TCP with PGPASSWORD first
+    let mut last_out = None;
+    if !cred.password.is_empty() || !is_local {
+        let args = build_tcp_args();
+        let envs: Vec<(&str, &str)> = if cred.password.is_empty() {
+            Vec::new()
+        } else {
+            vec![("PGPASSWORD", cred.password.as_str())]
+        };
+        let out = run_cli_with_env("psql", &args, &envs, timeout_ms).await;
+        if out.ok || !is_local {
+            return out;
+        }
+        last_out = Some(out);
+    }
+
+    // 2. Local Linux peer authentication via `runuser -u postgres -- psql`
+    if is_local {
+        let mut peer_args = vec![
+            "-u".to_string(),
+            "postgres".to_string(),
+            "--".to_string(),
+            "psql".to_string(),
+        ];
+        if let Some(d) = db {
+            peer_args.push("-d".to_string());
+            peer_args.push(d.to_string());
+        }
+        for ea in extra_args {
+            peer_args.push((*ea).to_string());
+        }
+        peer_args.push("-c".to_string());
+        peer_args.push(sql.to_string());
+        let peer_out = run_cli_with_env("runuser", &peer_args, &[], timeout_ms).await;
+        if peer_out.ok {
+            return peer_out;
+        }
+        if last_out.is_none() {
+            last_out = Some(peer_out);
+        }
+    }
+
+    // 3. Fallback direct `psql -U postgres`
+    let mut direct_args = vec!["-U".to_string(), "postgres".to_string()];
+    if let Some(d) = db {
+        direct_args.push("-d".to_string());
+        direct_args.push(d.to_string());
+    }
+    for ea in extra_args {
+        direct_args.push((*ea).to_string());
+    }
+    direct_args.push("-c".to_string());
+    direct_args.push(sql.to_string());
+    let direct_out = run_cli_with_env("psql", &direct_args, &[], timeout_ms).await;
+    if direct_out.ok {
+        return direct_out;
+    }
+
+    last_out.unwrap_or(direct_out)
+}
+
+fn scan_sqlite_files(storage_dir: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut roots = vec![storage_dir.to_path_buf()];
+    let www = std::path::PathBuf::from("/var/www");
+    if www.is_dir() {
+        roots.push(www);
+    }
+
+    fn walk(dir: &std::path::Path, depth: usize, out: &mut Vec<String>) {
+        if depth > 2 || out.len() >= 50 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if out.len() >= 50 {
+                break;
+            }
+            let path = entry.path();
+            if path.is_dir() {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if !name.starts_with('.') && name != "node_modules" && name != "vendor" {
+                    walk(&path, depth + 1, out);
+                }
+            } else if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                let lower = ext.to_ascii_lowercase();
+                if matches!(lower.as_str(), "db" | "sqlite" | "sqlite3") {
+                    out.push(path.to_string_lossy().to_string());
+                }
+            }
+        }
+    }
+
+    for root in roots {
+        if root.is_dir() {
+            walk(&root, 0, &mut found);
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
 pub async fn list_databases(
     user: AuthUser,
-    State(_ctx): State<DataCtx>,
+    State(ctx): State<DataCtx>,
     Query(q): Query<DbEngineQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "read")?;
 
-    let fetch_mysql = async || -> Vec<String> {
-        let out = run_safe_command("mysql", &["-N", "-e", "SHOW DATABASES;"], 8_000).await;
+    let ctx_my = ctx.clone();
+    let fetch_mysql = async move || -> Vec<String> {
+        let out = run_mysql_cmd(&ctx_my, None, &["-N"], "SHOW DATABASES;", 8_000).await;
         if !out.ok {
             return Vec::new();
         }
         out.stdout
             .lines()
             .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
+            .filter(|l| {
+                !l.is_empty()
+                    && !matches!(
+                        l.as_str(),
+                        "information_schema" | "performance_schema" | "sys"
+                    )
+            })
             .collect()
     };
 
-    let fetch_pg = async || -> Vec<String> {
-        let out = run_safe_command(
-            "psql",
-            &[
-                "-U",
-                "postgres",
-                "-Atc",
-                "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname;",
-            ],
+    let ctx_pg = ctx.clone();
+    let fetch_pg = async move || -> Vec<String> {
+        let out = run_pg_cmd(
+            &ctx_pg,
+            Some("postgres"),
+            &["-At"],
+            "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname;",
             8_000,
         )
         .await;
@@ -224,11 +578,14 @@ pub async fn list_databases(
             .collect()
     };
 
+    let sqlite_dbs = scan_sqlite_files(&ctx.storage_dir);
+
     if let Some(ref eng) = q.engine {
         let engine = normalize_engine(Some(eng))?;
         let dbs = match engine {
             "mysql" => fetch_mysql().await,
             "postgres" => fetch_pg().await,
+            "sqlite" => sqlite_dbs,
             _ => Vec::new(),
         };
         return Ok(ok(
@@ -242,7 +599,7 @@ pub async fn list_databases(
         json!({
             "mysql": mysql_dbs,
             "postgres": pg_dbs,
-            "sqlite": Vec::<String>::new(),
+            "sqlite": sqlite_dbs,
             "databases": mysql_dbs,
         }),
         "Daftar database berhasil diambil",
@@ -261,11 +618,11 @@ pub async fn create_database(
     let out = match engine {
         "mysql" => {
             let sql = format!("CREATE DATABASE `{}`;", body.name);
-            run_safe_command("mysql", &["-e", &sql], 10_000).await
+            run_mysql_cmd(&ctx, None, &[], &sql, 10_000).await
         }
         "postgres" => {
             let sql = format!("CREATE DATABASE \"{}\";", body.name);
-            run_safe_command("psql", &["-U", "postgres", "-c", &sql], 10_000).await
+            run_pg_cmd(&ctx, Some("postgres"), &[], &sql, 10_000).await
         }
         _ => {
             return Err(AppError::BadRequest(
@@ -318,11 +675,11 @@ pub async fn drop_database(
     let out = match engine {
         "mysql" => {
             let sql = format!("DROP DATABASE `{}`;", body.name);
-            run_safe_command("mysql", &["-e", &sql], 10_000).await
+            run_mysql_cmd(&ctx, None, &[], &sql, 10_000).await
         }
         "postgres" => {
             let sql = format!("DROP DATABASE \"{}\";", body.name);
-            run_safe_command("psql", &["-U", "postgres", "-c", &sql], 10_000).await
+            run_pg_cmd(&ctx, Some("postgres"), &[], &sql, 10_000).await
         }
         _ => {
             return Err(AppError::BadRequest(

@@ -1,4 +1,4 @@
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
 use chrono::Utc;
 use panelku_auth::AuthUser;
@@ -1599,6 +1599,8 @@ pub async fn trigger_gitops_webhook(
         .try_acquire(&format!("website_deploy:{website_id}"))
         .map_err(AppError::Conflict)?;
 
+    let started = std::time::Instant::now();
+    let prev_sha = read_git_head_sha(&root_dir, false).await;
     let branch = validate_git_branch(cfg["branch"].as_str().unwrap_or("main"))?;
     let pull_out = run_safe_command(
         "git",
@@ -1606,14 +1608,28 @@ pub async fn trigger_gitops_webhook(
         30_000,
     )
     .await;
+    let build_cmd = cfg["buildCommand"].as_str().unwrap_or("").trim();
     if !pull_out.ok {
+        let log_out = format!("$ git pull origin {branch}\n{}\n{}", pull_out.stdout.trim(), pull_out.stderr.trim()).trim().to_string();
+        record_gitops_release(
+            &ctx.db,
+            &website_id,
+            &prev_sha,
+            &prev_sha,
+            &branch,
+            "failed",
+            "webhook",
+            build_cmd,
+            &log_out,
+            started.elapsed().as_millis() as i64,
+        )
+        .await;
         return Err(AppError::Internal(format!(
             "git pull gagal untuk {domain}: {}",
             pull_out.stderr.trim()
         )));
     }
 
-    let build_cmd = cfg["buildCommand"].as_str().unwrap_or("").trim();
     let mut build_output = String::new();
     if let Some((prog, args)) = resolve_allowlisted_build(build_cmd)? {
         let out = tokio::process::Command::new(prog)
@@ -1630,6 +1646,21 @@ pub async fn trigger_gitops_webhook(
         .trim()
         .to_string();
         if !out.status.success() {
+            let new_sha = read_git_head_sha(&root_dir, true).await;
+            let log_out = format!("$ git pull origin {branch}\n{}\n\n$ {build_cmd}\n{build_output}", pull_out.stdout.trim()).trim().to_string();
+            record_gitops_release(
+                &ctx.db,
+                &website_id,
+                &new_sha,
+                &prev_sha,
+                &branch,
+                "failed",
+                "webhook",
+                build_cmd,
+                &log_out,
+                started.elapsed().as_millis() as i64,
+            )
+            .await;
             return Err(AppError::Internal(format!(
                 "Build '{build_cmd}' gagal: {build_output}"
             )));
@@ -1653,11 +1684,37 @@ pub async fn trigger_gitops_webhook(
         let _ = panelku_core::distro::service_control("nginx", "reload").await;
     }
 
+    let commit_sha = read_git_head_sha(&root_dir, true).await;
+    let duration_ms = started.elapsed().as_millis() as i64;
+    let log_output = build_deploy_log(
+        &branch,
+        pull_out.stdout.trim(),
+        build_cmd,
+        &build_output,
+        health_url,
+        nginx_test.ok,
+    );
+    record_gitops_release(
+        &ctx.db,
+        &website_id,
+        &commit_sha,
+        &prev_sha,
+        &branch,
+        "success",
+        "webhook",
+        build_cmd,
+        &log_output,
+        duration_ms,
+    )
+    .await;
+
     let now = Utc::now().to_rfc3339();
     cfg["lastDeploy"] = json!({
         "at": now,
         "status": "success",
         "branch": branch,
+        "commitSha": commit_sha,
+        "durationMs": duration_ms,
         "gitOutput": pull_out.stdout.trim(),
         "buildOutput": build_output,
     });
@@ -1677,6 +1734,7 @@ pub async fn trigger_gitops_webhook(
                 "websiteId": website_id,
                 "domain": domain,
                 "branch": branch,
+                "commitSha": commit_sha,
                 "timestamp": now,
             }),
             5,
@@ -1690,8 +1748,886 @@ pub async fn trigger_gitops_webhook(
             "websiteId": website_id,
             "domain": domain,
             "branch": branch,
+            "commitSha": commit_sha,
+            "durationMs": duration_ms,
             "deployedAt": now,
         }),
         "GitOps deployment selesai",
     ))
+}
+
+async fn ensure_gitops_releases_table(db: &sqlx::SqlitePool) -> Result<(), AppError> {
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS gitops_releases (
+            id            TEXT PRIMARY KEY,
+            website_id    TEXT NOT NULL,
+            commit_sha    TEXT NOT NULL,
+            prev_commit_sha TEXT NOT NULL,
+            branch        TEXT NOT NULL,
+            status        TEXT NOT NULL,
+            triggered_by  TEXT NOT NULL,
+            build_command TEXT NOT NULL,
+            log_output    TEXT NOT NULL,
+            duration_ms   INTEGER NOT NULL,
+            created_at    TEXT NOT NULL
+        )",
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn record_gitops_release(
+    db: &sqlx::SqlitePool,
+    website_id: &str,
+    commit_sha: &str,
+    prev_commit_sha: &str,
+    branch: &str,
+    status: &str,
+    triggered_by: &str,
+    build_command: &str,
+    log_output: &str,
+    duration_ms: i64,
+) {
+    if ensure_gitops_releases_table(db).await.is_err() {
+        return;
+    }
+    let trimmed_log: String = log_output.chars().take(32_000).collect();
+    let _ = sqlx::query(
+        "INSERT INTO gitops_releases
+            (id, website_id, commit_sha, prev_commit_sha, branch, status, triggered_by, build_command, log_output, duration_ms, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(website_id)
+    .bind(commit_sha)
+    .bind(prev_commit_sha)
+    .bind(branch)
+    .bind(status)
+    .bind(triggered_by)
+    .bind(build_command)
+    .bind(trimmed_log)
+    .bind(duration_ms)
+    .bind(Utc::now().to_rfc3339())
+    .execute(db)
+    .await;
+}
+
+async fn read_git_head_sha(root_dir: &str, short: bool) -> String {
+    let args: &[&str] = if short {
+        &["-C", root_dir, "rev-parse", "--short", "HEAD"]
+    } else {
+        &["-C", root_dir, "rev-parse", "HEAD"]
+    };
+    let out = run_safe_command("git", args, 4000).await;
+    if out.ok {
+        let s = out.stdout.trim();
+        if !s.is_empty() {
+            return s.to_string();
+        }
+    }
+    "unknown".to_string()
+}
+
+fn build_deploy_log(
+    branch: &str,
+    git_stdout: &str,
+    build_cmd: &str,
+    build_output: &str,
+    health_url: &str,
+    nginx_reloaded: bool,
+) -> String {
+    let mut parts = Vec::new();
+    parts.push(format!("$ git pull origin {branch}\n{}", if git_stdout.is_empty() { "(no output)" } else { git_stdout }));
+    if !build_cmd.is_empty() {
+        parts.push(format!("$ {build_cmd}\n{}", if build_output.is_empty() { "(completed with no output)" } else { build_output }));
+    }
+    if !health_url.is_empty() {
+        parts.push(format!("$ health-check {health_url}\nOK"));
+    }
+    parts.push(if nginx_reloaded {
+        "$ nginx -t && reload\nOK (reloaded)".to_string()
+    } else {
+        "$ nginx -t\nSkipped (test failed or nginx not installed)".to_string()
+    });
+    parts.join("\n\n")
+}
+
+fn validate_commit_sha(raw: &str) -> Result<String, AppError> {
+    let clean = raw.trim();
+    if !(7..=40).contains(&clean.len()) || !clean.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(AppError::BadRequest(
+            "Commit SHA tidak valid (harus 7-40 karakter heksadesimal)".into(),
+        ));
+    }
+    Ok(clean.to_ascii_lowercase())
+}
+
+fn validate_env_key(raw: &str) -> Result<(), AppError> {
+    let k = raw.trim();
+    if k.is_empty() || k.len() > 128 {
+        return Err(AppError::BadRequest(
+            "Nama environment variable harus 1-128 karakter".into(),
+        ));
+    }
+    let mut chars = k.chars();
+    let first = chars.next().unwrap_or('0');
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return Err(AppError::BadRequest(format!(
+            "Nama environment variable '{k}' tidak valid (harus diawali huruf atau underscore)"
+        )));
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(AppError::BadRequest(format!(
+            "Nama environment variable '{k}' hanya boleh mengandung huruf, angka, dan underscore"
+        )));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RollbackReleaseBody {
+    pub commit_sha: Option<String>,
+    pub release_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct EnvRevealQuery {
+    pub reveal: Option<bool>,
+}
+
+#[derive(Deserialize, serde::Serialize, Clone)]
+pub struct EnvEntryItem {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveWebsiteEnvBody {
+    pub entries: Vec<EnvEntryItem>,
+    pub sync_to_file: Option<bool>,
+}
+
+pub async fn list_gitops_releases(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "read")?;
+    ensure_gitops_releases_table(&ctx.db).await?;
+
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT domain, root_directory FROM websites WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (domain, root_dir) =
+        row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+
+    let current_commit = read_git_head_sha(&root_dir, true).await;
+
+    let log_out = run_safe_command(
+        "git",
+        &["-C", &root_dir, "log", "-n", "10", "--pretty=format:%H|%h|%s|%ci"],
+        5000,
+    )
+    .await;
+    let recent_commits: Vec<serde_json::Value> = if log_out.ok {
+        log_out
+            .stdout
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.splitn(4, '|');
+                let sha = parts.next()?.trim();
+                let short_sha = parts.next()?.trim();
+                let subject = parts.next().unwrap_or("").trim();
+                let date = parts.next().unwrap_or("").trim();
+                if sha.is_empty() {
+                    return None;
+                }
+                Some(json!({
+                    "sha": sha,
+                    "shortSha": short_sha,
+                    "message": subject,
+                    "date": date,
+                }))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(String, String, String, String, String, String, String, String, i64, String)> =
+        sqlx::query_as(
+            "SELECT id, commit_sha, prev_commit_sha, branch, status, triggered_by, build_command, log_output, duration_ms, created_at
+             FROM gitops_releases
+             WHERE website_id = ?1
+             ORDER BY created_at DESC
+             LIMIT 30",
+        )
+        .bind(&id)
+        .fetch_all(&ctx.db)
+        .await?;
+
+    let releases: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(
+            |(rid, sha, prev_sha, branch, status, triggered_by, build_cmd, log_out, dur_ms, created_at)| {
+                json!({
+                    "id": rid,
+                    "commitSha": sha,
+                    "prevCommitSha": prev_sha,
+                    "branch": branch,
+                    "status": status,
+                    "triggeredBy": triggered_by,
+                    "buildCommand": build_cmd,
+                    "logOutput": log_out,
+                    "durationMs": dur_ms,
+                    "createdAt": created_at,
+                })
+            },
+        )
+        .collect();
+
+    Ok(ok(
+        json!({
+            "websiteId": id,
+            "domain": domain,
+            "currentCommit": current_commit,
+            "releases": releases,
+            "recentCommits": recent_commits,
+        }),
+        "Riwayat release GitOps diambil",
+    ))
+}
+
+pub async fn run_gitops_deploy(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "manage")?;
+
+    let row: Option<(String, String, String)> =
+        sqlx::query_as("SELECT domain, root_directory, git_branch FROM websites WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (domain, root_dir, db_branch) =
+        row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+
+    let key = format!("website_gitops_{id}");
+    let mut cfg: serde_json::Value = sqlx::query_as::<_, (Option<String>,)>(
+        "SELECT value FROM settings WHERE key = ?1",
+    )
+    .bind(&key)
+    .fetch_optional(&ctx.db)
+    .await?
+    .and_then(|(v,)| v)
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or_else(|| json!({}));
+
+    let _guard = ctx
+        .locks
+        .try_acquire(&format!("website_deploy:{id}"))
+        .map_err(AppError::Conflict)?;
+
+    let raw_branch = cfg["branch"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(if db_branch.trim().is_empty() { "main" } else { &db_branch });
+    let branch = validate_git_branch(raw_branch)?;
+    let build_cmd = cfg["buildCommand"].as_str().unwrap_or("").trim().to_string();
+    let health_url = cfg["healthUrl"].as_str().unwrap_or("").trim().to_string();
+
+    let started = std::time::Instant::now();
+    let prev_sha = read_git_head_sha(&root_dir, true).await;
+
+    let pull_out = run_safe_command(
+        "git",
+        &["-C", &root_dir, "pull", "origin", &branch],
+        30_000,
+    )
+    .await;
+    if !pull_out.ok {
+        let log_out = format!(
+            "$ git pull origin {branch}\n{}\n{}",
+            pull_out.stdout.trim(),
+            pull_out.stderr.trim()
+        )
+        .trim()
+        .to_string();
+        let dur_ms = started.elapsed().as_millis() as i64;
+        record_gitops_release(
+            &ctx.db,
+            &id,
+            &prev_sha,
+            &prev_sha,
+            &branch,
+            "failed",
+            &user.username,
+            &build_cmd,
+            &log_out,
+            dur_ms,
+        )
+        .await;
+        panelku_core::record_audit(
+            &ctx.db,
+            user.id,
+            user.username,
+            "gitops.deploy.failed",
+            "websites",
+            Some(id.clone()),
+            Some(format!("git pull gagal untuk {domain}")),
+        );
+        return Err(AppError::Internal(format!(
+            "git pull gagal untuk {domain}: {}",
+            pull_out.stderr.trim()
+        )));
+    }
+
+    let mut build_output = String::new();
+    if let Some((prog, args)) = resolve_allowlisted_build(&build_cmd)? {
+        let out = tokio::process::Command::new(prog)
+            .args(args)
+            .current_dir(&root_dir)
+            .output()
+            .await
+            .map_err(|e| AppError::Internal(format!("Build command gagal: {e}")))?;
+        build_output = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+        .trim()
+        .to_string();
+        if !out.status.success() {
+            let new_sha = read_git_head_sha(&root_dir, true).await;
+            let log_out = format!(
+                "$ git pull origin {branch}\n{}\n\n$ {build_cmd}\n{build_output}",
+                pull_out.stdout.trim()
+            )
+            .trim()
+            .to_string();
+            let dur_ms = started.elapsed().as_millis() as i64;
+            record_gitops_release(
+                &ctx.db,
+                &id,
+                &new_sha,
+                &prev_sha,
+                &branch,
+                "failed",
+                &user.username,
+                &build_cmd,
+                &log_out,
+                dur_ms,
+            )
+            .await;
+            return Err(AppError::Internal(format!(
+                "Build '{build_cmd}' gagal: {build_output}"
+            )));
+        }
+    }
+
+    if !health_url.is_empty() {
+        let (status, _) = panelku_core::http::probe_url("GET", &health_url, 5)
+            .await
+            .map_err(|e| AppError::BadRequest(format!("Pre-deploy health check gagal: {e}")))?;
+        if !(200..400).contains(&status) {
+            return Err(AppError::BadRequest(format!(
+                "Pre-deploy health check mengembalikan HTTP {status}"
+            )));
+        }
+    }
+
+    let nginx_test = run_safe_command("nginx", &["-t"], 5000).await;
+    if nginx_test.ok {
+        let _ = panelku_core::distro::service_control("nginx", "reload").await;
+    }
+
+    let commit_sha = read_git_head_sha(&root_dir, true).await;
+    let duration_ms = started.elapsed().as_millis() as i64;
+    let log_output = build_deploy_log(
+        &branch,
+        pull_out.stdout.trim(),
+        &build_cmd,
+        &build_output,
+        &health_url,
+        nginx_test.ok,
+    );
+    record_gitops_release(
+        &ctx.db,
+        &id,
+        &commit_sha,
+        &prev_sha,
+        &branch,
+        "success",
+        &user.username,
+        &build_cmd,
+        &log_output,
+        duration_ms,
+    )
+    .await;
+
+    let now = Utc::now().to_rfc3339();
+    cfg["lastDeploy"] = json!({
+        "at": now,
+        "status": "success",
+        "branch": branch,
+        "commitSha": commit_sha,
+        "durationMs": duration_ms,
+    });
+    let _ = sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'json', 'gitops', ?4, ?4)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&key)
+    .bind(cfg.to_string())
+    .bind(&now)
+    .execute(&ctx.db)
+    .await;
+
+    panelku_core::record_audit(
+        &ctx.db,
+        user.id,
+        user.username,
+        "gitops.deploy",
+        "websites",
+        Some(id.clone()),
+        Some(format!("Deployed {domain} ({branch}@{commit_sha}) in {duration_ms}ms")),
+    );
+
+    Ok(ok(
+        json!({
+            "deployed": true,
+            "websiteId": id,
+            "domain": domain,
+            "branch": branch,
+            "commitSha": commit_sha,
+            "prevCommitSha": prev_sha,
+            "durationMs": duration_ms,
+            "logOutput": log_output,
+            "deployedAt": now,
+        }),
+        "Deploy GitOps berhasil dijalankan",
+    ))
+}
+
+pub async fn rollback_gitops_release(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    axum::Json(body): axum::Json<RollbackReleaseBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "manage")?;
+    ensure_gitops_releases_table(&ctx.db).await?;
+
+    let row: Option<(String, String, String)> =
+        sqlx::query_as("SELECT domain, root_directory, git_branch FROM websites WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (domain, root_dir, db_branch) =
+        row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+
+    let raw_sha = if let Some(sha) = body.commit_sha.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        sha.to_string()
+    } else if let Some(rel_id) = body.release_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let found: Option<(String,)> = sqlx::query_as(
+            "SELECT commit_sha FROM gitops_releases WHERE id = ?1 AND website_id = ?2",
+        )
+        .bind(rel_id)
+        .bind(&id)
+        .fetch_optional(&ctx.db)
+        .await?;
+        found
+            .map(|(s,)| s)
+            .ok_or_else(|| AppError::NotFound("Release tidak ditemukan".into()))?
+    } else {
+        return Err(AppError::BadRequest(
+            "Harap tentukan commitSha atau releaseId untuk rollback".into(),
+        ));
+    };
+
+    let target_sha = validate_commit_sha(&raw_sha)?;
+
+    let key = format!("website_gitops_{id}");
+    let cfg: serde_json::Value = sqlx::query_as::<_, (Option<String>,)>(
+        "SELECT value FROM settings WHERE key = ?1",
+    )
+    .bind(&key)
+    .fetch_optional(&ctx.db)
+    .await?
+    .and_then(|(v,)| v)
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or_else(|| json!({}));
+
+    let _guard = ctx
+        .locks
+        .try_acquire(&format!("website_deploy:{id}"))
+        .map_err(AppError::Conflict)?;
+
+    let started = std::time::Instant::now();
+    let prev_sha = read_git_head_sha(&root_dir, true).await;
+
+    let co_out = run_safe_command(
+        "git",
+        &["-C", &root_dir, "checkout", "--force", &target_sha],
+        20_000,
+    )
+    .await;
+    if !co_out.ok {
+        return Err(AppError::Internal(format!(
+            "git checkout rollback gagal: {}",
+            co_out.stderr.trim()
+        )));
+    }
+
+    let build_cmd = cfg["buildCommand"].as_str().unwrap_or("").trim().to_string();
+    let mut build_output = String::new();
+    if let Some((prog, args)) = resolve_allowlisted_build(&build_cmd)? {
+        let out = tokio::process::Command::new(prog)
+            .args(args)
+            .current_dir(&root_dir)
+            .output()
+            .await
+            .map_err(|e| AppError::Internal(format!("Build rollback gagal: {e}")))?;
+        build_output = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+        .trim()
+        .to_string();
+        if !out.status.success() {
+            return Err(AppError::Internal(format!(
+                "Build saat rollback '{build_cmd}' gagal: {build_output}"
+            )));
+        }
+    }
+
+    let nginx_test = run_safe_command("nginx", &["-t"], 5000).await;
+    if nginx_test.ok {
+        let _ = panelku_core::distro::service_control("nginx", "reload").await;
+    }
+
+    let short_sha = read_git_head_sha(&root_dir, true).await;
+    let duration_ms = started.elapsed().as_millis() as i64;
+    let branch = cfg["branch"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&db_branch)
+        .to_string();
+    let mut log_output = format!(
+        "$ git checkout --force {target_sha}\n{}\n{}",
+        co_out.stdout.trim(),
+        co_out.stderr.trim()
+    )
+    .trim()
+    .to_string();
+    if !build_cmd.is_empty() {
+        log_output.push_str(&format!("\n\n$ {build_cmd}\n{build_output}"));
+    }
+    log_output.push_str(if nginx_test.ok {
+        "\n\n$ nginx -t && reload\nOK (reloaded)"
+    } else {
+        "\n\n$ nginx -t\nSkipped"
+    });
+
+    record_gitops_release(
+        &ctx.db,
+        &id,
+        &short_sha,
+        &prev_sha,
+        &branch,
+        "rollback",
+        &user.username,
+        &build_cmd,
+        &log_output,
+        duration_ms,
+    )
+    .await;
+
+    panelku_core::record_audit(
+        &ctx.db,
+        user.id,
+        user.username,
+        "gitops.rollback",
+        "websites",
+        Some(id.clone()),
+        Some(format!("Rollback {domain} from {prev_sha} to {short_sha}")),
+    );
+
+    Ok(ok(
+        json!({
+            "rolledBack": true,
+            "websiteId": id,
+            "domain": domain,
+            "commitSha": short_sha,
+            "prevCommitSha": prev_sha,
+            "durationMs": duration_ms,
+            "logOutput": log_output,
+        }),
+        "Rollback release berhasil",
+    ))
+}
+
+pub async fn rotate_gitops_secret(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "manage")?;
+
+    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM websites WHERE id = ?1")
+        .bind(&id)
+        .fetch_optional(&ctx.db)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("Website not found".into()));
+    }
+
+    let key = format!("website_gitops_{id}");
+    let mut cfg: serde_json::Value = sqlx::query_as::<_, (Option<String>,)>(
+        "SELECT value FROM settings WHERE key = ?1",
+    )
+    .bind(&key)
+    .fetch_optional(&ctx.db)
+    .await?
+    .and_then(|(v,)| v)
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or_else(|| json!({ "enabled": false }));
+
+    let plain_secret = format!("gk_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let encrypted = ctx.vault.encrypt(&plain_secret)?;
+    let now = Utc::now().to_rfc3339();
+    cfg["encryptedSecret"] = json!(encrypted);
+    cfg["updatedAt"] = json!(now);
+
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'json', 'gitops', ?4, ?4)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&key)
+    .bind(cfg.to_string())
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    panelku_core::record_audit(
+        &ctx.db,
+        user.id,
+        user.username,
+        "gitops.secret.rotate",
+        "websites",
+        Some(id.clone()),
+        Some("Rotated GitOps webhook secret".into()),
+    );
+
+    Ok(ok(
+        json!({
+            "websiteId": id,
+            "webhookSecret": plain_secret,
+            "webhookEndpoint": format!("/api/gitops/webhook/{id}"),
+            "rotatedAt": now,
+        }),
+        "Webhook secret baru dibuat. Simpan sekarang karena hanya ditampilkan sekali.",
+    ))
+}
+
+pub async fn get_website_env(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Query(q): Query<EnvRevealQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "read")?;
+    let reveal = q.reveal.unwrap_or(false);
+    if reveal {
+        user.require_permission("websites", "manage")?;
+    }
+
+    let exists: Option<(String, String)> =
+        sqlx::query_as("SELECT domain, root_directory FROM websites WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (domain, root_dir) =
+        exists.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+
+    let key = format!("website_env_{id}");
+    let enc_row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = ?1")
+            .bind(&key)
+            .fetch_optional(&ctx.db)
+            .await?;
+
+    let entries: Vec<EnvEntryItem> = match enc_row.and_then(|(v,)| v) {
+        Some(enc) if !enc.is_empty() => {
+            let dec = ctx.vault.decrypt(&enc)?;
+            serde_json::from_str(&dec).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+
+    let out_entries: Vec<serde_json::Value> = entries
+        .into_iter()
+        .map(|item| {
+            let display_val = if reveal {
+                item.value
+            } else {
+                "••••••••".to_string()
+            };
+            json!({
+                "key": item.key,
+                "value": display_val,
+                "masked": !reveal,
+            })
+        })
+        .collect();
+
+    Ok(ok(
+        json!({
+            "websiteId": id,
+            "domain": domain,
+            "rootDirectory": root_dir,
+            "revealed": reveal,
+            "entries": out_entries,
+        }),
+        "Environment variables diambil",
+    ))
+}
+
+pub async fn save_website_env(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    axum::Json(body): axum::Json<SaveWebsiteEnvBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "manage")?;
+
+    let exists: Option<(String, String)> =
+        sqlx::query_as("SELECT domain, root_directory FROM websites WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (domain, root_dir) =
+        exists.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+
+    let mut clean_entries: Vec<EnvEntryItem> = Vec::with_capacity(body.entries.len());
+    for entry in body.entries {
+        let k = entry.key.trim().to_string();
+        validate_env_key(&k)?;
+        clean_entries.push(EnvEntryItem {
+            key: k,
+            value: entry.value,
+        });
+    }
+
+    let plain_json = serde_json::to_string(&clean_entries)
+        .map_err(|e| AppError::Internal(format!("Gagal serialize env: {e}")))?;
+    let encrypted = ctx.vault.encrypt(&plain_json)?;
+    let key = format!("website_env_{id}");
+    let now = Utc::now().to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'secret', 'gitops_env', ?4, ?4)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&key)
+    .bind(&encrypted)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    let mut synced_file = false;
+    if body.sync_to_file.unwrap_or(false) && !root_dir.trim().is_empty() {
+        let dir_path = std::path::Path::new(&root_dir);
+        if dir_path.is_dir() {
+            let env_path = dir_path.join(".env");
+            let mut content = String::new();
+            for entry in &clean_entries {
+                let escaped = entry
+                    .value
+                    .replace('\\', "\\\\")
+                    .replace('\n', "\\n")
+                    .replace('"', "\\\"");
+                content.push_str(&format!("{}=\"{}\"\n", entry.key, escaped));
+            }
+            tokio::fs::write(&env_path, content.as_bytes())
+                .await
+                .map_err(|e| AppError::Internal(format!("Gagal menulis file .env: {e}")))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(meta) = std::fs::metadata(&env_path) {
+                    let mut perms = meta.permissions();
+                    perms.set_mode(0o600);
+                    let _ = std::fs::set_permissions(&env_path, perms);
+                }
+            }
+            synced_file = true;
+        }
+    }
+
+    panelku_core::record_audit(
+        &ctx.db,
+        user.id,
+        user.username,
+        "gitops.env.save",
+        "websites",
+        Some(id.clone()),
+        Some(format!(
+            "Saved {} encrypted env vars for {domain} (syncedToFile={synced_file})",
+            clean_entries.len()
+        )),
+    );
+
+    Ok(ok(
+        json!({
+            "saved": true,
+            "websiteId": id,
+            "count": clean_entries.len(),
+            "syncedToFile": synced_file,
+            "updatedAt": now,
+        }),
+        "Encrypted environment variables berhasil disimpan",
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_commit_sha_accepts_hex_and_rejects_injection() {
+        assert_eq!(validate_commit_sha("abc1234").expect("short sha"), "abc1234");
+        assert_eq!(
+            validate_commit_sha("ABCDEF1234567890abcdef1234567890abcdef12").expect("full sha"),
+            "abcdef1234567890abcdef1234567890abcdef12"
+        );
+        assert!(validate_commit_sha("abc12").is_err());
+        assert!(validate_commit_sha("abc1234; rm -rf /").is_err());
+        assert!(validate_commit_sha("not-hex-sha").is_err());
+    }
+
+    #[test]
+    fn validate_env_key_enforces_posix_identifier() {
+        assert!(validate_env_key("DATABASE_URL").is_ok());
+        assert!(validate_env_key("_PRIVATE_KEY_2").is_ok());
+        assert!(validate_env_key("").is_err());
+        assert!(validate_env_key("2FAST").is_err());
+        assert!(validate_env_key("BAD-KEY").is_err());
+        assert!(validate_env_key("KEY=VALUE").is_err());
+    }
 }

@@ -133,6 +133,26 @@ where
             get(websites::get_gitops_config).post(websites::save_gitops_config),
         )
         .route(
+            "/api/websites/{id}/gitops/releases",
+            get(websites::list_gitops_releases),
+        )
+        .route(
+            "/api/websites/{id}/gitops/deploy",
+            post(websites::run_gitops_deploy),
+        )
+        .route(
+            "/api/websites/{id}/gitops/rollback",
+            post(websites::rollback_gitops_release),
+        )
+        .route(
+            "/api/websites/{id}/gitops/secret/rotate",
+            post(websites::rotate_gitops_secret),
+        )
+        .route(
+            "/api/websites/{id}/env",
+            get(websites::get_website_env).put(websites::save_website_env),
+        )
+        .route(
             "/api/gitops/webhook/{website_id}",
             post(websites::trigger_gitops_webhook),
         )

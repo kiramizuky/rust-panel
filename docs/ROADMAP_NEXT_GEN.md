@@ -9,7 +9,7 @@ Dokumen ini merangkum rencana pengembangan lanjutan **PanelKu Rust** setelah pen
 | Fase | Versi Target | Fokus Utama | Status |
 | :--- | :---: | :--- | :---: |
 | **Fase 1** | `v4.5` | UX Operasional: Command Palette Pro (`Ctrl+K`), Dashboard Pro Widgets, & Polish Dark/Light/Mobile | **Selesai** |
-| **Fase 2** | `v4.6` | GitOps & Zero-Downtime Deployment UI (Webhook HMAC, Live Build Log, Rollback, Encrypted `.env`) | Direncanakan |
+| **Fase 2** | `v4.6` | GitOps & Zero-Downtime Deployment UI (Webhook HMAC, Live Build Log, Rollback, Encrypted `.env`) | **Selesai** |
 | **Fase 3** | `v5.0` | SOC & Blue Team Live Experience (Session Replay, Visual Sigma/SOAR Builder, Incident Timeline) | Direncanakan |
 | **Fase 4** | `v5.2` | `panelku-cli` Pro, Multi-Arch ARM64 Release Pipeline, & Full Axum Integration Test Suite | Direncanakan |
 | **Fase 5** | `v6.0` | Multi-Tenant Resource-Scoped RBAC, Optional HA PostgreSQL, & Scheduled Compliance Reports | Direncanakan |
@@ -86,7 +86,7 @@ Fokus: penggunaan tim besar, agensi, dan multi-server enterprise.
 | Fase | Dampak ke Pengguna | Estimasi Kompleksitas | Urutan |
 | :--- | :---: | :---: | :---: |
 | **Fase 1** (Command Palette `Ctrl+K` + Dashboard Pro + Polish Tema) | **Sangat Tinggi (Harian)** | Rendah–Sedang | **#1 (Selesai)** |
-| **Fase 2** (GitOps Deploy UI + Live Build Log + Env Vault) | **Sangat Tinggi (Developer)** | Sedang | **#2** |
+| **Fase 2** (GitOps Deploy UI + Live Build Log + Env Vault) | **Sangat Tinggi (Developer)** | Sedang | **#2 (Selesai)** |
 | **Fase 3** (SOC Replay Player + Visual Sigma/SOAR + Incident Timeline) | **Tinggi (Blue Team)** | Sedang–Tinggi | **#3** |
 | **Fase 4** (`panelku-cli` Pro + ARM64 Release + Full Integration Tests) | **Tinggi (DevOps/Reliability)** | Sedang | **#4** |
 | **Fase 5** (Multi-Tenant RBAC + HA PostgreSQL + Scheduled Reports) | **Tinggi (Enterprise)** | Tinggi | **#5** |

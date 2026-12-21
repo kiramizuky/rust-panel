@@ -443,6 +443,7 @@ const LP = {
         { href: '/caddy', label: 'Caddy', icon: 'bi-shield-fill-check' },
         { href: '/apache', label: 'Apache', icon: 'bi-server' },
         { href: '/ssl', label: 'SSL Certificates', icon: 'bi-safe' },
+        { href: '/deploy', label: 'GitOps Deploy', icon: 'bi-rocket-takeoff' },
       ],
     },
     {

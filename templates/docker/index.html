@@ -97,10 +97,29 @@
         <button class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="filterAppStore" data-docker-arg="Dev &amp; Tools">Dev &amp; Tools</button>
         <button class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="filterAppStore" data-docker-arg="Database">Database</button>
         <button class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="filterAppStore" data-docker-arg="Media &amp; Home">Media &amp; Home</button>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="filterAppStore" data-docker-arg="Monitoring &amp; Security">Monitoring &amp; Security</button>
       </div>
-      <div style="width: 240px;">
-        <input type="text" id="appStoreSearch" class="lp-input" placeholder="Search apps..." data-lp-input="DockerPage.searchAppStore" data-lp-pass-value style="height:32px; font-size:12px;">
+      <div class="d-flex gap-2 align-items-center flex-wrap">
+        <div style="width: 240px;">
+          <input type="text" id="appStoreSearch" class="lp-input" placeholder="Search apps or Docker Hub..." data-lp-input="DockerPage.searchAppStore" data-lp-enter="DockerPage.searchDockerHub" data-lp-pass-value="true" style="height:32px; font-size:12px; margin:0;">
+        </div>
+        <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="btnSearchDockerHub" data-docker-click="searchDockerHub">
+          <i class="bi bi-cloud-search me-1"></i> Search Docker Hub
+        </button>
       </div>
+    </div>
+
+    <!-- Docker Hub Live Search Results -->
+    <div id="dockerHubResultsSection" class="mb-4 d-none">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <div class="d-flex align-items-center gap-2">
+          <h6 class="m-0"><i class="bi bi-box-seam text-info me-1"></i> Docker Hub Results</h6>
+          <span class="lp-badge lp-badge-secondary" id="dockerHubSourceBadge" style="font-size:10px;">Docker Hub</span>
+        </div>
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="clearDockerHubResults"><i class="bi bi-x-lg"></i> Clear</button>
+      </div>
+      <div class="row g-3" id="dockerHubResultsGrid"></div>
+      <hr style="border-color: var(--glass-border); margin-top: 20px;">
     </div>
 
     <!-- App Store Grid -->

@@ -563,10 +563,14 @@ pub struct ContainerResourcesBody {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppStoreInstallBody {
     pub id: Option<String>,
     pub template_id: Option<String>,
     pub project_name: Option<String>,
+    pub custom_image: Option<String>,
+    pub custom_values: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -576,22 +580,132 @@ pub struct ComposeProxyBody {
     pub port: u16,
 }
 
+fn urlencode_query(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else if b == b' ' {
+            out.push('+');
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn validate_docker_image_ref(raw: &str) -> Result<String, AppError> {
+    let img = raw.trim();
+    if img.len() < 2
+        || img.len() > 160
+        || img.starts_with('-')
+        || !img
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-'))
+    {
+        return Err(AppError::BadRequest("Invalid Docker image reference".into()));
+    }
+    Ok(img.to_string())
+}
+
 pub async fn search_images(
     user: AuthUser,
     axum::extract::Query(query): axum::extract::Query<ImageSearchQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("docker", "read")?;
     let term = query.q.trim();
-    if term.is_empty() || term.len() > 64 || term.contains(char::is_whitespace) {
+    if term.is_empty() || term.len() > 80 || term.chars().any(|c| c.is_control()) {
         return Err(AppError::BadRequest("Invalid search term".into()));
     }
-    let out = run_safe_command("docker", &["search", "--limit", "20", "--format", "{{json .}}", term], 10_000).await;
+
+    let hub_url = format!(
+        "https://hub.docker.com/v2/search/repositories/?query={}&page_size=24",
+        urlencode_query(term)
+    );
+
+    if let Ok((status, body_text)) =
+        panelku_core::http::request_json("GET", &hub_url, &[], None, 10).await
+    {
+        if (200..300).contains(&status) {
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&body_text) {
+                if let Some(arr) = parsed.get("results").and_then(|v| v.as_array()) {
+                    let results: Vec<serde_json::Value> = arr
+                        .iter()
+                        .filter_map(|item| {
+                            let repo_name = item
+                                .get("repo_name")
+                                .or_else(|| item.get("name"))
+                                .and_then(|v| v.as_str())?
+                                .trim();
+                            if repo_name.is_empty() {
+                                return None;
+                            }
+                            let is_official = item
+                                .get("is_official")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+                            let image_ref = if repo_name.contains(':') {
+                                repo_name.to_string()
+                            } else {
+                                format!("{repo_name}:latest")
+                            };
+                            Some(json!({
+                                "name": repo_name,
+                                "image": image_ref,
+                                "description": item.get("short_description").or_else(|| item.get("description")).and_then(|v| v.as_str()).unwrap_or(""),
+                                "star_count": item.get("star_count").and_then(|v| v.as_u64()).unwrap_or(0),
+                                "pull_count": item.get("pull_count").and_then(|v| v.as_u64()).unwrap_or(0),
+                                "is_official": is_official,
+                                "is_automated": item.get("is_automated").and_then(|v| v.as_bool()).unwrap_or(false),
+                            }))
+                        })
+                        .collect();
+                    return Ok(ok(
+                        json!({ "results": results, "source": "docker_hub" }),
+                        "Docker Hub search completed",
+                    ));
+                }
+            }
+        }
+    }
+
+    // Fallback to local `docker search` CLI if Docker Hub API is unreachable
+    let first_token = term.split_whitespace().next().unwrap_or(term);
+    let out = run_safe_command(
+        "docker",
+        &["search", "--limit", "20", "--format", "{{json .}}", first_token],
+        10_000,
+    )
+    .await;
     let results: Vec<serde_json::Value> = if out.ok {
-        out.stdout.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+        out.stdout
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .map(|item| {
+                let name = item.get("Name").and_then(|v| v.as_str()).unwrap_or("");
+                let image_ref = if name.contains(':') {
+                    name.to_string()
+                } else {
+                    format!("{name}:latest")
+                };
+                json!({
+                    "name": name,
+                    "image": image_ref,
+                    "description": item.get("Description").and_then(|v| v.as_str()).unwrap_or(""),
+                    "star_count": item.get("StarCount").and_then(|v| v.as_str()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0),
+                    "pull_count": 0,
+                    "is_official": item.get("IsOfficial").and_then(|v| v.as_str()).map(|s| s.eq_ignore_ascii_case("[OK]")).unwrap_or(false),
+                    "is_automated": item.get("IsAutomated").and_then(|v| v.as_str()).map(|s| s.eq_ignore_ascii_case("[OK]")).unwrap_or(false),
+                })
+            })
+            .collect()
     } else {
         Vec::new()
     };
-    Ok(ok(json!({ "results": results }), "Image search completed"))
+    Ok(ok(
+        json!({ "results": results, "source": "docker_cli" }),
+        "Image search completed",
+    ))
 }
 
 pub async fn update_container_resources(
@@ -625,60 +739,497 @@ pub async fn update_container_resources(
     Ok(ok(json!({ "id": id, "updated": true }), "Container resources updated"))
 }
 
-pub async fn list_appstore(user: AuthUser) -> Result<impl IntoResponse, AppError> {
-    user.require_permission("docker", "read")?;
-    let catalog = vec![
+fn appstore_catalog_entries() -> Vec<serde_json::Value> {
+    vec![
+        // ── Web & CMS (6) ──
+        json!({
+            "id": "wordpress",
+            "name": "WordPress",
+            "category": "Web & CMS",
+            "description": "Popular open-source CMS for websites, blogs, and e-commerce.",
+            "icon": "bi-wordpress",
+            "color": "#21759b",
+            "image": "wordpress:latest",
+            "defaultPort": 8081,
+            "containerPort": 80,
+            "volumes": ["./wp_data:/var/www/html"],
+            "fields": [
+                { "key": "port", "label": "Web Port", "type": "number", "default": "8081" },
+                { "key": "WORDPRESS_DB_HOST", "label": "DB Host", "type": "text", "default": "host.docker.internal:3306" },
+                { "key": "WORDPRESS_DB_NAME", "label": "DB Name", "type": "text", "default": "wordpress" },
+                { "key": "WORDPRESS_DB_USER", "label": "DB User", "type": "text", "default": "root" },
+                { "key": "WORDPRESS_DB_PASSWORD", "label": "DB Password", "type": "password", "default": "" }
+            ]
+        }),
+        json!({
+            "id": "ghost",
+            "name": "Ghost CMS",
+            "category": "Web & CMS",
+            "description": "Modern publishing platform for newsletters, blogs, and memberships.",
+            "icon": "bi-journal-richtext",
+            "color": "#15171a",
+            "image": "ghost:5-alpine",
+            "defaultPort": 2368,
+            "containerPort": 2368,
+            "volumes": ["./ghost_data:/var/lib/ghost/content"],
+            "fields": [
+                { "key": "port", "label": "Web Port", "type": "number", "default": "2368" },
+                { "key": "url", "label": "Public URL", "type": "text", "default": "http://localhost:2368" }
+            ]
+        }),
+        json!({
+            "id": "nginx-proxy-manager",
+            "name": "Nginx Proxy Manager",
+            "category": "Web & CMS",
+            "description": "Visual reverse proxy UI with free Let's Encrypt SSL certificates.",
+            "icon": "bi-diagram-3",
+            "color": "#f15a29",
+            "image": "jc21/nginx-proxy-manager:latest",
+            "defaultPort": 81,
+            "containerPort": 81,
+            "volumes": ["./data:/data", "./letsencrypt:/etc/letsencrypt"],
+            "fields": [{ "key": "port", "label": "Admin Port", "type": "number", "default": "81" }]
+        }),
+        json!({
+            "id": "strapi",
+            "name": "Strapi",
+            "category": "Web & CMS",
+            "description": "Open-source headless CMS for building customizable REST and GraphQL APIs.",
+            "icon": "bi-braces-asterisk",
+            "color": "#4945ff",
+            "image": "strapi/strapi:latest",
+            "defaultPort": 1337,
+            "containerPort": 1337,
+            "volumes": ["./strapi_app:/srv/app"],
+            "fields": [{ "key": "port", "label": "API Port", "type": "number", "default": "1337" }]
+        }),
+        json!({
+            "id": "directus",
+            "name": "Directus",
+            "category": "Web & CMS",
+            "description": "Instant REST & GraphQL API and no-code data studio on any SQL database.",
+            "icon": "bi-grid-1x2",
+            "color": "#6644ff",
+            "image": "directus/directus:latest",
+            "defaultPort": 8055,
+            "containerPort": 8055,
+            "volumes": ["./uploads:/directus/uploads", "./database:/directus/database"],
+            "fields": [
+                { "key": "port", "label": "Web Port", "type": "number", "default": "8055" },
+                { "key": "ADMIN_EMAIL", "label": "Admin Email", "type": "text", "default": "admin@example.com" },
+                { "key": "ADMIN_PASSWORD", "label": "Admin Password", "type": "password", "default": "ChangeMe123!" }
+            ]
+        }),
+        json!({
+            "id": "wikijs",
+            "name": "Wiki.js",
+            "category": "Web & CMS",
+            "description": "Modern, lightweight, and powerful wiki app built on Node.js.",
+            "icon": "bi-book",
+            "color": "#1976d2",
+            "image": "ghcr.io/requarks/wiki:2",
+            "defaultPort": 3008,
+            "containerPort": 3000,
+            "volumes": ["./wiki_data:/wiki/data"],
+            "fields": [
+                { "key": "port", "label": "Web Port", "type": "number", "default": "3008" },
+                { "key": "DB_TYPE", "label": "DB Type (sqlite/postgres)", "type": "text", "default": "sqlite" },
+                { "key": "DB_FILEPATH", "label": "SQLite Path", "type": "text", "default": "/wiki/data/database.sqlite" }
+            ]
+        }),
+        // ── AI & LLM (5) ──
+        json!({
+            "id": "open-webui",
+            "name": "Open WebUI",
+            "category": "AI & LLM",
+            "description": "User-friendly ChatGPT-like web interface for Ollama and OpenAI-compatible APIs.",
+            "icon": "bi-robot",
+            "color": "#38bdf8",
+            "image": "ghcr.io/open-webui/open-webui:main",
+            "defaultPort": 3005,
+            "containerPort": 8080,
+            "volumes": ["./open_webui_data:/app/backend/data"],
+            "fields": [
+                { "key": "port", "label": "Web Port", "type": "number", "default": "3005" },
+                { "key": "OLLAMA_BASE_URL", "label": "Ollama URL", "type": "text", "default": "http://host.docker.internal:11434" }
+            ]
+        }),
+        json!({
+            "id": "ollama",
+            "name": "Ollama",
+            "category": "AI & LLM",
+            "description": "Run Llama 3, Mistral, DeepSeek, and other LLMs locally via simple API.",
+            "icon": "bi-cpu",
+            "color": "#f8fafc",
+            "image": "ollama/ollama:latest",
+            "defaultPort": 11434,
+            "containerPort": 11434,
+            "volumes": ["./ollama_data:/root/.ollama"],
+            "fields": [{ "key": "port", "label": "API Port", "type": "number", "default": "11434" }]
+        }),
+        json!({
+            "id": "flowise",
+            "name": "Flowise AI",
+            "category": "AI & LLM",
+            "description": "Drag & drop UI to build customized LLM flows, RAG pipelines, and AI agents.",
+            "icon": "bi-node-plus",
+            "color": "#8b5cf6",
+            "image": "flowiseai/flowise:latest",
+            "defaultPort": 3002,
+            "containerPort": 3000,
+            "volumes": ["./flowise_data:/root/.flowise"],
+            "fields": [
+                { "key": "port", "label": "Web Port", "type": "number", "default": "3002" },
+                { "key": "FLOWISE_USERNAME", "label": "Username", "type": "text", "default": "admin" },
+                { "key": "FLOWISE_PASSWORD", "label": "Password", "type": "password", "default": "ChangeMe123!" }
+            ]
+        }),
+        json!({
+            "id": "dify-web",
+            "name": "Dify Web",
+            "category": "AI & LLM",
+            "description": "Open-source LLM app development platform with agentic workflows and RAG.",
+            "icon": "bi-stars",
+            "color": "#2563eb",
+            "image": "langgenius/dify-web:latest",
+            "defaultPort": 3006,
+            "containerPort": 3000,
+            "volumes": [],
+            "fields": [{ "key": "port", "label": "Web Port", "type": "number", "default": "3006" }]
+        }),
+        json!({
+            "id": "qdrant",
+            "name": "Qdrant Vector DB",
+            "category": "AI & LLM",
+            "description": "High-performance vector similarity search engine for AI/RAG applications.",
+            "icon": "bi-hexagon",
+            "color": "#dc244c",
+            "image": "qdrant/qdrant:latest",
+            "defaultPort": 6333,
+            "containerPort": 6333,
+            "volumes": ["./qdrant_storage:/qdrant/storage"],
+            "fields": [{ "key": "port", "label": "REST/UI Port", "type": "number", "default": "6333" }]
+        }),
+        // ── Dev & Tools (7) ──
         json!({
             "id": "portainer",
             "name": "Portainer CE",
-            "category": "management",
+            "category": "Dev & Tools",
             "description": "Lightweight Docker management UI for containers, images, networks, and volumes.",
             "icon": "bi-box-seam",
             "color": "#13bef9",
+            "image": "portainer/portainer-ce:latest",
             "defaultPort": 9443,
-            "fields": [{ "name": "port", "label": "Web Port", "default": "9443" }]
-        }),
-        json!({
-            "id": "uptime-kuma",
-            "name": "Uptime Kuma",
-            "category": "monitoring",
-            "description": "Self-hosted monitoring tool with notifications for HTTP(s), TCP, DNS, and Docker.",
-            "icon": "bi-activity",
-            "color": "#5cdd8b",
-            "defaultPort": 3001,
-            "fields": [{ "name": "port", "label": "Web Port", "default": "3001" }]
+            "containerPort": 9443,
+            "volumes": ["/var/run/docker.sock:/var/run/docker.sock", "./portainer_data:/data"],
+            "fields": [{ "key": "port", "label": "HTTPS Port", "type": "number", "default": "9443" }]
         }),
         json!({
             "id": "gitea",
             "name": "Gitea",
-            "category": "devtools",
+            "category": "Dev & Tools",
             "description": "Painless self-hosted Git service with issues, pull requests, and CI/CD.",
             "icon": "bi-git",
             "color": "#609926",
+            "image": "gitea/gitea:latest",
             "defaultPort": 3000,
-            "fields": [{ "name": "port", "label": "HTTP Port", "default": "3000" }]
+            "containerPort": 3000,
+            "volumes": ["./gitea_data:/data"],
+            "fields": [{ "key": "port", "label": "HTTP Port", "type": "number", "default": "3000" }]
+        }),
+        json!({
+            "id": "code-server",
+            "name": "VS Code Server",
+            "category": "Dev & Tools",
+            "description": "Run full VS Code inside your browser on your own server.",
+            "icon": "bi-code-square",
+            "color": "#007acc",
+            "image": "lscr.io/linuxserver/code-server:latest",
+            "defaultPort": 8443,
+            "containerPort": 8443,
+            "volumes": ["./config:/config"],
+            "fields": [
+                { "key": "port", "label": "Web Port", "type": "number", "default": "8443" },
+                { "key": "PASSWORD", "label": "Access Password", "type": "password", "default": "ChangeMe123!" }
+            ]
+        }),
+        json!({
+            "id": "n8n",
+            "name": "n8n Automation",
+            "category": "Dev & Tools",
+            "description": "Fair-code workflow automation tool with 400+ integrations and AI nodes.",
+            "icon": "bi-shuffle",
+            "color": "#ff6c37",
+            "image": "docker.n8n.io/n8nio/n8n:latest",
+            "defaultPort": 5678,
+            "containerPort": 5678,
+            "volumes": ["./n8n_data:/home/node/.n8n"],
+            "fields": [
+                { "key": "port", "label": "Web Port", "type": "number", "default": "5678" },
+                { "key": "GENERIC_TIMEZONE", "label": "Timezone", "type": "text", "default": "Asia/Jakarta" }
+            ]
         }),
         json!({
             "id": "minio",
             "name": "MinIO S3",
-            "category": "storage",
+            "category": "Dev & Tools",
             "description": "High-performance S3-compatible object storage for backups and media.",
             "icon": "bi-hdd-network",
             "color": "#c72c48",
+            "image": "minio/minio:latest",
             "defaultPort": 9001,
-            "fields": [{ "name": "port", "label": "Console Port", "default": "9001" }]
+            "containerPort": 9001,
+            "volumes": ["./minio_data:/data"],
+            "command": "server /data --console-address \":9001\"",
+            "fields": [
+                { "key": "port", "label": "Console Port", "type": "number", "default": "9001" },
+                { "key": "MINIO_ROOT_USER", "label": "Root User", "type": "text", "default": "minioadmin" },
+                { "key": "MINIO_ROOT_PASSWORD", "label": "Root Password", "type": "password", "default": "ChangeMe123!" }
+            ]
+        }),
+        json!({
+            "id": "it-tools",
+            "name": "IT-Tools",
+            "category": "Dev & Tools",
+            "description": "Handy collection of 80+ developer utilities (JWT, base64, regex, cron, etc.).",
+            "icon": "bi-tools",
+            "color": "#10b981",
+            "image": "corentinth/it-tools:latest",
+            "defaultPort": 8085,
+            "containerPort": 80,
+            "volumes": [],
+            "fields": [{ "key": "port", "label": "Web Port", "type": "number", "default": "8085" }]
+        }),
+        json!({
+            "id": "docmost",
+            "name": "Docmost",
+            "category": "Dev & Tools",
+            "description": "Open-source collaborative wiki and documentation space (Notion alternative).",
+            "icon": "bi-file-earmark-text",
+            "color": "#4f46e5",
+            "image": "docmost/docmost:latest",
+            "defaultPort": 3007,
+            "containerPort": 3000,
+            "volumes": ["./docmost_data:/app/data/storage"],
+            "fields": [
+                { "key": "port", "label": "Web Port", "type": "number", "default": "3007" },
+                { "key": "APP_URL", "label": "App URL", "type": "text", "default": "http://localhost:3007" }
+            ]
+        }),
+        // ── Database (5) ──
+        json!({
+            "id": "postgres",
+            "name": "PostgreSQL 16",
+            "category": "Database",
+            "description": "Advanced open-source relational database known for reliability and extensibility.",
+            "icon": "bi-database-fill",
+            "color": "#336791",
+            "image": "postgres:16-alpine",
+            "defaultPort": 5433,
+            "containerPort": 5432,
+            "volumes": ["./pg_data:/var/lib/postgresql/data"],
+            "fields": [
+                { "key": "port", "label": "Host Port", "type": "number", "default": "5433" },
+                { "key": "POSTGRES_USER", "label": "Username", "type": "text", "default": "postgres" },
+                { "key": "POSTGRES_PASSWORD", "label": "Password", "type": "password", "default": "ChangeMe123!" },
+                { "key": "POSTGRES_DB", "label": "Default DB", "type": "text", "default": "appdb" }
+            ]
+        }),
+        json!({
+            "id": "mariadb",
+            "name": "MariaDB 11",
+            "category": "Database",
+            "description": "Fast, drop-in open-source MySQL-compatible relational database server.",
+            "icon": "bi-database",
+            "color": "#003545",
+            "image": "mariadb:11",
+            "defaultPort": 3307,
+            "containerPort": 3306,
+            "volumes": ["./mariadb_data:/var/lib/mysql"],
+            "fields": [
+                { "key": "port", "label": "Host Port", "type": "number", "default": "3307" },
+                { "key": "MARIADB_ROOT_PASSWORD", "label": "Root Password", "type": "password", "default": "ChangeMe123!" },
+                { "key": "MARIADB_DATABASE", "label": "Default DB", "type": "text", "default": "appdb" }
+            ]
+        }),
+        json!({
+            "id": "redis",
+            "name": "Redis 7",
+            "category": "Database",
+            "description": "In-memory key-value data store for caching, sessions, and queues.",
+            "icon": "bi-lightning-charge",
+            "color": "#dc382d",
+            "image": "redis:7-alpine",
+            "defaultPort": 6380,
+            "containerPort": 6379,
+            "volumes": ["./redis_data:/data"],
+            "fields": [{ "key": "port", "label": "Host Port", "type": "number", "default": "6380" }]
+        }),
+        json!({
+            "id": "mongo",
+            "name": "MongoDB 7",
+            "category": "Database",
+            "description": "Popular NoSQL document database for scalable modern applications.",
+            "icon": "bi-leaf",
+            "color": "#47a248",
+            "image": "mongo:7",
+            "defaultPort": 27018,
+            "containerPort": 27017,
+            "volumes": ["./mongo_data:/data/db"],
+            "fields": [
+                { "key": "port", "label": "Host Port", "type": "number", "default": "27018" },
+                { "key": "MONGO_INITDB_ROOT_USERNAME", "label": "Root Username", "type": "text", "default": "root" },
+                { "key": "MONGO_INITDB_ROOT_PASSWORD", "label": "Root Password", "type": "password", "default": "ChangeMe123!" }
+            ]
+        }),
+        json!({
+            "id": "adminer",
+            "name": "Adminer",
+            "category": "Database",
+            "description": "Lightweight single-file web UI to manage MySQL, PostgreSQL, SQLite, and more.",
+            "icon": "bi-table",
+            "color": "#34567c",
+            "image": "adminer:latest",
+            "defaultPort": 8082,
+            "containerPort": 8080,
+            "volumes": [],
+            "fields": [{ "key": "port", "label": "Web Port", "type": "number", "default": "8082" }]
+        }),
+        // ── Media & Home (4) ──
+        json!({
+            "id": "jellyfin",
+            "name": "Jellyfin",
+            "category": "Media & Home",
+            "description": "Free open-source media server to stream movies, TV shows, and music.",
+            "icon": "bi-play-btn",
+            "color": "#00a4dc",
+            "image": "jellyfin/jellyfin:latest",
+            "defaultPort": 8096,
+            "containerPort": 8096,
+            "volumes": ["./config:/config", "./cache:/cache", "./media:/media"],
+            "fields": [{ "key": "port", "label": "Web Port", "type": "number", "default": "8096" }]
+        }),
+        json!({
+            "id": "immich",
+            "name": "Nextcloud",
+            "category": "Media & Home",
+            "description": "Self-hosted private cloud for files, photos, calendars, and collaboration.",
+            "icon": "bi-cloud-fill",
+            "color": "#0082c9",
+            "image": "nextcloud:stable",
+            "defaultPort": 8083,
+            "containerPort": 80,
+            "volumes": ["./nextcloud_data:/var/www/html"],
+            "fields": [{ "key": "port", "label": "Web Port", "type": "number", "default": "8083" }]
+        }),
+        json!({
+            "id": "homeassistant",
+            "name": "Home Assistant",
+            "category": "Media & Home",
+            "description": "Open-source smart home automation prioritizing local control and privacy.",
+            "icon": "bi-house-heart",
+            "color": "#18bcf2",
+            "image": "ghcr.io/home-assistant/home-assistant:stable",
+            "defaultPort": 8123,
+            "containerPort": 8123,
+            "volumes": ["./config:/config"],
+            "fields": [{ "key": "port", "label": "Web Port", "type": "number", "default": "8123" }]
+        }),
+        json!({
+            "id": "syncthing",
+            "name": "Syncthing",
+            "category": "Media & Home",
+            "description": "Continuous peer-to-peer file synchronization between your devices.",
+            "icon": "bi-arrow-repeat",
+            "color": "#0891b2",
+            "image": "lscr.io/linuxserver/syncthing:latest",
+            "defaultPort": 8384,
+            "containerPort": 8384,
+            "volumes": ["./config:/config", "./data:/data"],
+            "fields": [{ "key": "port", "label": "Web GUI Port", "type": "number", "default": "8384" }]
+        }),
+        // ── Monitoring & Security (4) ──
+        json!({
+            "id": "uptime-kuma",
+            "name": "Uptime Kuma",
+            "category": "Monitoring & Security",
+            "description": "Self-hosted monitoring tool with notifications for HTTP(s), TCP, DNS, and Docker.",
+            "icon": "bi-activity",
+            "color": "#5cdd8b",
+            "image": "louislam/uptime-kuma:1",
+            "defaultPort": 3001,
+            "containerPort": 3001,
+            "volumes": ["./kuma_data:/app/data"],
+            "fields": [{ "key": "port", "label": "Web Port", "type": "number", "default": "3001" }]
         }),
         json!({
             "id": "vaultwarden",
             "name": "Vaultwarden",
-            "category": "security",
+            "category": "Monitoring & Security",
             "description": "Unofficial Bitwarden-compatible password manager server written in Rust.",
             "icon": "bi-shield-lock",
             "color": "#175ddc",
+            "image": "vaultwarden/server:latest",
             "defaultPort": 8080,
-            "fields": [{ "name": "port", "label": "Web Port", "default": "8080" }]
+            "containerPort": 80,
+            "volumes": ["./vw_data:/data"],
+            "fields": [{ "key": "port", "label": "Web Port", "type": "number", "default": "8080" }]
         }),
-    ];
+        json!({
+            "id": "grafana",
+            "name": "Grafana",
+            "category": "Monitoring & Security",
+            "description": "Open-source analytics and interactive visualization dashboards.",
+            "icon": "bi-graph-up-arrow",
+            "color": "#f46800",
+            "image": "grafana/grafana-oss:latest",
+            "defaultPort": 3003,
+            "containerPort": 3000,
+            "volumes": ["./grafana_data:/var/lib/grafana"],
+            "fields": [
+                { "key": "port", "label": "Web Port", "type": "number", "default": "3003" },
+                { "key": "GF_SECURITY_ADMIN_PASSWORD", "label": "Admin Password", "type": "password", "default": "admin" }
+            ]
+        }),
+        json!({
+            "id": "adguard-home",
+            "name": "AdGuard Home",
+            "category": "Monitoring & Security",
+            "description": "Network-wide DNS ad & tracker blocker with web admin dashboard.",
+            "icon": "bi-shield-check",
+            "color": "#68bc71",
+            "image": "adguard/adguardhome:latest",
+            "defaultPort": 3004,
+            "containerPort": 3000,
+            "volumes": ["./work:/opt/adguardhome/work", "./conf:/opt/adguardhome/conf"],
+            "fields": [{ "key": "port", "label": "Setup UI Port", "type": "number", "default": "3004" }]
+        }),
+    ]
+}
+
+fn sanitize_compose_project(raw: &str, fallback: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(48)
+        .collect();
+    if cleaned.is_empty() {
+        fallback.to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn yaml_quote(s: &str) -> String {
+    let esc = s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "");
+    format!("\"{esc}\"")
+}
+
+pub async fn list_appstore(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "read")?;
+    let catalog = appstore_catalog_entries();
     Ok(ok(
         json!({ "catalog": catalog, "apps": catalog }),
         "Docker App Store catalog retrieved",
@@ -695,19 +1246,112 @@ pub async fn install_appstore(
         .template_id
         .as_deref()
         .or(body.id.as_deref())
-        .unwrap_or("");
-    let (image, port) = match tpl_id {
-        "portainer" => ("portainer/portainer-ce:latest", 9443),
-        "uptime-kuma" => ("louislam/uptime-kuma:1", 3001),
-        "gitea" => ("gitea/gitea:latest", 3000),
-        "minio" => ("minio/minio:latest", 9001),
-        "vaultwarden" => ("vaultwarden/server:latest", 8080),
-        _ => return Err(AppError::NotFound("App not found in store".into())),
+        .unwrap_or("")
+        .trim();
+    let custom_vals = body
+        .custom_values
+        .as_ref()
+        .and_then(|v| v.as_object());
+
+    let parse_port = |key: &str, default_p: u16| -> u16 {
+        custom_vals
+            .and_then(|m| m.get(key))
+            .and_then(|v| v.as_str().and_then(|s| s.trim().parse::<u16>().ok()).or_else(|| v.as_u64().map(|n| n as u16)))
+            .filter(|p| *p >= 1)
+            .unwrap_or(default_p)
     };
-    let project = body.project_name.unwrap_or_else(|| tpl_id.to_string());
-    let yaml = format!(
-        "services:\n  {project}:\n    image: {image}\n    restart: unless-stopped\n    ports:\n      - \"{port}:{port}\"\n"
+
+    // Custom Docker Hub image deploy path
+    if let Some(raw_img) = body.custom_image.as_deref().filter(|s| !s.trim().is_empty()) {
+        let image = validate_docker_image_ref(raw_img)?;
+        let host_port = parse_port("port", 8080);
+        let container_port = parse_port("containerPort", 80);
+        let fallback_name = image
+            .split('/')
+            .next_back()
+            .unwrap_or("dockerhub-app")
+            .split(':')
+            .next()
+            .unwrap_or("dockerhub-app");
+        let project = sanitize_compose_project(
+            body.project_name.as_deref().unwrap_or(fallback_name),
+            "dockerhub-app",
+        );
+        let yaml = format!(
+            "services:\n  {project}:\n    image: {}\n    restart: unless-stopped\n    ports:\n      - \"{host_port}:{container_port}\"\n",
+            yaml_quote(&image)
+        );
+        return deploy_compose(
+            State(ctx),
+            user,
+            axum::Json(DeployComposeRequest { project_name: project, yaml }),
+        )
+        .await;
+    }
+
+    // Curated catalog template deploy path
+    let catalog = appstore_catalog_entries();
+    let entry = catalog
+        .iter()
+        .find(|e| e.get("id").and_then(|v| v.as_str()) == Some(tpl_id))
+        .ok_or_else(|| AppError::NotFound("App not found in store".into()))?;
+
+    let image = entry
+        .get("image")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| AppError::Internal("Template image missing".into()))?;
+    let default_port = entry.get("defaultPort").and_then(|v| v.as_u64()).unwrap_or(8080) as u16;
+    let container_port = entry.get("containerPort").and_then(|v| v.as_u64()).unwrap_or(default_port as u64) as u16;
+    let host_port = parse_port("port", default_port);
+
+    let project = sanitize_compose_project(
+        body.project_name.as_deref().unwrap_or(tpl_id),
+        tpl_id,
     );
+
+    let mut yaml = format!(
+        "services:\n  {project}:\n    image: {}\n    restart: unless-stopped\n    ports:\n      - \"{host_port}:{container_port}\"\n",
+        yaml_quote(image)
+    );
+
+    if let Some(cmd) = entry.get("command").and_then(|v| v.as_str()) {
+        yaml.push_str(&format!("    command: {cmd}\n"));
+    }
+
+    if let Some(vols) = entry.get("volumes").and_then(|v| v.as_array()) {
+        if !vols.is_empty() {
+            yaml.push_str("    volumes:\n");
+            for v in vols {
+                if let Some(vs) = v.as_str() {
+                    yaml.push_str(&format!("      - {}\n", yaml_quote(vs)));
+                }
+            }
+        }
+    }
+
+    let mut env_lines = Vec::new();
+    if let Some(fields) = entry.get("fields").and_then(|v| v.as_array()) {
+        for f in fields {
+            let key = f.get("key").and_then(|v| v.as_str()).unwrap_or("");
+            if key.is_empty() || key == "port" || key == "containerPort" {
+                continue;
+            }
+            let val = custom_vals
+                .and_then(|m| m.get(key))
+                .and_then(|v| v.as_str())
+                .or_else(|| f.get("default").and_then(|v| v.as_str()))
+                .unwrap_or("");
+            if !val.is_empty() {
+                env_lines.push(format!("      {key}: {}", yaml_quote(val)));
+            }
+        }
+    }
+    if !env_lines.is_empty() {
+        yaml.push_str("    environment:\n");
+        yaml.push_str(&env_lines.join("\n"));
+        yaml.push('\n');
+    }
+
     deploy_compose(
         State(ctx),
         user,
@@ -948,4 +1592,40 @@ pub async fn scan_image_trivy(
         }),
         "Pemindaian kerentanan image Docker selesai",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn appstore_catalog_has_30_plus_valid_apps() {
+        let catalog = appstore_catalog_entries();
+        assert!(
+            catalog.len() >= 30,
+            "expected at least 30 apps, got {}",
+            catalog.len()
+        );
+        for app in &catalog {
+            assert!(app.get("id").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()));
+            assert!(app.get("image").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()));
+            let fields = app.get("fields").and_then(|v| v.as_array()).expect("fields array");
+            for f in fields {
+                assert!(
+                    f.get("key").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()),
+                    "field missing key in {:?}",
+                    app.get("id")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn validate_docker_image_ref_checks_format() {
+        assert!(validate_docker_image_ref("nginx:latest").is_ok());
+        assert!(validate_docker_image_ref("ghcr.io/open-webui/open-webui:main").is_ok());
+        assert!(validate_docker_image_ref("a").is_err());
+        assert!(validate_docker_image_ref("-bad").is_err());
+        assert!(validate_docker_image_ref("nginx; rm -rf /").is_err());
+    }
 }
