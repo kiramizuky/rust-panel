@@ -2248,7 +2248,27 @@ mod tests {
     fn path_traversal_is_blocked() {
         let root = PathBuf::from("/var/panelku");
         assert!(resolve_safe_path(&root, "../../etc/passwd").is_err());
+        assert!(resolve_safe_path(&root, "a/../../etc/shadow").is_err());
+        assert!(resolve_safe_path(&root, "foo\0bar").is_err());
         assert!(resolve_safe_path(&root, "app/index.html").is_ok());
+        assert!(resolve_safe_path(&root, "/subdir/file.txt").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_escape_outside_root_is_blocked() {
+        let nonce = uuid::Uuid::new_v4();
+        let root = std::env::temp_dir().join(format!("panelku_fm_root_{nonce}"));
+        let outside = std::env::temp_dir().join(format!("panelku_fm_outside_{nonce}.txt"));
+        std::fs::create_dir_all(&root).expect("create root");
+        std::fs::write(&outside, b"secret").expect("create outside");
+        let link = root.join("escape_link");
+        std::os::unix::fs::symlink(&outside, &link).expect("create symlink");
+
+        let res = resolve_safe_path(&root, "escape_link");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&outside);
+        assert!(matches!(res, Err(AppError::Forbidden(_))));
     }
 
     #[test]

@@ -300,4 +300,52 @@ mod tests {
         assert!(parse_method("INVALID METHOD").is_err());
         assert!(default_client().is_ok());
     }
+
+    #[test]
+    fn private_and_reserved_ip_detection() {
+        let blocked = [
+            "127.0.0.1",
+            "::1",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "fe80::1",
+            "100.64.0.1",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+            "fc00::1",
+        ];
+        for raw in blocked {
+            let ip: std::net::IpAddr = raw.parse().expect("valid ip");
+            assert!(is_private_or_reserved_ip(ip), "expected {raw} to be blocked");
+        }
+
+        let public = ["1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"];
+        for raw in public {
+            let ip: std::net::IpAddr = raw.parse().expect("valid ip");
+            assert!(
+                !is_private_or_reserved_ip(ip),
+                "expected {raw} to be allowed"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn validate_public_url_rejects_unsafe_targets() {
+        let bad_urls = [
+            "",
+            "file:///etc/passwd",
+            "ftp://example.com/file",
+            "http://localhost:8080",
+            "http://metadata.google.internal/computeMetadata/v1/",
+            "not a url",
+        ];
+        for url in bad_urls {
+            assert!(
+                validate_public_url(url).await.is_err(),
+                "expected URL to be rejected: {url}"
+            );
+        }
+    }
 }

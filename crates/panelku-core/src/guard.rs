@@ -182,4 +182,36 @@ mod tests {
             .try_acquire("plugin:php-manager")
             .expect("lock released after owned drop");
     }
+
+    #[tokio::test]
+    async fn guard_async_handles_ok_error_and_timeout() {
+        let ok_res = guard_async("test-ok", 500, -1, || async { Ok(42) }).await;
+        assert!(ok_res.ok);
+        assert_eq!(ok_res.status, "ok");
+        assert_eq!(ok_res.data, 42);
+        assert!(ok_res.error.is_none());
+
+        let err_res = guard_async("test-err", 500, -1, || async {
+            Err::<i32, _>(anyhow::anyhow!("boom"))
+        })
+        .await;
+        assert!(!err_res.ok);
+        assert_eq!(err_res.status, "degraded");
+        assert_eq!(err_res.data, -1);
+        assert!(err_res.error.as_deref().unwrap_or("").contains("boom"));
+
+        let timeout_res = guard_async("test-timeout", 20, 0, || async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            Ok(99)
+        })
+        .await;
+        assert!(!timeout_res.ok);
+        assert_eq!(timeout_res.status, "degraded");
+        assert_eq!(timeout_res.data, 0);
+        assert!(timeout_res
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("timed out"));
+    }
 }

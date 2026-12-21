@@ -336,3 +336,50 @@ async fn authenticate_scoped_token(db: &SqlitePool, token: &str) -> Result<AuthU
         permissions,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_user(is_super_admin: bool, perms: &[&str]) -> AuthUser {
+        AuthUser {
+            id: "u-test".into(),
+            username: "tester".into(),
+            role_id: "r-test".into(),
+            is_super_admin,
+            permissions: perms.iter().map(|p| (*p).to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn super_admin_and_wildcard_allow_everything() {
+        let super_user = make_user(true, &[]);
+        assert!(super_user.require_permission("users", "delete").is_ok());
+
+        let wildcard_user = make_user(false, &["*"]);
+        assert!(wildcard_user.require_permission("firewall", "manage").is_ok());
+    }
+
+    #[test]
+    fn exact_and_resource_wildcard_permissions() {
+        let user = make_user(false, &["websites:read", "docker:*"]);
+        assert!(user.require_permission("websites", "read").is_ok());
+        assert!(user.require_permission("websites", "delete").is_err());
+        assert!(user.require_permission("docker", "restart").is_ok());
+        assert!(user.require_permission("database", "read").is_err());
+    }
+
+    #[test]
+    fn manage_action_accepts_legacy_crud_permissions() {
+        for compat in ["execute", "update", "create", "delete"] {
+            let perm = format!("firewall:{compat}");
+            let user = make_user(false, &[perm.as_str()]);
+            assert!(
+                user.require_permission("firewall", "manage").is_ok(),
+                "expected {perm} to satisfy firewall:manage"
+            );
+        }
+        let read_only = make_user(false, &["firewall:read"]);
+        assert!(read_only.require_permission("firewall", "manage").is_err());
+    }
+}

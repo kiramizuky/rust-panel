@@ -725,3 +725,47 @@ pub(crate) async fn block_ip_in_firewall(ip: &str) -> Result<String, String> {
         Err(msg)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_optional_port_validates_bounds() {
+        assert_eq!(parse_optional_port(None).expect("none"), None);
+        let null_val = json!(null);
+        assert_eq!(parse_optional_port(Some(&null_val)).expect("null"), None);
+        let any_val = json!("any");
+        assert_eq!(parse_optional_port(Some(&any_val)).expect("any"), None);
+        let p443 = json!(443);
+        assert_eq!(parse_optional_port(Some(&p443)).expect("443"), Some(443));
+        let p80 = json!("80");
+        assert_eq!(parse_optional_port(Some(&p80)).expect("80"), Some(80));
+
+        assert!(parse_optional_port(Some(&json!(0))).is_err());
+        assert!(parse_optional_port(Some(&json!(70000))).is_err());
+        assert!(parse_optional_port(Some(&json!("abc"))).is_err());
+    }
+
+    #[test]
+    fn normalize_from_source_validates_ipv4_and_cidr() {
+        assert_eq!(normalize_from_source(None).expect("none"), None);
+        assert_eq!(normalize_from_source(Some("any")).expect("any"), None);
+        assert_eq!(
+            normalize_from_source(Some("0.0.0.0/0")).expect("all"),
+            None
+        );
+        assert_eq!(
+            normalize_from_source(Some("127.0.0.1")).expect("loopback"),
+            Some("127.0.0.1".into())
+        );
+        assert_eq!(
+            normalize_from_source(Some("192.168.1.0/24")).expect("cidr"),
+            Some("192.168.1.0/24".into())
+        );
+
+        assert!(normalize_from_source(Some("192.168.1.0/33")).is_err());
+        assert!(normalize_from_source(Some("not-an-ip")).is_err());
+        assert!(normalize_from_source(Some("; rm -rf /")).is_err());
+    }
+}

@@ -1,0 +1,19 @@
+[Unit]
+Description=PanelKu Fleet Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/panelku/agent.env
+ExecStart=/usr/local/bin/panelku-agent
+Restart=always
+RestartSec=5
+UMask=0077
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

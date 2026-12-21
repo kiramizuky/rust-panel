@@ -52,3 +52,9 @@ futures-util = "0.3"
 minijinja = { version = "2.5", features = ["loader"] }
 socketioxide = "0.16"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

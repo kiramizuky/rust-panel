@@ -258,3 +258,116 @@ pub async fn verify_audit_chain(db: &SqlitePool) -> Result<Value, sqlx::Error> {
         "headHash": head_hash,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    #[test]
+    fn sha256_hex_matches_standard_vectors() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn hmac_sha256_verification_cases() {
+        // RFC 4231 Test Case 2 (secret = "Jefe", payload = "what do ya want for nothing?")
+        let sig = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
+        assert!(verify_hmac_sha256_hex(
+            "Jefe",
+            b"what do ya want for nothing?",
+            sig
+        ));
+        assert!(verify_hmac_sha256_hex(
+            "Jefe",
+            b"what do ya want for nothing?",
+            &format!("sha256={sig}")
+        ));
+        assert!(!verify_hmac_sha256_hex(
+            "Jefe",
+            b"tampered payload",
+            sig
+        ));
+        assert!(!verify_hmac_sha256_hex("Jefe", b"x", "short"));
+
+        // Long secret (> 64 bytes) should still verify deterministically
+        let long_secret = "s".repeat(100);
+        assert!(!verify_hmac_sha256_hex(&long_secret, b"hello", sig));
+    }
+
+    #[tokio::test]
+    async fn audit_chain_validates_empty_and_detects_tampering() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite");
+        crate::db::MIGRATOR.run(&pool).await.expect("migrations");
+
+        let empty_res = verify_audit_chain(&pool).await.expect("verify empty");
+        assert_eq!(empty_res["valid"], json!(true));
+        assert_eq!(empty_res["totalEntries"], json!(0));
+
+        let audit_id = "audit-test-1";
+        let action = "firewall.add";
+        let resource = "firewall";
+        let status = "success";
+        let details = "allow 443/tcp";
+        let created_at = "2026-12-20T00:00:00Z";
+
+        sqlx::query(
+            "INSERT INTO audit_logs (id, user_id, username, action, resource, resource_id, details, status, created_at)
+             VALUES (?1, NULL, 'admin', ?2, ?3, NULL, ?4, ?5, ?6)",
+        )
+        .bind(audit_id)
+        .bind(action)
+        .bind(resource)
+        .bind(details)
+        .bind(status)
+        .bind(created_at)
+        .execute(&pool)
+        .await
+        .expect("insert audit_logs");
+
+        let prev_hash = "0".repeat(64);
+        let payload_hash = sha256_hex(
+            format!("{audit_id}|{action}|{resource}|{status}|{details}|{created_at}").as_bytes(),
+        );
+        let entry_hash = sha256_hex(format!("{prev_hash}|{payload_hash}").as_bytes());
+
+        sqlx::query(
+            "INSERT INTO audit_chain (audit_id, prev_hash, entry_hash, payload_hash, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )
+        .bind(audit_id)
+        .bind(&prev_hash)
+        .bind(&entry_hash)
+        .bind(&payload_hash)
+        .bind(created_at)
+        .execute(&pool)
+        .await
+        .expect("insert audit_chain");
+
+        let valid_res = verify_audit_chain(&pool).await.expect("verify valid");
+        assert_eq!(valid_res["valid"], json!(true));
+        assert_eq!(valid_res["totalEntries"], json!(1));
+        assert_eq!(valid_res["headHash"], json!(entry_hash));
+
+        sqlx::query("UPDATE audit_logs SET details = 'tampered' WHERE id = ?1")
+            .bind(audit_id)
+            .execute(&pool)
+            .await
+            .expect("tamper audit_logs");
+
+        let tampered_res = verify_audit_chain(&pool).await.expect("verify tampered");
+        assert_eq!(tampered_res["valid"], json!(false));
+        assert_eq!(tampered_res["brokenAtSeq"], json!(1));
+    }
+}

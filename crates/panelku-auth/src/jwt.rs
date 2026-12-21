@@ -77,4 +77,19 @@ mod tests {
         assert!(claims.is_super_admin);
         assert_eq!(claims.token_type, "access");
     }
+
+    #[test]
+    fn jwt_temp_2fa_and_rejection_cases() {
+        let temp = sign_temp_2fa_token("test-secret", "u2", "alice").expect("temp sign");
+        let claims = verify_token("test-secret", &temp).expect("temp verify");
+        assert_eq!(claims.sub, "u2");
+        assert_eq!(claims.username, "alice");
+        assert_eq!(claims.token_type, "2fa_temp");
+        assert!(!claims.is_super_admin);
+
+        assert!(verify_token("wrong-secret", &temp).is_err());
+
+        let tampered = format!("{temp}x");
+        assert!(verify_token("test-secret", &tampered).is_err());
+    }
 }

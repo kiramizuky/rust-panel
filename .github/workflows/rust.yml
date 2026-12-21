@@ -52,12 +52,26 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run ShellCheck on install.sh
+      - name: Run ShellCheck on install.sh & packaging scripts
         run: |
           if ! command -v shellcheck >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
           fi
-          shellcheck -S warning install.sh
+          shellcheck -S warning install.sh packaging/*.sh
+
+      - name: Verify frontend JS syntax
+        run: |
+          if ! command -v node >/dev/null 2>&1; then
+            echo "ERROR: node is required to check public/js/*.js syntax"
+            exit 1
+          fi
+          for f in public/js/*.js; do
+            case "$f" in
+              *.min.js) continue ;;
+            esac
+            node --check "$f"
+          done
+          echo "Verified JS syntax across public/js/*.js."
 
       - name: Scan for leaked secrets & sensitive files
         run: |
