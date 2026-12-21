@@ -270,10 +270,10 @@ async fn main() -> anyhow::Result<()> {
             ServeFile::new(config.static_dir.join("favicon.png")),
         )
         .fallback_service(ServeDir::new(&config.static_dir))
+        .layer(CompressionLayer::new())
         .layer(socketio_layer)
         .layer(middleware::from_fn_with_state(sec_mw_state, waf_and_rate_limit))
         .layer(middleware::from_fn(security_headers))
-        .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 

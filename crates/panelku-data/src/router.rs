@@ -66,6 +66,9 @@ where
             "/api/database/credentials",
             get(database::get_db_credentials).post(database::save_db_credentials),
         )
+        .route("/api/database/credentials/test", post(database::test_db_connection))
+        .route("/api/database/credentials/activate", post(database::activate_db_credential))
+        .route("/api/database/credentials/{engine}/{id}", delete(database::delete_db_credential))
         .route("/api/database/query-history", get(database::query_history))
         .route("/api/database/query-history/clear", post(database::clear_query_history))
         .route("/api/database/export", post(database::export_table))

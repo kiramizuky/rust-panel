@@ -278,6 +278,7 @@ pub async fn waf_and_rate_limit(
     let path = req.uri().path().to_string();
 
     if is_static_asset(&path)
+        || path.starts_with("/socket.io/")
         || path == "/health"
         || path == "/api/health"
         || path == "/api/gateway/pow/verify"

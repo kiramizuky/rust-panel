@@ -94,18 +94,19 @@ const TerminalPage = (() => {
       });
     }
 
-    // Init Socket with dynamic auth token and polling fallback
+    // Init Socket with dynamic auth token and proxy/Cloudflare-friendly polling-first upgrade
     socket = io('/terminal', {
       auth: (cb) => {
         const token = LP.state.accessToken || localStorage.getItem('lp_token');
         cb({ token });
       },
-      transports: ['websocket', 'polling'],
+      transports: ['polling', 'websocket'],
+      upgrade: true,
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
       reconnectionDelayMax: 5000,
-      timeout: 20000,
+      timeout: 30000,
     });
 
     socket.on('connect', () => {
@@ -246,7 +247,7 @@ const TerminalPage = (() => {
       }
     });
 
-    socket.on('disconnect', (reason) => {
+    socket.on('disconnect', async (reason) => {
       stopHeartbeat();
       updateStatusUI('reconnecting', `Disconnected (${reason})`);
       Object.keys(tabs).forEach(id => {
@@ -255,20 +256,26 @@ const TerminalPage = (() => {
           tab.term.write('\r\n\x1b[33m[Connection lost. Attempting to resume session...]\x1b[0m\r\n');
         }
       });
+      // Socket.IO does not auto-reconnect after server-initiated disconnect (e.g. expired 15m JWT)
+      if (reason === 'io server disconnect' && socket) {
+        try {
+          await LP.refreshToken();
+        } catch (_) {}
+        setTimeout(() => {
+          if (socket && !socket.connected) socket.connect();
+        }, 1000);
+      }
     });
 
     socket.on('connect_error', async (err) => {
       console.warn('Terminal WS Connect Error:', err.message);
       updateStatusUI('reconnecting', 'Authenticating / Reconnecting...');
-      if (err.message && (err.message.includes('Authentication') || err.message.includes('token') || err.message.includes('Unauthorized'))) {
-        try {
-          const refreshed = await LP.refreshToken();
-          if (refreshed && socket) {
-            socket.auth = { token: LP.state.accessToken || localStorage.getItem('lp_token') };
-            socket.connect();
-          }
-        } catch (_) {}
-      }
+      try {
+        const refreshed = await LP.refreshToken();
+        if (refreshed && socket && !socket.connected) {
+          socket.connect();
+        }
+      } catch (_) {}
     });
 
     // Handle tab wake / visibility change
@@ -276,7 +283,6 @@ const TerminalPage = (() => {
       if (!document.hidden) {
         if (socket && !socket.connected) {
           updateStatusUI('reconnecting', 'Waking connection...');
-          socket.auth = { token: LP.state.accessToken || localStorage.getItem('lp_token') };
           socket.connect();
         } else if (activeTabId && tabs[activeTabId]) {
           try {

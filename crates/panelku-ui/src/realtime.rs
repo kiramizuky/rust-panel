@@ -20,7 +20,13 @@ struct PtySessionHandle {
     owner_user_id: String,
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
+    active_socket: Mutex<Option<SocketRef>>,
+    output_buffer: Mutex<Vec<u8>>,
+    total_offset: Mutex<usize>,
+    exited: Mutex<Option<u32>>,
 }
+
+const MAX_TERMINAL_SCROLLBACK_BYTES: usize = 128 * 1024;
 
 fn extract_token(socket: &SocketRef, auth: Option<&Value>) -> Option<String> {
     if let Some(t) = auth
@@ -156,7 +162,11 @@ pub fn init_socketio(
     db: sqlx::SqlitePool,
     app_secret: String,
 ) -> SocketIoLayer {
-    let (layer, io) = SocketIo::new_layer();
+    let (layer, io) = SocketIo::builder()
+        .ping_interval(Duration::from_secs(10))
+        .ping_timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(30))
+        .build_layer();
     let pty_sessions: Arc<DashMap<String, Arc<PtySessionHandle>>> = Arc::new(DashMap::new());
 
     let secret_root = app_secret.clone();
@@ -339,8 +349,12 @@ pub fn init_socketio(
                         owner_user_id,
                         master: Mutex::new(pair.master),
                         writer: Mutex::new(writer),
+                        active_socket: Mutex::new(Some(socket.clone())),
+                        output_buffer: Mutex::new(Vec::with_capacity(8192)),
+                        total_offset: Mutex::new(0),
+                        exited: Mutex::new(None),
                     });
-                    sessions.insert(session_id.clone(), handle);
+                    sessions.insert(session_id.clone(), Arc::clone(&handle));
 
                     let _ = socket.emit("terminal:created", &json!({ "sessionId": session_id }));
 
@@ -361,24 +375,61 @@ pub fn init_socketio(
                     });
 
                     let sid_out = session_id.clone();
-                    let sock_out = socket.clone();
                     let sessions_exit = Arc::clone(&sessions);
+                    let handle_out = Arc::clone(&handle);
                     tokio::spawn(async move {
                         while let Some(bytes) = rx.recv().await {
-                            let text = String::from_utf8_lossy(&bytes).into_owned();
-                            if sock_out
-                                .emit("terminal:data", &json!({ "sessionId": sid_out, "data": text }))
-                                .is_err()
-                            {
-                                break;
+                            let new_offset = {
+                                let mut buf_guard = handle_out.output_buffer.lock().unwrap_or_else(|e| e.into_inner());
+                                buf_guard.extend_from_slice(&bytes);
+                                if buf_guard.len() > MAX_TERMINAL_SCROLLBACK_BYTES {
+                                    let excess = buf_guard.len() - MAX_TERMINAL_SCROLLBACK_BYTES;
+                                    buf_guard.drain(0..excess);
+                                }
+                                let mut off_guard = handle_out.total_offset.lock().unwrap_or_else(|e| e.into_inner());
+                                *off_guard += bytes.len();
+                                *off_guard
+                            };
+
+                            let target_sock = handle_out
+                                .active_socket
+                                .lock()
+                                .ok()
+                                .and_then(|g| g.clone());
+                            if let Some(sock) = target_sock {
+                                let text = String::from_utf8_lossy(&bytes).into_owned();
+                                if sock
+                                    .emit(
+                                        "terminal:data",
+                                        &json!({ "sessionId": sid_out, "data": text, "offset": new_offset }),
+                                    )
+                                    .is_err()
+                                {
+                                    // Clear stale socket so PTY continues running and buffering for re-attach
+                                    if let Ok(mut g) = handle_out.active_socket.lock() {
+                                        if g.as_ref().is_some_and(|cur| cur.id == sock.id) {
+                                            *g = None;
+                                        }
+                                    }
+                                }
                             }
                         }
                         let exit_code = exit_rx.await.unwrap_or(0);
+                        if let Ok(mut ex) = handle_out.exited.lock() {
+                            *ex = Some(exit_code);
+                        }
+                        let target_sock = handle_out
+                            .active_socket
+                            .lock()
+                            .ok()
+                            .and_then(|g| g.clone());
+                        if let Some(sock) = target_sock {
+                            let _ = sock.emit(
+                                "terminal:exit",
+                                &json!({ "sessionId": sid_out, "exitCode": exit_code }),
+                            );
+                        }
                         sessions_exit.remove(&sid_out);
-                        let _ = sock_out.emit(
-                            "terminal:exit",
-                            &json!({ "sessionId": sid_out, "exitCode": exit_code }),
-                        );
                     });
                 }
             });
@@ -392,7 +443,49 @@ pub fn init_socketio(
                     let sid = payload.get("sessionId").and_then(|v| v.as_str()).unwrap_or("");
                     if let Some(handle) = sessions.get(sid) {
                         if handle.owner_user_id == owner_id {
-                            let _ = socket.emit("terminal:attached", &json!({ "sessionId": sid }));
+                            if let Ok(mut sock_guard) = handle.active_socket.lock() {
+                                *sock_guard = Some(socket.clone());
+                            }
+                            if let (Some(cols), Some(rows)) = (
+                                payload.get("cols").and_then(|v| v.as_u64()),
+                                payload.get("rows").and_then(|v| v.as_u64()),
+                            ) {
+                                if let Ok(m) = handle.master.lock() {
+                                    let _ = m.resize(PtySize {
+                                        rows: rows.clamp(5, 200) as u16,
+                                        cols: cols.clamp(10, 500) as u16,
+                                        pixel_width: 0,
+                                        pixel_height: 0,
+                                    });
+                                }
+                            }
+                            let last_offset = payload
+                                .get("lastOffset")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0) as usize;
+                            let (missed_output, current_offset) = {
+                                let buf_guard = handle.output_buffer.lock().unwrap_or_else(|e| e.into_inner());
+                                let off_guard = handle.total_offset.lock().unwrap_or_else(|e| e.into_inner());
+                                let total = *off_guard;
+                                let buf_start = total.saturating_sub(buf_guard.len());
+                                let start_in_buf = last_offset.saturating_sub(buf_start).min(buf_guard.len());
+                                let missed = String::from_utf8_lossy(&buf_guard[start_in_buf..]).into_owned();
+                                (missed, total)
+                            };
+                            let _ = socket.emit(
+                                "terminal:attached",
+                                &json!({
+                                    "sessionId": sid,
+                                    "missedOutput": missed_output,
+                                    "offset": current_offset,
+                                }),
+                            );
+                            if let Some(code) = handle.exited.lock().ok().and_then(|g| *g) {
+                                let _ = socket.emit(
+                                    "terminal:exit",
+                                    &json!({ "sessionId": sid, "exitCode": code }),
+                                );
+                            }
                         } else {
                             let _ = socket.emit("terminal:error", &json!({
                                 "code": "FORBIDDEN",

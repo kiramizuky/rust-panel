@@ -24,6 +24,8 @@ pub struct DbEngineQuery {
     #[serde(alias = "name")]
     pub database: Option<String>,
     pub schema: Option<String>,
+    #[serde(alias = "profileId")]
+    pub profile_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -191,9 +193,179 @@ struct DbCred {
     password: String,
 }
 
-async fn load_db_cred(ctx: &DataCtx, engine: &str) -> DbCred {
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredCredProfile {
+    id: String,
+    label: String,
+    host: String,
+    port: u16,
+    username: String,
+    encrypted_password: String,
+    #[serde(default)]
+    is_active: bool,
+    #[serde(default)]
+    updated_at: String,
+}
+
+async fn load_cred_profiles(ctx: &DataCtx, engine: &str) -> Vec<StoredCredProfile> {
+    let list_key = format!("db_cred_profiles_{engine}");
+    let row: Option<(Option<String>,)> = sqlx::query_as("SELECT value FROM settings WHERE key = ?1")
+        .bind(&list_key)
+        .fetch_optional(&ctx.db)
+        .await
+        .ok()
+        .flatten();
+
+    if let Some(raw) = row.and_then(|(v,)| v) {
+        if let Ok(mut profiles) = serde_json::from_str::<Vec<StoredCredProfile>>(&raw) {
+            if !profiles.is_empty() {
+                if !profiles.iter().any(|p| p.is_active) {
+                    profiles[0].is_active = true;
+                }
+                return profiles;
+            }
+        }
+    }
+
+    // Migrate legacy single-profile `db_cred_{engine}` if present
+    let legacy_key = format!("db_cred_{engine}");
+    let legacy_row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = ?1")
+            .bind(&legacy_key)
+            .fetch_optional(&ctx.db)
+            .await
+            .ok()
+            .flatten();
+
+    if let Some(meta) = legacy_row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+    {
+        let default_port: u16 = if engine == "postgres" { 5432 } else { 3306 };
+        let default_user = if engine == "postgres" { "postgres" } else { "root" };
+        let host = meta
+            .get("host")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("127.0.0.1")
+            .to_string();
+        let port = meta
+            .get("port")
+            .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+            .map(|n| n.clamp(1, 65535) as u16)
+            .unwrap_or(default_port);
+        let username = meta
+            .get("username")
+            .or_else(|| meta.get("user"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(default_user)
+            .to_string();
+        let enc_pw = meta
+            .get("encryptedPassword")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .unwrap_or_default();
+        let updated_at = meta
+            .get("updatedAt")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        return vec![StoredCredProfile {
+            id: "default".to_string(),
+            label: format!("{username}@{host}:{port}"),
+            host,
+            port,
+            username,
+            encrypted_password: enc_pw,
+            is_active: true,
+            updated_at,
+        }];
+    }
+
+    Vec::new()
+}
+
+async fn save_cred_profiles(
+    ctx: &DataCtx,
+    engine: &str,
+    profiles: &[StoredCredProfile],
+) -> Result<(), AppError> {
+    let list_key = format!("db_cred_profiles_{engine}");
+    let now = chrono::Utc::now().to_rfc3339();
+    let json_str = serde_json::to_string(profiles)
+        .map_err(|e| AppError::Internal(format!("Serialize profiles error: {e}")))?;
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'json', 'database', ?4, ?4)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(&list_key)
+    .bind(&json_str)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    // Sync active profile to legacy `db_cred_{engine}` for full compatibility
+    let legacy_key = format!("db_cred_{engine}");
+    if let Some(active) = profiles.iter().find(|p| p.is_active).or_else(|| profiles.first()) {
+        let legacy_payload = json!({
+            "host": active.host,
+            "port": active.port,
+            "username": active.username,
+            "encryptedPassword": active.encrypted_password,
+            "updatedAt": now,
+        })
+        .to_string();
+        sqlx::query(
+            "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 'json', 'database', ?4, ?4)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        )
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(&legacy_key)
+        .bind(&legacy_payload)
+        .bind(&now)
+        .execute(&ctx.db)
+        .await?;
+    } else {
+        let _ = sqlx::query("DELETE FROM settings WHERE key = ?1")
+            .bind(&legacy_key)
+            .execute(&ctx.db)
+            .await;
+    }
+
+    Ok(())
+}
+
+async fn load_db_cred_for(ctx: &DataCtx, engine: &str, profile_id: Option<&str>) -> DbCred {
     let default_port: u16 = if engine == "postgres" { 5432 } else { 3306 };
     let default_user = if engine == "postgres" { "postgres" } else { "root" };
+    let profiles = load_cred_profiles(ctx, engine).await;
+
+    let selected = if let Some(pid) = profile_id.map(str::trim).filter(|s| !s.is_empty()) {
+        profiles.iter().find(|p| p.id == pid)
+    } else {
+        profiles.iter().find(|p| p.is_active).or_else(|| profiles.first())
+    };
+
+    if let Some(p) = selected {
+        let password = if p.encrypted_password.is_empty() {
+            String::new()
+        } else {
+            ctx.vault.decrypt(&p.encrypted_password).unwrap_or_default()
+        };
+        return DbCred {
+            host: p.host.clone(),
+            port: p.port,
+            username: p.username.clone(),
+            password,
+        };
+    }
+
     let env_host = if engine == "postgres" {
         std::env::var("DB_PG_HOST").ok()
     } else {
@@ -215,67 +387,16 @@ async fn load_db_cred(ctx: &DataCtx, engine: &str) -> DbCred {
         std::env::var("DB_MYSQL_PASSWORD").ok()
     };
 
-    let key = format!("db_cred_{engine}");
-    let row: Option<(Option<String>,)> = sqlx::query_as("SELECT value FROM settings WHERE key = ?1")
-        .bind(&key)
-        .fetch_optional(&ctx.db)
-        .await
-        .ok()
-        .flatten();
-
-    if let Some(meta) = row
-        .and_then(|(v,)| v)
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-    {
-        let host = meta
-            .get("host")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_string)
-            .or(env_host)
-            .unwrap_or_else(|| "127.0.0.1".into());
-        let port = meta
-            .get("port")
-            .and_then(|v| {
-                v.as_u64()
-                    .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
-            })
-            .map(|n| n.clamp(1, 65535) as u16)
-            .or(env_port)
-            .unwrap_or(default_port);
-        let username = meta
-            .get("username")
-            .or_else(|| meta.get("user"))
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_string)
-            .or(env_user)
-            .unwrap_or_else(|| default_user.into());
-        let password = meta
-            .get("encryptedPassword")
-            .and_then(|v| v.as_str())
-            .and_then(|enc| ctx.vault.decrypt(enc).ok())
-            .or_else(|| {
-                meta.get("password")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string)
-            })
-            .or(env_pass)
-            .unwrap_or_default();
-        return DbCred {
-            host,
-            port,
-            username,
-            password,
-        };
-    }
-
     DbCred {
         host: env_host.unwrap_or_else(|| "127.0.0.1".into()),
         port: env_port.unwrap_or(default_port),
         username: env_user.unwrap_or_else(|| default_user.into()),
         password: env_pass.unwrap_or_default(),
     }
+}
+
+async fn load_db_cred(ctx: &DataCtx, engine: &str) -> DbCred {
+    load_db_cred_for(ctx, engine, None).await
 }
 
 async fn run_cli_with_env(
@@ -328,6 +449,16 @@ async fn run_mysql_cmd(
     timeout_ms: u64,
 ) -> panelku_core::guard::CommandOutput {
     let cred = load_db_cred(ctx, "mysql").await;
+    run_mysql_cmd_with_cred(&cred, db, extra_args, sql, timeout_ms).await
+}
+
+async fn run_mysql_cmd_with_cred(
+    cred: &DbCred,
+    db: Option<&str>,
+    extra_args: &[&str],
+    sql: &str,
+    timeout_ms: u64,
+) -> panelku_core::guard::CommandOutput {
     let host_target = if cred.host.eq_ignore_ascii_case("localhost") {
         "127.0.0.1".to_string()
     } else {
@@ -399,6 +530,16 @@ async fn run_pg_cmd(
     timeout_ms: u64,
 ) -> panelku_core::guard::CommandOutput {
     let cred = load_db_cred(ctx, "postgres").await;
+    run_pg_cmd_with_cred(&cred, db, extra_args, sql, timeout_ms).await
+}
+
+async fn run_pg_cmd_with_cred(
+    cred: &DbCred,
+    db: Option<&str>,
+    extra_args: &[&str],
+    sql: &str,
+    timeout_ms: u64,
+) -> panelku_core::guard::CommandOutput {
     let is_local = is_local_host(&cred.host);
     let host_target = if cred.host.eq_ignore_ascii_case("localhost") {
         "127.0.0.1".to_string()
@@ -1397,6 +1538,8 @@ pub async fn table_info(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveDbCredBody {
+    pub id: Option<String>,
+    pub label: Option<String>,
     #[serde(alias = "type")]
     pub engine: String,
     pub host: Option<String>,
@@ -1405,6 +1548,39 @@ pub struct SaveDbCredBody {
     pub username: String,
     #[serde(default)]
     pub password: String,
+    #[serde(default)]
+    pub set_active: Option<bool>,
+    #[serde(default)]
+    pub clear_password: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivateCredBody {
+    #[serde(alias = "type")]
+    pub engine: String,
+    pub id: String,
+}
+
+fn profile_to_public_json(ctx: &DataCtx, engine: &str, p: &StoredCredProfile) -> Value {
+    let has_pw = !p.encrypted_password.is_empty()
+        && ctx
+            .vault
+            .decrypt(&p.encrypted_password)
+            .is_ok_and(|s| !s.is_empty());
+    json!({
+        "id": p.id,
+        "engine": engine,
+        "label": p.label,
+        "host": p.host,
+        "port": p.port,
+        "username": p.username,
+        "user": p.username,
+        "password": "",
+        "hasPassword": has_pw,
+        "isActive": p.is_active,
+        "updatedAt": p.updated_at,
+    })
 }
 
 pub async fn get_db_credentials(
@@ -1412,46 +1588,126 @@ pub async fn get_db_credentials(
     State(ctx): State<DataCtx>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "read")?;
-    let rows: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT key, value FROM settings WHERE key LIKE 'db_cred_%'")
-            .fetch_all(&ctx.db)
-            .await?;
-    let mut pg_obj = json!({ "host": "127.0.0.1", "port": 5432, "user": "postgres", "password": "" });
-    let mut my_obj = json!({ "host": "127.0.0.1", "port": 3306, "user": "root", "password": "" });
-    let creds: Vec<_> = rows
-        .into_iter()
-        .map(|(k, v)| {
-            let eng = k.trim_start_matches("db_cred_").to_string();
-            let meta: Value = v.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_else(|| json!({}));
-            if eng == "postgres" {
-                pg_obj = json!({
-                    "host": meta.get("host").cloned().unwrap_or_else(|| json!("127.0.0.1")),
-                    "port": meta.get("port").cloned().unwrap_or_else(|| json!(5432)),
-                    "user": meta.get("username").cloned().unwrap_or_else(|| json!("postgres")),
-                    "password": "",
-                    "hasPassword": meta.get("encryptedPassword").is_some(),
-                });
-            } else if eng == "mysql" {
-                my_obj = json!({
-                    "host": meta.get("host").cloned().unwrap_or_else(|| json!("127.0.0.1")),
-                    "port": meta.get("port").cloned().unwrap_or_else(|| json!(3306)),
-                    "user": meta.get("username").cloned().unwrap_or_else(|| json!("root")),
-                    "password": "",
-                    "hasPassword": meta.get("encryptedPassword").is_some(),
-                });
-            }
-            json!({
-                "engine": eng,
-                "host": meta.get("host"),
-                "port": meta.get("port"),
-                "username": meta.get("username"),
-                "hasPassword": meta.get("encryptedPassword").is_some(),
-            })
-        })
+    let pg_profiles = load_cred_profiles(&ctx, "postgres").await;
+    let my_profiles = load_cred_profiles(&ctx, "mysql").await;
+
+    let pg_public: Vec<Value> = pg_profiles
+        .iter()
+        .map(|p| profile_to_public_json(&ctx, "postgres", p))
         .collect();
+    let my_public: Vec<Value> = my_profiles
+        .iter()
+        .map(|p| profile_to_public_json(&ctx, "mysql", p))
+        .collect();
+
+    let pg_active = pg_profiles
+        .iter()
+        .find(|p| p.is_active)
+        .or_else(|| pg_profiles.first())
+        .map(|p| profile_to_public_json(&ctx, "postgres", p))
+        .unwrap_or_else(|| {
+            json!({ "id": "", "label": "Default", "host": "127.0.0.1", "port": 5432, "user": "postgres", "username": "postgres", "password": "", "hasPassword": false, "isActive": true })
+        });
+    let my_active = my_profiles
+        .iter()
+        .find(|p| p.is_active)
+        .or_else(|| my_profiles.first())
+        .map(|p| profile_to_public_json(&ctx, "mysql", p))
+        .unwrap_or_else(|| {
+            json!({ "id": "", "label": "Default", "host": "127.0.0.1", "port": 3306, "user": "root", "username": "root", "password": "", "hasPassword": false, "isActive": true })
+        });
+
+    let mut all_creds = pg_public.clone();
+    all_creds.extend(my_public.clone());
+
     Ok(ok(
-        json!({ "credentials": creds, "postgres": pg_obj, "mysql": my_obj }),
+        json!({
+            "credentials": all_creds,
+            "postgres": pg_active,
+            "mysql": my_active,
+            "profiles": {
+                "postgres": pg_public,
+                "mysql": my_public,
+            }
+        }),
         "Kredensial database diambil",
+    ))
+}
+
+pub async fn test_db_connection(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<SaveDbCredBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "read")?;
+    let engine = normalize_engine(Some(&body.engine))?;
+    if engine == "sqlite" {
+        return Ok(ok(
+            json!({ "connected": true, "latencyMs": 0, "version": "SQLite local" }),
+            "SQLite siap digunakan",
+        ));
+    }
+    let default_port = if engine == "postgres" { 5432 } else { 3306 };
+    let port = parse_port_value(&body.port, default_port);
+    let host = body
+        .host
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("127.0.0.1")
+        .to_string();
+    let username = body.username.trim().to_string();
+
+    // If password is blank and profile id is provided, reuse stored password for testing
+    let mut password = body.password.clone();
+    if password.is_empty() {
+        if let Some(pid) = body.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let profiles = load_cred_profiles(&ctx, engine).await;
+            if let Some(found) = profiles.iter().find(|p| p.id == pid) {
+                if !found.encrypted_password.is_empty() {
+                    password = ctx.vault.decrypt(&found.encrypted_password).unwrap_or_default();
+                }
+            }
+        }
+    }
+
+    let cred = DbCred {
+        host: host.clone(),
+        port,
+        username: username.clone(),
+        password,
+    };
+    let started = std::time::Instant::now();
+    let out = match engine {
+        "mysql" => run_mysql_cmd_with_cred(&cred, None, &["-N"], "SELECT VERSION();", 6_000).await,
+        "postgres" => {
+            run_pg_cmd_with_cred(&cred, Some("postgres"), &["-At"], "SELECT version();", 6_000)
+                .await
+        }
+        _ => unreachable!(),
+    };
+    let latency_ms = started.elapsed().as_millis() as u64;
+
+    if !out.ok {
+        let err_msg = out.stderr.trim();
+        return Err(AppError::BadRequest(format!(
+            "Uji koneksi {engine} ({username}@{host}:{port}) gagal: {}",
+            if err_msg.is_empty() { "Connection failed" } else { err_msg }
+        )));
+    }
+
+    let version = out.stdout.lines().next().unwrap_or("").trim().to_string();
+    Ok(ok(
+        json!({
+            "connected": true,
+            "engine": engine,
+            "host": host,
+            "port": port,
+            "username": username,
+            "latencyMs": latency_ms,
+            "version": version,
+        }),
+        format!("Koneksi berhasil ({latency_ms}ms)"),
     ))
 }
 
@@ -1462,32 +1718,167 @@ pub async fn save_db_credentials(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "manage")?;
     let engine = normalize_engine(Some(&body.engine))?;
-    let enc_pw = ctx.vault.encrypt(&body.password)?;
-    let key = format!("db_cred_{engine}");
-    let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
+    if engine == "sqlite" {
+        return Err(AppError::BadRequest("SQLite tidak memerlukan kredensial".into()));
+    }
+
+    let mut profiles = load_cred_profiles(&ctx, engine).await;
     let default_port = if engine == "postgres" { 5432 } else { 3306 };
     let port = parse_port_value(&body.port, default_port);
-    let payload = json!({
-        "host": body.host.unwrap_or_else(|| "127.0.0.1".into()),
-        "port": port,
-        "username": body.username,
-        "encryptedPassword": enc_pw,
-        "updatedAt": now,
-    })
-    .to_string();
-    sqlx::query(
-        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
-         VALUES (?1, ?2, ?3, 'json', 'database', ?4, ?4)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-    )
-    .bind(&id)
-    .bind(&key)
-    .bind(&payload)
-    .bind(&now)
-    .execute(&ctx.db)
-    .await?;
-    Ok(ok(json!({ "engine": engine, "saved": true }), "Kredensial database disimpan terenkripsi"))
+    let host = body
+        .host
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("127.0.0.1")
+        .to_string();
+    let username = body.username.trim().to_string();
+    let label = body
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{username}@{host}:{port}"));
+
+    let req_id = body
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let existing_idx = req_id
+        .as_ref()
+        .and_then(|rid| profiles.iter().position(|p| &p.id == rid));
+
+    let enc_pw = if body.password.is_empty() && body.clear_password != Some(true) {
+        if let Some(idx) = existing_idx {
+            let prev = &profiles[idx].encrypted_password;
+            if !prev.is_empty() && ctx.vault.decrypt(prev).is_ok_and(|p| !p.is_empty()) {
+                prev.clone()
+            } else {
+                ctx.vault.encrypt("")?
+            }
+        } else {
+            ctx.vault.encrypt("")?
+        }
+    } else {
+        ctx.vault.encrypt(&body.password)?
+    };
+
+    let set_active = body.set_active.unwrap_or(true);
+    if set_active {
+        for p in &mut profiles {
+            p.is_active = false;
+        }
+    }
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let profile_id = if let Some(idx) = existing_idx {
+        profiles[idx].label = label;
+        profiles[idx].host = host.clone();
+        profiles[idx].port = port;
+        profiles[idx].username = username.clone();
+        profiles[idx].encrypted_password = enc_pw.clone();
+        if set_active {
+            profiles[idx].is_active = true;
+        }
+        profiles[idx].updated_at = now.clone();
+        profiles[idx].id.clone()
+    } else {
+        let new_id = format!("prof_{}", uuid::Uuid::new_v4().simple());
+        profiles.push(StoredCredProfile {
+            id: new_id.clone(),
+            label,
+            host: host.clone(),
+            port,
+            username: username.clone(),
+            encrypted_password: enc_pw.clone(),
+            is_active: set_active || profiles.is_empty(),
+            updated_at: now,
+        });
+        new_id
+    };
+
+    save_cred_profiles(&ctx, engine, &profiles).await?;
+
+    // Verify connection immediately with the saved profile
+    let plain_pw = ctx.vault.decrypt(&enc_pw).unwrap_or_default();
+    let cred = DbCred {
+        host,
+        port,
+        username,
+        password: plain_pw,
+    };
+    let test_out = match engine {
+        "mysql" => run_mysql_cmd_with_cred(&cred, None, &["-N"], "SELECT 1;", 6_000).await,
+        "postgres" => run_pg_cmd_with_cred(&cred, Some("postgres"), &["-At"], "SELECT 1;", 6_000).await,
+        _ => unreachable!(),
+    };
+
+    if !test_out.ok {
+        let err_msg = test_out.stderr.trim();
+        return Err(AppError::BadRequest(format!(
+            "Profil disimpan, tetapi koneksi gagal: {}",
+            if err_msg.is_empty() { "Connection failed" } else { err_msg }
+        )));
+    }
+
+    Ok(ok(
+        json!({
+            "engine": engine,
+            "id": profile_id,
+            "saved": true,
+            "connected": true,
+        }),
+        "Profil kredensial disimpan dan berhasil terhubung",
+    ))
+}
+
+pub async fn activate_db_credential(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Json(body): Json<ActivateCredBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(Some(&body.engine))?;
+    let mut profiles = load_cred_profiles(&ctx, engine).await;
+    let Some(idx) = profiles.iter().position(|p| p.id == body.id.trim()) else {
+        return Err(AppError::NotFound("Profil kredensial tidak ditemukan".into()));
+    };
+    for p in &mut profiles {
+        p.is_active = false;
+    }
+    profiles[idx].is_active = true;
+    save_cred_profiles(&ctx, engine, &profiles).await?;
+    Ok(ok(
+        json!({ "engine": engine, "id": profiles[idx].id, "activated": true }),
+        format!("Profil '{}' diaktifkan untuk {engine}", profiles[idx].label),
+    ))
+}
+
+pub async fn delete_db_credential(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    axum::extract::Path((engine_raw, id)): axum::extract::Path<(String, String)>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("database", "manage")?;
+    let engine = normalize_engine(Some(&engine_raw))?;
+    let mut profiles = load_cred_profiles(&ctx, engine).await;
+    let before = profiles.len();
+    profiles.retain(|p| p.id != id.trim());
+    if profiles.len() == before {
+        return Err(AppError::NotFound("Profil kredensial tidak ditemukan".into()));
+    }
+    if !profiles.is_empty() && !profiles.iter().any(|p| p.is_active) {
+        profiles[0].is_active = true;
+    }
+    save_cred_profiles(&ctx, engine, &profiles).await?;
+    Ok(ok(
+        json!({ "engine": engine, "deleted": true }),
+        "Profil kredensial dihapus",
+    ))
 }
 
 pub async fn query_history(

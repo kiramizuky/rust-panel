@@ -61,6 +61,20 @@
 <div class="tab-content">
   {% for type in ['mysql', 'postgres', 'sqlite'] %}
   <div class="tab-pane fade {% if type == 'mysql' %}show active{% endif %}" id="{{ type }}">
+    {% if type != 'sqlite' %}
+    <div class="lp-glass-card mb-2 py-2 px-3 d-flex justify-content-between align-items-center flex-wrap gap-2" style="border-radius:10px;">
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <span class="text-muted" style="font-size:12px;"><i class="bi bi-key me-1 text-warning"></i>Active {{ type|upper }} Profile:</span>
+        <select id="{{ type }}ProfileSelect" class="lp-input" style="height:30px;font-size:12px;min-width:220px;margin:0;padding:2px 8px;" data-lp-change="DB.onTabProfileChange" data-lp-pass-self="true" data-engine="{{ type }}">
+          <option value="">Default / Local</option>
+        </select>
+      </div>
+      <div class="d-flex align-items-center gap-2">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="DB.testActiveProfile" data-lp-arg="{{ type }}"><i class="bi bi-plug me-1"></i>Test Connection</button>
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="DB.showCredentialsModal"><i class="bi bi-plus-circle me-1"></i>Manage Profiles</button>
+      </div>
+    </div>
+    {% endif %}
     <div class="lp-glass-card" style="padding:0;overflow-x:auto;">
       <table class="lp-table">
         <thead>
@@ -283,7 +297,17 @@
         <div class="tab-content">
           <!-- PostgreSQL Tab -->
           <div class="tab-pane fade show active" id="credPostgresTab">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <span style="font-size:12px;font-weight:600;color:var(--text-muted);">Saved PostgreSQL Profiles</span>
+              <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="DB.resetCredForm" data-lp-arg="postgres"><i class="bi bi-plus-lg me-1"></i>New Profile</button>
+            </div>
+            <div id="pgProfilesList" class="mb-3" style="max-height:165px;overflow-y:auto;"></div>
             <form id="pgCredForm">
+              <input type="hidden" id="credPgId" value="">
+              <div class="mb-2">
+                <label class="lp-label" style="font-size:12px;">Profile Label</label>
+                <input type="text" id="credPgLabel" class="lp-input" placeholder="e.g. Local Postgres / Docker App DB">
+              </div>
               <div class="row g-3 mb-3">
                 <div class="col-8">
                   <label class="lp-label" style="font-size:12px;">Host</label>
@@ -302,12 +326,19 @@
                 </div>
                 <div class="col-6">
                   <label class="lp-label" style="font-size:12px;">Password</label>
-                  <input type="password" id="credPgPass" class="lp-input" placeholder="Enter password (leave blank if peer auth)">
+                  <div style="position:relative;">
+                    <input type="password" id="credPgPass" class="lp-input" placeholder="Enter password (leave blank if peer auth)" style="padding-right:40px;">
+                    <button type="button" class="btn btn-sm" data-lp-click="DB.togglePassword" data-lp-pass-self="true" data-target="credPgPass" title="Show/Hide password" aria-label="Show or hide password" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text-muted);padding:2px 8px;"><i class="bi bi-eye"></i></button>
+                  </div>
                 </div>
               </div>
-              <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div id="credPgTestResult" class="mb-2" style="font-size:12px;display:none;"></div>
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
                 <button id="btnOpenPgConfigTab" type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-info"><i class="bi bi-sliders me-1"></i> Open PG Server Config</button>
-                <button type="submit" class="btn-lp btn-lp-primary"><i class="bi bi-check-lg me-1"></i> Save & Connect PostgreSQL</button>
+                <div class="d-flex gap-2">
+                  <button id="btnTestPgConn" type="button" class="btn-lp btn-lp-ghost text-info" data-lp-click="DB.testCredentials" data-lp-arg="postgres"><i class="bi bi-plug me-1"></i> Test Connection</button>
+                  <button type="submit" class="btn-lp btn-lp-primary"><i class="bi bi-check-lg me-1"></i> Save &amp; Activate</button>
+                </div>
               </div>
             </form>
           </div>
@@ -350,7 +381,17 @@
 
           <!-- MySQL Tab -->
           <div class="tab-pane fade" id="credMysqlTab">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <span style="font-size:12px;font-weight:600;color:var(--text-muted);">Saved MySQL / MariaDB Profiles</span>
+              <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="DB.resetCredForm" data-lp-arg="mysql"><i class="bi bi-plus-lg me-1"></i>New Profile</button>
+            </div>
+            <div id="mysqlProfilesList" class="mb-3" style="max-height:165px;overflow-y:auto;"></div>
             <form id="mysqlCredForm">
+              <input type="hidden" id="credMysqlId" value="">
+              <div class="mb-2">
+                <label class="lp-label" style="font-size:12px;">Profile Label</label>
+                <input type="text" id="credMysqlLabel" class="lp-input" placeholder="e.g. Local MariaDB / Remote MySQL">
+              </div>
               <div class="row g-3 mb-3">
                 <div class="col-8">
                   <label class="lp-label" style="font-size:12px;">Host</label>
@@ -368,11 +409,16 @@
                 </div>
                 <div class="col-6">
                   <label class="lp-label" style="font-size:12px;">Password</label>
-                  <input type="password" id="credMysqlPass" class="lp-input" placeholder="Enter password">
+                  <div style="position:relative;">
+                    <input type="password" id="credMysqlPass" class="lp-input" placeholder="Enter password" style="padding-right:40px;">
+                    <button type="button" class="btn btn-sm" data-lp-click="DB.togglePassword" data-lp-pass-self="true" data-target="credMysqlPass" title="Show/Hide password" aria-label="Show or hide password" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text-muted);padding:2px 8px;"><i class="bi bi-eye"></i></button>
+                  </div>
                 </div>
               </div>
-              <div style="display:flex;justify-content:flex-end;">
-                <button type="submit" class="btn-lp btn-lp-primary"><i class="bi bi-check-lg me-1"></i> Save & Connect MySQL</button>
+              <div id="credMysqlTestResult" class="mb-2" style="font-size:12px;display:none;"></div>
+              <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+                <button id="btnTestMysqlConn" type="button" class="btn-lp btn-lp-ghost text-info" data-lp-click="DB.testCredentials" data-lp-arg="mysql"><i class="bi bi-plug me-1"></i> Test Connection</button>
+                <button type="submit" class="btn-lp btn-lp-primary"><i class="bi bi-check-lg me-1"></i> Save &amp; Activate</button>
               </div>
             </form>
           </div>

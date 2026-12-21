@@ -10,6 +10,7 @@ const DB = (() => {
   let currentSort = { column: null, dir: 'ASC' };
   let _historyModal;
   let cachedEnvironments = null;
+  let credProfiles = { postgres: [], mysql: [] };
   let versionModal = null;
   let migrationsModal = null;
   let jsonViewerModal = null;
@@ -19,15 +20,24 @@ const DB = (() => {
 
   async function loadData() {
     try {
-      const [statusRes, res, envRes] = await Promise.allSettled([
+      const [statusRes, res, envRes, credRes] = await Promise.allSettled([
         LP.get('/system/check-install'),
         LP.get('/database'),
-        LP.get('/database/environments')
+        LP.get('/database/environments'),
+        LP.get('/database/credentials')
       ]);
 
       const statuses = statusRes.status === 'fulfilled' && statusRes.value?.success ? statusRes.value.data : {};
       const envData = envRes.status === 'fulfilled' && envRes.value?.success ? envRes.value.data : null;
       cachedEnvironments = envData;
+
+      if (credRes.status === 'fulfilled' && credRes.value?.success && credRes.value.data?.profiles) {
+        credProfiles = {
+          postgres: LP.asArray(credRes.value.data.profiles.postgres),
+          mysql: LP.asArray(credRes.value.data.profiles.mysql),
+        };
+        renderTabProfileSelectors();
+      }
 
       if (envData) {
         renderEnvironments(envData);
@@ -183,23 +193,242 @@ const DB = (() => {
 
   let credentialsModal;
 
+  function togglePassword(btn) {
+    const inputId = btn?.getAttribute?.('data-target');
+    const input = inputId ? document.getElementById(inputId) : null;
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    const icon = btn.querySelector('i');
+    if (icon) icon.className = show ? 'bi bi-eye-slash' : 'bi bi-eye';
+  }
+
+  function renderTabProfileSelectors() {
+    ['mysql', 'postgres'].forEach((eng) => {
+      const sel = document.getElementById(`${eng}ProfileSelect`);
+      if (!sel) return;
+      const list = LP.asArray(credProfiles[eng]);
+      if (!list.length) {
+        sel.innerHTML = '<option value="">Default / Local Auto-Detect</option>';
+        return;
+      }
+      sel.innerHTML = list
+        .map((p) => `<option value="${LP.escHtml(p.id)}" ${p.isActive ? 'selected' : ''}>${LP.escHtml(p.label || `${p.username}@${p.host}:${p.port}`)} (${LP.escHtml(p.host)}:${Number(p.port)})</option>`)
+        .join('');
+    });
+  }
+
+  function renderProfilesList(engine) {
+    const containerId = engine === 'postgres' ? 'pgProfilesList' : 'mysqlProfilesList';
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    const list = LP.asArray(credProfiles[engine]);
+    if (!list.length) {
+      el.innerHTML = '<div class="text-muted" style="font-size:11.5px;padding:8px 10px;border:1px dashed var(--glass-border);border-radius:8px;">Belum ada profil tersimpan. Isi form di bawah untuk menambah &amp; menguji koneksi.</div>';
+      return;
+    }
+    el.innerHTML = list.map((p) => {
+      const activeBadge = p.isActive ? '<span class="lp-badge lp-badge-success ms-1" style="font-size:9.5px;">Active</span>' : '';
+      const pwBadge = p.hasPassword ? '<span class="lp-badge lp-badge-secondary ms-1" style="font-size:9.5px;"><i class="bi bi-lock-fill"></i></span>' : '';
+      return `
+        <div class="d-flex justify-content-between align-items-center gap-2 p-2 mb-1 rounded" style="background:rgba(255,255,255,0.04);border:1px solid ${p.isActive ? 'rgba(16,185,129,0.45)' : 'rgba(255,255,255,0.08)'};">
+          <div style="min-width:0;flex:1;">
+            <div class="fw-semibold text-truncate" style="font-size:12px;">${LP.escHtml(p.label || p.username)}${activeBadge}${pwBadge}</div>
+            <div class="font-mono text-muted text-truncate" style="font-size:11px;">${LP.escHtml(p.username)}@${LP.escHtml(p.host)}:${Number(p.port)}</div>
+          </div>
+          <div class="d-flex gap-1">
+            ${!p.isActive ? `<button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-success" data-lp-on-click="${LP.registerInlineHandler('click', function () { DB.activateProfile(engine, p.id); })}" title="Use this profile"><i class="bi bi-check2-circle"></i> Use</button>` : ''}
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-on-click="${LP.registerInlineHandler('click', function () { DB.testSavedProfile(engine, p.id); })}" title="Test connection"><i class="bi bi-plug"></i></button>
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-on-click="${LP.registerInlineHandler('click', function () { DB.editProfile(engine, p.id); })}" title="Edit"><i class="bi bi-pencil"></i></button>
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-on-click="${LP.registerInlineHandler('click', function () { DB.deleteProfile(engine, p.id); })}" title="Delete"><i class="bi bi-trash"></i></button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function populateCredForm(engine, profile) {
+    const isPg = engine === 'postgres';
+    const prefix = isPg ? 'credPg' : 'credMysql';
+    document.getElementById(`${prefix}Id`).value = profile?.id || '';
+    document.getElementById(`${prefix}Label`).value = profile?.label || '';
+    document.getElementById(`${prefix}Host`).value = profile?.host || '127.0.0.1';
+    document.getElementById(`${prefix}Port`).value = profile?.port || (isPg ? 5432 : 3306);
+    document.getElementById(`${prefix}User`).value = profile?.user || profile?.username || (isPg ? 'postgres' : 'root');
+    const passEl = document.getElementById(`${prefix}Pass`);
+    passEl.type = 'password';
+    passEl.value = '';
+    passEl.placeholder = profile?.hasPassword
+      ? '•••••••• (tersimpan — kosongkan jika tidak diubah)'
+      : (isPg ? 'Enter password (leave blank if peer auth)' : 'Enter password');
+    const resEl = document.getElementById(`${prefix}TestResult`);
+    if (resEl) {
+      resEl.style.display = 'none';
+      resEl.innerHTML = '';
+    }
+  }
+
+  function resetCredForm(engine) {
+    populateCredForm(engine, null);
+    document.getElementById(engine === 'postgres' ? 'credPgLabel' : 'credMysqlLabel')?.focus();
+  }
+
+  function editProfile(engine, id) {
+    const p = LP.asArray(credProfiles[engine]).find((x) => x.id === id);
+    if (p) populateCredForm(engine, p);
+  }
+
+  async function activateProfile(engine, id) {
+    try {
+      const res = await LP.post('/database/credentials/activate', { engine, id });
+      if (res?.success) {
+        LP.toast(res.message || 'Profil diaktifkan', 'success');
+        await loadData();
+        renderProfilesList(engine);
+        const active = LP.asArray(credProfiles[engine]).find((x) => x.isActive);
+        if (active) populateCredForm(engine, active);
+      } else {
+        LP.toast(res?.message || 'Gagal mengaktifkan profil', 'error');
+      }
+    } catch {
+      LP.toast('Gagal mengaktifkan profil', 'error');
+    }
+  }
+
+  async function onTabProfileChange(sel) {
+    const engine = sel?.getAttribute('data-engine');
+    const id = sel?.value;
+    if (engine && id) await activateProfile(engine, id);
+  }
+
+  async function deleteProfile(engine, id) {
+    const ok = await LP.confirm('Hapus profil kredensial database ini?', 'Delete Profile');
+    if (!ok) return;
+    try {
+      const res = await LP.delete(`/database/credentials/${encodeURIComponent(engine)}/${encodeURIComponent(id)}`);
+      if (res?.success) {
+        LP.toast('Profil dihapus', 'success');
+        await loadData();
+        renderProfilesList(engine);
+        const active = LP.asArray(credProfiles[engine]).find((x) => x.isActive) || null;
+        populateCredForm(engine, active);
+      } else {
+        LP.toast(res?.message || 'Gagal menghapus profil', 'error');
+      }
+    } catch {
+      LP.toast('Gagal menghapus profil', 'error');
+    }
+  }
+
+  async function testCredentials(engine) {
+    const isPg = engine === 'postgres';
+    const prefix = isPg ? 'credPg' : 'credMysql';
+    const btn = document.getElementById(isPg ? 'btnTestPgConn' : 'btnTestMysqlConn');
+    const resEl = document.getElementById(`${prefix}TestResult`);
+    const payload = {
+      type: engine,
+      id: document.getElementById(`${prefix}Id`)?.value || undefined,
+      host: document.getElementById(`${prefix}Host`)?.value || '127.0.0.1',
+      port: document.getElementById(`${prefix}Port`)?.value || (isPg ? 5432 : 3306),
+      user: document.getElementById(`${prefix}User`)?.value || (isPg ? 'postgres' : 'root'),
+      password: document.getElementById(`${prefix}Pass`)?.value || '',
+    };
+
+    const oldHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Testing...';
+    }
+    if (resEl) {
+      resEl.style.display = 'block';
+      resEl.className = 'mb-2 text-info';
+      resEl.textContent = 'Menguji koneksi database...';
+    }
+
+    try {
+      const res = await LP.post('/database/credentials/test', payload);
+      if (res?.success) {
+        const ver = res.data?.version ? ` — ${LP.escHtml(res.data.version)}` : '';
+        const lat = Number(res.data?.latencyMs || 0);
+        if (resEl) {
+          resEl.className = 'mb-2 text-success';
+          resEl.innerHTML = `<i class="bi bi-check-circle-fill me-1"></i>Terhubung (${lat}ms)${ver}`;
+        }
+        LP.toast(`Koneksi ${engine.toUpperCase()} berhasil (${lat}ms)`, 'success');
+      } else {
+        if (resEl) {
+          resEl.className = 'mb-2 text-danger';
+          resEl.innerHTML = `<i class="bi bi-x-circle-fill me-1"></i>${LP.escHtml(res?.message || 'Koneksi gagal')}`;
+        }
+        LP.toast(res?.message || 'Uji koneksi gagal', 'error');
+      }
+    } catch (err) {
+      if (resEl) {
+        resEl.className = 'mb-2 text-danger';
+        resEl.textContent = 'Error menguji koneksi';
+      }
+      LP.toast('Error menguji koneksi', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = oldHtml;
+      }
+    }
+  }
+
+  async function testSavedProfile(engine, id) {
+    const p = LP.asArray(credProfiles[engine]).find((x) => x.id === id);
+    if (!p) return;
+    try {
+      const res = await LP.post('/database/credentials/test', {
+        type: engine,
+        id: p.id,
+        host: p.host,
+        port: p.port,
+        user: p.username,
+        password: '',
+      });
+      if (res?.success) {
+        LP.toast(`${p.label}: Terhubung (${res.data?.latencyMs || 0}ms)`, 'success');
+      } else {
+        LP.toast(res?.message || 'Uji koneksi gagal', 'error');
+      }
+    } catch {
+      LP.toast('Error menguji koneksi', 'error');
+    }
+  }
+
+  async function testActiveProfile(engine) {
+    const list = LP.asArray(credProfiles[engine]);
+    const active = list.find((p) => p.isActive) || list[0];
+    if (active) return testSavedProfile(engine, active.id);
+    const res = await LP.post('/database/credentials/test', {
+      type: engine,
+      host: '127.0.0.1',
+      port: engine === 'postgres' ? 5432 : 3306,
+      user: engine === 'postgres' ? 'postgres' : 'root',
+      password: '',
+    });
+    if (res?.success) LP.toast(res.message || 'Terhubung', 'success');
+    else LP.toast(res?.message || 'Uji koneksi gagal', 'error');
+  }
+
   async function showCredentialsModal() {
     if (!credentialsModal) credentialsModal = new bootstrap.Modal(document.getElementById('dbCredentialsModal'));
     try {
       const res = await LP.get('/database/credentials');
       if (res?.success && res.data) {
-        if (res.data.postgres) {
-          document.getElementById('credPgHost').value = res.data.postgres.host || 'localhost';
-          document.getElementById('credPgPort').value = res.data.postgres.port || 5432;
-          document.getElementById('credPgUser').value = res.data.postgres.user || 'postgres';
-          document.getElementById('credPgPass').value = res.data.postgres.password || '';
+        if (res.data.profiles) {
+          credProfiles = {
+            postgres: LP.asArray(res.data.profiles.postgres),
+            mysql: LP.asArray(res.data.profiles.mysql),
+          };
+          renderTabProfileSelectors();
         }
-        if (res.data.mysql) {
-          document.getElementById('credMysqlHost').value = res.data.mysql.host || 'localhost';
-          document.getElementById('credMysqlPort').value = res.data.mysql.port || 3306;
-          document.getElementById('credMysqlUser').value = res.data.mysql.user || 'root';
-          document.getElementById('credMysqlPass').value = res.data.mysql.password || '';
-        }
+        renderProfilesList('postgres');
+        renderProfilesList('mysql');
+        populateCredForm('postgres', res.data.postgres || null);
+        populateCredForm('mysql', res.data.mysql || null);
       }
     } catch (_) {}
     credentialsModal.show();
@@ -212,25 +441,25 @@ const DB = (() => {
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Connecting...';
     btn.disabled = true;
 
-    let payload = { type };
-    if (type === 'postgres') {
-      payload.host = document.getElementById('credPgHost').value;
-      payload.port = document.getElementById('credPgPort').value;
-      payload.user = document.getElementById('credPgUser').value;
-      payload.password = document.getElementById('credPgPass').value;
-    } else if (type === 'mysql') {
-      payload.host = document.getElementById('credMysqlHost').value;
-      payload.port = document.getElementById('credMysqlPort').value;
-      payload.user = document.getElementById('credMysqlUser').value;
-      payload.password = document.getElementById('credMysqlPass').value;
-    }
+    const isPg = type === 'postgres';
+    const prefix = isPg ? 'credPg' : 'credMysql';
+    const payload = {
+      type,
+      id: document.getElementById(`${prefix}Id`)?.value || undefined,
+      label: document.getElementById(`${prefix}Label`)?.value.trim() || undefined,
+      host: document.getElementById(`${prefix}Host`).value,
+      port: document.getElementById(`${prefix}Port`).value,
+      user: document.getElementById(`${prefix}User`).value,
+      password: document.getElementById(`${prefix}Pass`).value,
+      setActive: true,
+    };
 
     try {
       const res = await LP.post('/database/credentials', payload);
       if (res?.success) {
-        LP.toast(`${type.toUpperCase()} connected successfully!`, 'success');
-        if (credentialsModal) credentialsModal.hide();
-        loadData();
+        LP.toast(`${type.toUpperCase()} profile saved & connected!`, 'success');
+        await loadData();
+        renderProfilesList(type);
       } else {
         LP.toast(res?.message || 'Connection failed', 'error');
       }
@@ -1452,6 +1681,15 @@ const DB = (() => {
   });
 
   return {
+    togglePassword,
+    resetCredForm,
+    editProfile,
+    activateProfile,
+    onTabProfileChange,
+    deleteProfile,
+    testCredentials,
+    testSavedProfile,
+    testActiveProfile,
     loadData, showCredentialsModal, saveCredentials, showCreateModal, createDatabase, deleteDb, installPackage,
     openExplorer, refreshExplorerTables, selectTable, loadTableData, loadTableInfo,
     loadSchemas, switchSchema, goToPage, sortColumn, switchExplorerTab,

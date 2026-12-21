@@ -215,7 +215,8 @@
               <label class="lp-label">Password</label>
               <div class="input-group">
                 <span class="input-group-text" style="background:rgba(0,0,0,0.3); border:1px solid var(--glass-border); color:var(--text-muted); border-right:none;"><i class="bi bi-lock"></i></span>
-                <input type="password" id="password" class="form-control" style="background:rgba(0,0,0,0.3); border:1px solid var(--glass-border); color:#fff; border-left:none;" required>
+                <input type="password" id="password" class="form-control" style="background:rgba(0,0,0,0.3); border:1px solid var(--glass-border); color:#fff; border-left:none; border-right:none;" required>
+                <button type="button" id="toggleLoginPassBtn" class="input-group-text" title="Show/Hide password" aria-label="Show or hide password" style="background:rgba(0,0,0,0.3); border:1px solid var(--glass-border); color:var(--text-muted); border-left:none; cursor:pointer;"><i class="bi bi-eye"></i></button>
               </div>
             </div>
 
@@ -275,7 +276,10 @@
             </div>
             <div class="lp-form-group mb-3">
               <label class="lp-label">LDAP Password</label>
-              <input type="password" id="ldapPassword" class="lp-input" placeholder="Enter your directory password" required>
+              <div style="position:relative;">
+                <input type="password" id="ldapPassword" class="lp-input" placeholder="Enter your directory password" style="padding-right:40px;" required>
+                <button type="button" id="toggleLdapPassBtn" class="btn btn-sm" title="Show/Hide password" aria-label="Show or hide password" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text-muted);padding:2px 8px;"><i class="bi bi-eye"></i></button>
+              </div>
             </div>
           </div>
           <div class="modal-footer border-0">
@@ -578,6 +582,22 @@
       }
     }
     window.loginWithPasskey = loginWithPasskey;
+
+    // Show/Hide password toggles (CSP-safe)
+    [
+      ['toggleLoginPassBtn', 'password'],
+      ['toggleLdapPassBtn', 'ldapPassword'],
+    ].forEach(([btnId, inputId]) => {
+      const btn = document.getElementById(btnId);
+      const inp = document.getElementById(inputId);
+      if (!btn || !inp) return;
+      btn.addEventListener('click', () => {
+        const show = inp.type === 'password';
+        inp.type = show ? 'text' : 'password';
+        const icon = btn.querySelector('i');
+        if (icon) icon.className = show ? 'bi bi-eye-slash' : 'bi bi-eye';
+      });
+    });
 
     // Register Service Worker for PWA
     if ('serviceWorker' in navigator) {
