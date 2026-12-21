@@ -125,16 +125,38 @@
         </div>
       </div>
       <div class="col-12 col-md-6">
-        <div class="lp-glass-card" style="background: linear-gradient(135deg, rgba(16,185,129,0.3), rgba(14,165,233,0.2));">
-          <div style="font-weight: 600; font-size: 1.1rem; margin-bottom: 10px;">Smarten up your home</div>
-          <div class="d-flex justify-content-between align-items-center">
-            <p style="font-size: 12px; color: var(--text-secondary); margin: 0; max-width: 60%;">We want to give you a smart home experience with privacy, high speed, and localized storage.</p>
-            <i class="bi bi-house-door-fill" style="font-size: 2.5rem; color: #fff; opacity: 0.8;"></i>
+        <div class="lp-glass-card lp-dash-sec-card h-100" id="dashSecurityCard" style="background: linear-gradient(135deg, rgba(16,185,129,0.22), rgba(14,165,233,0.16));">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <div style="font-weight: 600; font-size: 1.05rem;"><i class="bi bi-shield-check me-2 text-success"></i>Security Posture</div>
+            <span class="lp-badge lp-badge-secondary" id="dashFwStatus" style="font-size:10px;">Checking...</span>
           </div>
-          <div class="mt-3 text-end">
-            <button class="btn-lp btn-lp-primary btn-lp-sm" style="background: var(--accent-info); border-radius: 20px; font-size: 11px;">Stay tuned</button>
+          <div class="d-flex gap-3 mt-2 mb-3 flex-wrap">
+            <div>
+              <div style="font-size: 1.25rem; font-weight: 700; font-family: var(--font-mono); line-height: 1.1;" id="dashVulnScore">--</div>
+              <div style="font-size: 11px; color: var(--text-muted);" id="dashVulnCount">Vuln Score</div>
+            </div>
+            <div style="border-left: 1px solid var(--glass-border); padding-left: 12px;">
+              <div style="font-size: 1.25rem; font-weight: 700; font-family: var(--font-mono); line-height: 1.1;" id="dashThreatCount">--</div>
+              <div style="font-size: 11px; color: var(--text-muted);">WAF / Honeypot Hits</div>
+            </div>
+          </div>
+          <div class="d-flex justify-content-end gap-2 flex-wrap">
+            <a href="/vulnerabilities" class="btn-lp btn-lp-ghost btn-lp-sm" style="border-radius: 20px; font-size: 11px; text-decoration:none;"><i class="bi bi-bug me-1"></i>Scan CVEs</a>
+            <a href="/security-center" class="btn-lp btn-lp-primary btn-lp-sm" style="background: var(--accent-info); border-radius: 20px; font-size: 11px; text-decoration:none;"><i class="bi bi-shield-lock me-1"></i>Security Center</a>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Quick Maintenance & Operations Bar -->
+    <div class="lp-glass-card lp-dash-quick-bar mb-4">
+      <div class="lp-dash-quick-title"><i class="bi bi-lightning-charge-fill text-warning me-1"></i>Quick Actions</div>
+      <div class="d-flex flex-wrap gap-2">
+        <a href="/monitor?action=cleaner" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-stars text-info me-1"></i>RAM Cleaner</a>
+        <a href="/monitor?action=processes" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-cpu text-warning me-1"></i>Process Killer</a>
+        <a href="/vulnerabilities" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-shield-exclamation text-danger me-1"></i>Security Scan</a>
+        <a href="/backup" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-cloud-arrow-down text-success me-1"></i>Backup Now</a>
+        <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="LPCommandPalette.open"><i class="bi bi-search me-1"></i>Quick Jump (Ctrl+K)</button>
       </div>
     </div>
 
@@ -219,6 +241,17 @@
           </a>
         {% endfor %}
       {% endif %}
+    </div>
+
+    <!-- Recent Audit & Activity Feed -->
+    <div class="lp-glass-card mt-4" style="padding: 16px;">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <div class="lp-card-title m-0" style="font-size: 13px;"><i class="bi bi-clock-history me-1 text-primary"></i>Recent Activity</div>
+        <a href="/settings/audit" style="font-size: 11.5px; color: var(--accent-primary); text-decoration: none;">View All <i class="bi bi-chevron-right"></i></a>
+      </div>
+      <div id="dashActivityFeed" class="lp-dash-feed">
+        <div class="text-muted" style="font-size: 12px; padding: 8px 0;">Loading recent activity...</div>
+      </div>
     </div>
 
   </div>
@@ -506,11 +539,108 @@ async function handleSyncthingAction() {
     }
   };
 
+  async function loadSecurityPosture() {
+    const fwEl = document.getElementById('dashFwStatus');
+    const scoreEl = document.getElementById('dashVulnScore');
+    const countEl = document.getElementById('dashVulnCount');
+    const threatEl = document.getElementById('dashThreatCount');
+    if (!fwEl && !scoreEl && !threatEl) return;
+
+    const [fwRes, vulnRes, wafRes] = await Promise.allSettled([
+      LP.get('/firewall/status'),
+      LP.get('/vulnerabilities/summary'),
+      LP.get('/waf/blocked'),
+    ]);
+
+    if (fwEl) {
+      if (fwRes.status === 'fulfilled' && fwRes.value?.success) {
+        const active = !!fwRes.value.data?.isActive;
+        fwEl.className = `lp-badge ${active ? 'lp-badge-success' : 'lp-badge-warning'}`;
+        fwEl.textContent = active ? 'Firewall Active' : 'Firewall Off';
+      } else {
+        fwEl.className = 'lp-badge lp-badge-secondary';
+        fwEl.textContent = 'Firewall N/A';
+      }
+    }
+
+    if (scoreEl && countEl) {
+      if (vulnRes.status === 'fulfilled' && vulnRes.value?.success) {
+        const d = vulnRes.value.data || {};
+        const score = Number.isFinite(Number(d.score)) ? Number(d.score) : 100;
+        const crit = Number(d.counts?.critical || 0);
+        const high = Number(d.counts?.high || 0);
+        scoreEl.textContent = `${score}`;
+        scoreEl.style.color = score >= 80 ? 'var(--accent-success)' : (score >= 50 ? 'var(--accent-warning)' : 'var(--accent-danger)');
+        countEl.textContent = d.lastScan ? `${crit} Crit · ${high} High` : 'No scan yet';
+      } else {
+        scoreEl.textContent = '--';
+        countEl.textContent = 'Vuln N/A';
+      }
+    }
+
+    if (threatEl) {
+      if (wafRes.status === 'fulfilled' && wafRes.value?.success) {
+        const blocked = LP.asArray(wafRes.value.data?.blockedLogs).length;
+        const honeypot = LP.asArray(wafRes.value.data?.honeypotSummary).length;
+        threatEl.textContent = String(blocked + honeypot);
+      } else {
+        threatEl.textContent = '--';
+      }
+    }
+  }
+
+  function formatRelativeShort(isoStr) {
+    if (!isoStr) return '-';
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return '-';
+    const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+    if (diffSec < 60) return `${diffSec}s ago`;
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+    return `${Math.floor(diffSec / 86400)}d ago`;
+  }
+
+  async function loadRecentActivity() {
+    const feed = document.getElementById('dashActivityFeed');
+    if (!feed) return;
+    try {
+      const res = await LP.get('/system/audit/logs?limit=5');
+      if (!res?.success) {
+        feed.innerHTML = '<div class="text-muted" style="font-size:12px;padding:8px 0;">Activity logs unavailable.</div>';
+        return;
+      }
+      const logs = LP.asArray(res.data);
+      if (logs.length === 0) {
+        feed.innerHTML = '<div class="text-muted" style="font-size:12px;padding:8px 0;">No recent activity recorded yet.</div>';
+        return;
+      }
+      feed.innerHTML = logs.map((log) => {
+        const ok = String(log.status || 'success').toLowerCase() === 'success';
+        const badgeCls = ok ? 'lp-badge-success' : 'lp-badge-danger';
+        const user = LP.escHtml(log.username || 'system');
+        const action = LP.escHtml(log.action || 'event');
+        const status = LP.escHtml(log.status || 'success');
+        const when = LP.escHtml(formatRelativeShort(log.createdAt));
+        return `<div class="lp-dash-feed-item">
+          <div style="min-width:0;flex:1;">
+            <div class="lp-dash-feed-action text-truncate">${action}</div>
+            <div class="lp-dash-feed-meta">${user} · ${when}</div>
+          </div>
+          <span class="lp-badge ${badgeCls}" style="font-size:10px;">${status}</span>
+        </div>`;
+      }).join('');
+    } catch (_) {
+      feed.innerHTML = '<div class="text-muted" style="font-size:12px;padding:8px 0;">Failed to load activity feed.</div>';
+    }
+  }
+
   document.addEventListener('DOMContentLoaded', async () => {
     await LP.init();
     initPerformanceChart();
     loadDashboardData();
     fetchWebserverStatus();
+    loadSecurityPosture();
+    loadRecentActivity();
     checkSyncthingStatus();
     initAppSorting();
     // Optimized polling: 5s interval, automatically paused when browser tab is hidden
@@ -520,11 +650,19 @@ async function handleSyncthingAction() {
     setInterval(() => {
       if (!document.hidden) fetchWebserverStatus();
     }, 15000);
+    setInterval(() => {
+      if (!document.hidden) {
+        loadSecurityPosture();
+        loadRecentActivity();
+      }
+    }, 30000);
 
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
         loadDashboardData();
         fetchWebserverStatus();
+        loadSecurityPosture();
+        loadRecentActivity();
       }
     });
   });

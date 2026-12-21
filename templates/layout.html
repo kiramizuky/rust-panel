@@ -35,6 +35,10 @@
     </div>
 
     <div class="lp-user-menu" style="display:flex;align-items:center;gap:15px;">
+      <!-- Mobile Command Palette Trigger -->
+      <button class="btn-lp btn-lp-ghost d-md-none d-flex" type="button" id="lpCommandPaletteMobileTrigger" data-lp-click="LPCommandPalette.open" style="width:36px; height:36px; padding:0; align-items:center; justify-content:center; border-radius:8px;" title="Quick Jump (Ctrl+K)">
+        <i class="bi bi-search" style="font-size:16px;"></i>
+      </button>
       <!-- Mobile Burger Menu Trigger -->
       <button class="btn-lp btn-lp-ghost d-md-none d-flex" type="button" data-bs-toggle="offcanvas" data-bs-target="#mobileSidebar" aria-controls="mobileSidebar" style="width:36px; height:36px; padding:0; align-items:center; justify-content:center; border-radius:8px;" title="Open Menu">
         <i class="bi bi-list" style="font-size:22px;"></i>
@@ -264,7 +268,7 @@
     <div class="lp-cp-dialog">
       <div class="lp-cp-search-wrap">
         <i class="bi bi-search text-primary"></i>
-        <input type="text" class="lp-cp-input" id="lpCommandPaletteInput" placeholder="Type a module name, plugin, or quick action..." autocomplete="off">
+        <input type="text" class="lp-cp-input" id="lpCommandPaletteInput" placeholder="Search modules, websites, containers, databases, or actions..." autocomplete="off">
         <span class="lp-cp-kbd">ESC</span>
       </div>
       <div class="lp-cp-list" id="lpCommandPaletteList"></div>

@@ -544,6 +544,15 @@ const MonitorPage = (() => {
       _visibilityBound = true;
     }
     startUpdates();
+
+    // Support deep-link shortcuts from Dashboard Pro & Ctrl+K Command Palette
+    const params = new URLSearchParams(window.location.search);
+    const action = params.get('action');
+    if (action === 'cleaner') {
+      openCleanerModal();
+    } else if (action === 'processes') {
+      openProcessesModal();
+    }
   }
 
   async function openCleanerModal() {

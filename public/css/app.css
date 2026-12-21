@@ -1698,12 +1698,12 @@ html.light-mode body {
 }
 
 .lp-cp-dialog {
-  width: 560px;
-  max-width: calc(100vw - 28px);
-  background: rgba(15, 23, 42, 0.96);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  width: 580px;
+  max-width: calc(100vw - 24px);
+  background: var(--bg-secondary, #141824);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 16px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
   overflow: hidden;
 }
 
@@ -1767,14 +1767,37 @@ html.light-mode body {
   font-size: 13px;
 }
 
-.lp-cp-item-label {
+.lp-cp-item-main {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.lp-cp-item-label {
   font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lp-cp-item-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lp-cp-item-group {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-muted);
+  white-space: nowrap;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .lp-cp-empty {
@@ -1782,6 +1805,135 @@ html.light-mode body {
   text-align: center;
   color: var(--text-muted);
   font-size: 13px;
+}
+
+/* Light mode polish for Command Palette */
+.light-mode .lp-cp-trigger {
+  background: rgba(0, 0, 0, 0.05);
+  border-color: rgba(0, 0, 0, 0.12);
+  color: #374151;
+}
+
+.light-mode .lp-cp-trigger:hover {
+  background: rgba(0, 0, 0, 0.08);
+  border-color: rgba(0, 0, 0, 0.2);
+  color: #111827;
+}
+
+.light-mode .lp-cp-kbd {
+  background: rgba(0, 0, 0, 0.06);
+  border-color: rgba(0, 0, 0, 0.14);
+  color: #374151;
+}
+
+.light-mode .lp-cp-dialog {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.14);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.22);
+}
+
+.light-mode .lp-cp-search-wrap {
+  border-bottom-color: rgba(0, 0, 0, 0.08);
+}
+
+.light-mode .lp-cp-input {
+  color: #111827;
+}
+
+.light-mode .lp-cp-input::placeholder {
+  color: #6b7280;
+}
+
+.light-mode .lp-cp-item {
+  color: #1f2937;
+}
+
+.light-mode .lp-cp-item-icon {
+  background: rgba(0, 0, 0, 0.05);
+  color: #374151;
+}
+
+.light-mode .lp-cp-item-group {
+  background: rgba(0, 0, 0, 0.05);
+  color: #4b5563;
+}
+
+.light-mode .lp-cp-item:hover,
+.light-mode .lp-cp-item.active {
+  background: rgba(37, 99, 235, 0.1);
+  border-color: rgba(37, 99, 235, 0.35);
+  color: #111827;
+}
+
+/* Dashboard Pro Widgets */
+.lp-dash-quick-bar {
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.lp-dash-quick-title {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.lp-dash-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lp-dash-feed-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.lp-dash-feed-action {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+}
+
+.lp-dash-feed-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.light-mode .lp-dash-feed-item {
+  background: rgba(0, 0, 0, 0.03);
+  border-color: rgba(0, 0, 0, 0.07);
+}
+
+.light-mode .lp-kpi-card {
+  border-color: rgba(0, 0, 0, 0.1) !important;
+}
+
+.light-mode .lp-dash-sec-card {
+  color: #111827;
+}
+
+@media (max-width: 767.98px) {
+  .lp-cp-overlay {
+    padding-top: 6vh;
+  }
+  .lp-dash-quick-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
 /* Design System v2.0 Utility Components */
