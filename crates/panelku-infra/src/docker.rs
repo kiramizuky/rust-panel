@@ -563,8 +563,6 @@ pub struct ContainerResourcesBody {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct AppStoreInstallBody {
     pub id: Option<String>,
     pub template_id: Option<String>,
