@@ -676,7 +676,7 @@ pub async fn create_local_backup(
         .try_acquire_owned("backup:local")
         .map_err(AppError::Conflict)?;
 
-    let (label, cmd, args) = if kind == "database" {
+    if kind == "database" {
         if target.len() > 64
             || !target
                 .chars()
@@ -687,49 +687,100 @@ pub async fn create_local_backup(
             ));
         }
         let out_file = dir.join(format!("db_{target}_{ts}.sql"));
-        (
+        let cred = crate::database::load_db_cred(&ctx, "mysql").await;
+        let proc_handle = ctx.processes.create(
             format!("Backup DB {target}"),
-            "mysqldump",
-            vec![
-                "--result-file".into(),
-                out_file.to_string_lossy().into_owned(),
-                "--".into(),
-                target.clone(),
-            ],
-        )
-    } else {
-        if target.starts_with('-') || !target.starts_with('/') {
-            return Err(AppError::BadRequest(
-                "Backup target must be an absolute path not starting with '-'".into(),
-            ));
-        }
-        let base = std::path::Path::new(&target)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("archive");
-        let safe_base: String = base
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-                    c
+            "Running mysqldump",
+            vec!["Execute mysqldump".into(), "Complete".into()],
+        );
+        let process_id = proc_handle.id();
+        let target_owned = target.clone();
+        tokio::spawn(async move {
+            use std::process::Stdio;
+            let _guard = guard;
+            proc_handle.start_step(0, "Spawning mysqldump...");
+            let mut cmd = tokio::process::Command::new("mysqldump");
+            if !cred.password.is_empty()
+                || !(cred.host.is_empty()
+                    || cred.host.eq_ignore_ascii_case("localhost")
+                    || cred.host == "127.0.0.1")
+            {
+                let host_target = if cred.host.eq_ignore_ascii_case("localhost") {
+                    "127.0.0.1"
                 } else {
-                    '_'
+                    cred.host.as_str()
+                };
+                cmd.args(["-h", host_target, "-P", &cred.port.to_string(), "-u", &cred.username]);
+                if !cred.password.is_empty() {
+                    cmd.env("MYSQL_PWD", &cred.password);
                 }
-            })
-            .collect();
-        let out_file = dir.join(format!("{safe_base}_{ts}.tar.gz"));
-        (
-            format!("Backup {target}"),
-            "tar",
-            vec![
-                "-czf".into(),
-                out_file.to_string_lossy().into_owned(),
-                "--".into(),
-                target.clone(),
-            ],
-        )
-    };
+            } else {
+                cmd.args(["-u", &cred.username]);
+            }
+            cmd.args([
+                "--result-file",
+                &out_file.to_string_lossy(),
+                "--",
+                &target_owned,
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+            match cmd.output().await {
+                Ok(out) if out.status.success() => {
+                    proc_handle.complete_step(0, "mysqldump exited with code 0");
+                    proc_handle.finish(format!("Backup DB {target_owned} completed"));
+                }
+                Ok(out) => {
+                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    if !err.is_empty() {
+                        proc_handle.log(err.clone(), "stderr");
+                    }
+                    proc_handle.fail(format!(
+                        "mysqldump failed: {}",
+                        if err.is_empty() { "exit non-zero".into() } else { err }
+                    ));
+                }
+                Err(e) => proc_handle.fail(format!("Failed to run mysqldump: {e}")),
+            }
+        });
+        return Ok(ok(
+            json!({ "processId": process_id, "jobId": process_id }),
+            "Local backup started",
+        ));
+    }
+
+    if target.starts_with('-') || !target.starts_with('/') {
+        return Err(AppError::BadRequest(
+            "Backup target must be an absolute path not starting with '-'".into(),
+        ));
+    }
+    let base = std::path::Path::new(&target)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("archive");
+    let safe_base: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let out_file = dir.join(format!("{safe_base}_{ts}.tar.gz"));
+    let (label, cmd, args) = (
+        format!("Backup {target}"),
+        "tar",
+        vec![
+            "-czf".into(),
+            out_file.to_string_lossy().into_owned(),
+            "--".into(),
+            target.clone(),
+        ],
+    );
 
     let process_id = ctx.processes.spawn_command(label, cmd, args, Some(guard)).await;
     Ok(ok(

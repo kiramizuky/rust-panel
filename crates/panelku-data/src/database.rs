@@ -186,11 +186,11 @@ pub async fn get_status(
 }
 
 #[derive(Debug, Clone)]
-struct DbCred {
-    host: String,
-    port: u16,
-    username: String,
-    password: String,
+pub(crate) struct DbCred {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub password: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -395,7 +395,7 @@ async fn load_db_cred_for(ctx: &DataCtx, engine: &str, profile_id: Option<&str>)
     }
 }
 
-async fn load_db_cred(ctx: &DataCtx, engine: &str) -> DbCred {
+pub(crate) async fn load_db_cred(ctx: &DataCtx, engine: &str) -> DbCred {
     load_db_cred_for(ctx, engine, None).await
 }
 
@@ -1285,37 +1285,19 @@ pub async fn backup_database_to_file(
     let dest_path = backup_dir.join(&filename);
     let dest_str = dest_path.to_string_lossy().to_string();
 
-    let shell_cmd = match engine {
-        "mysql" => format!(
-            "mysqldump --single-transaction --quick --routines --triggers {} | gzip > '{}'",
-            body.database, dest_str
-        ),
-        "postgres" => format!(
-            "pg_dump -U postgres --no-owner --no-acl {} | gzip > '{}'",
-            body.database, dest_str
-        ),
-        _ => {
-            return Err(AppError::BadRequest(
-                "Backup file async hanya mendukung MySQL dan PostgreSQL".into(),
-            ))
-        }
-    };
-
-    let process_id = ctx
-        .processes
-        .spawn_command(
-            format!("Backup DB {} ({})", body.database, engine),
-            "bash",
-            vec!["-c".into(), shell_cmd],
-            Some(guard),
-        )
-        .await;
-
     let id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
     let desc = body
         .description
         .unwrap_or_else(|| format!("Database dump ({engine})"));
+
+    let cred = load_db_cred(&ctx, engine).await;
+    let proc_handle = ctx.processes.create(
+        format!("Backup DB {} ({})", body.database, engine),
+        format!("Dumping {engine} database"),
+        vec!["Dump database".into(), "Compress & finalize".into()],
+    );
+    let process_id = proc_handle.id();
 
     sqlx::query(
         "INSERT INTO backup_snapshots (id, name, target_path, snapshot_path, size_bytes, type, is_locked, description, created_at)
@@ -1330,29 +1312,160 @@ pub async fn backup_database_to_file(
     .execute(&ctx.db)
     .await?;
 
-    // B6: update size_bytes once background dump finishes
+    let db_name = body.database.clone();
+    let engine_owned = engine.to_string();
     let db_upd = ctx.db.clone();
-    let procs_upd = ctx.processes.clone();
-    let pid_upd = process_id.clone();
     let snap_id = id.clone();
     let dest_upd = dest_path.clone();
+
     tokio::spawn(async move {
-        for _ in 0..720 {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            if let Some(st) = procs_upd.get(&pid_upd) {
-                if st.status != "running" {
-                    if let Ok(meta) = tokio::fs::metadata(&dest_upd).await {
-                        let _ = sqlx::query("UPDATE backup_snapshots SET size_bytes = ?1 WHERE id = ?2")
-                            .bind(meta.len() as i64)
-                            .bind(&snap_id)
-                            .execute(&db_upd)
-                            .await;
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let _guard = guard;
+        proc_handle.start_step(0, format!("Running {engine_owned} dump for {db_name}..."));
+
+        let mut dump_cmd = match engine_owned.as_str() {
+            "mysql" => {
+                let mut c = Command::new("mysqldump");
+                if !cred.password.is_empty() || !is_local_host(&cred.host) {
+                    let host_target = if cred.host.eq_ignore_ascii_case("localhost") {
+                        "127.0.0.1"
+                    } else {
+                        cred.host.as_str()
+                    };
+                    c.args(["-h", host_target, "-P", &cred.port.to_string(), "-u", &cred.username]);
+                    if !cred.password.is_empty() {
+                        c.env("MYSQL_PWD", &cred.password);
                     }
-                    break;
+                } else {
+                    c.args(["-u", &cred.username]);
                 }
-            } else {
-                break;
+                c.args([
+                    "--single-transaction",
+                    "--quick",
+                    "--routines",
+                    "--triggers",
+                    &db_name,
+                ]);
+                c
             }
+            "postgres" => {
+                if !cred.password.is_empty() || !is_local_host(&cred.host) {
+                    let host_target = if cred.host.eq_ignore_ascii_case("localhost") {
+                        "127.0.0.1"
+                    } else {
+                        cred.host.as_str()
+                    };
+                    let mut c = Command::new("pg_dump");
+                    c.args([
+                        "-h",
+                        host_target,
+                        "-p",
+                        &cred.port.to_string(),
+                        "-U",
+                        &cred.username,
+                        "--no-owner",
+                        "--no-acl",
+                        &db_name,
+                    ]);
+                    if !cred.password.is_empty() {
+                        c.env("PGPASSWORD", &cred.password);
+                    }
+                    c
+                } else {
+                    let mut c = Command::new("runuser");
+                    c.args([
+                        "-u",
+                        "postgres",
+                        "--",
+                        "pg_dump",
+                        "--no-owner",
+                        "--no-acl",
+                        &db_name,
+                    ]);
+                    c
+                }
+            }
+            _ => {
+                proc_handle.fail("Unsupported engine");
+                return;
+            }
+        };
+
+        dump_cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        let Ok(out_file) = std::fs::File::create(&dest_upd) else {
+            proc_handle.fail("Failed to create output backup file");
+            return;
+        };
+
+        let mut gzip_cmd = Command::new("gzip");
+        gzip_cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::from(out_file))
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        let mut dump_child = match dump_cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&dest_upd).await;
+                proc_handle.fail(format!("Failed to start dump process: {e}"));
+                return;
+            }
+        };
+        let mut gzip_child = match gzip_cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = dump_child.kill().await;
+                let _ = tokio::fs::remove_file(&dest_upd).await;
+                proc_handle.fail(format!("Failed to start gzip process: {e}"));
+                return;
+            }
+        };
+
+        let stderr_task = dump_child.stderr.take().map(|err| {
+            let h = proc_handle.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(err).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    h.log(line, "stderr");
+                }
+            })
+        });
+
+        let copy_res = match (dump_child.stdout.take(), gzip_child.stdin.take()) {
+            (Some(mut out), Some(mut gzin)) => tokio::io::copy(&mut out, &mut gzin).await,
+            _ => Err(std::io::Error::other("Missing dump/gzip pipe")),
+        };
+
+        let dump_status = dump_child.wait().await;
+        let gzip_status = gzip_child.wait().await;
+        if let Some(t) = stderr_task {
+            let _ = t.await;
+        }
+
+        let dump_ok = dump_status.as_ref().is_ok_and(|s| s.success());
+        let gzip_ok = gzip_status.as_ref().is_ok_and(|s| s.success());
+
+        if copy_res.is_ok() && dump_ok && gzip_ok {
+            if let Ok(meta) = tokio::fs::metadata(&dest_upd).await {
+                let _ = sqlx::query("UPDATE backup_snapshots SET size_bytes = ?1 WHERE id = ?2")
+                    .bind(meta.len() as i64)
+                    .bind(&snap_id)
+                    .execute(&db_upd)
+                    .await;
+            }
+            proc_handle.complete_step(0, "Database dump complete");
+            proc_handle.start_step(1, "Compression finished");
+            proc_handle.finish(format!("Backup DB {db_name} ({engine_owned}) completed successfully"));
+        } else {
+            let _ = tokio::fs::remove_file(&dest_upd).await;
+            let code = dump_status.ok().and_then(|s| s.code()).unwrap_or(1);
+            proc_handle.fail(format!("Backup dump exited with code {code}"));
         }
     });
 
