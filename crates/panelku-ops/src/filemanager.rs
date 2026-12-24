@@ -894,16 +894,20 @@ pub async fn unzip_archive(
     let dst_s = dst.to_string_lossy().to_string();
     // Block ZIP archives containing symbolic links to prevent symlink escape attacks.
     let inspect = panelku_core::guard::run_safe_command("unzip", &["-Z", &arc_s], 10_000).await;
-    if inspect.ok {
-        let has_symlink = inspect
-            .stdout
-            .lines()
-            .any(|line| line.starts_with('l') && line.len() > 10);
-        if has_symlink {
-            return Err(AppError::BadRequest(
-                "Archives containing symbolic links are not allowed for security reasons".into(),
-            ));
-        }
+    if !inspect.ok {
+        return Err(AppError::BadRequest(format!(
+            "Failed to inspect archive before extraction: {}",
+            inspect.stderr.trim()
+        )));
+    }
+    let has_symlink = inspect
+        .stdout
+        .lines()
+        .any(|line| line.starts_with('l') && line.len() > 10);
+    if has_symlink {
+        return Err(AppError::BadRequest(
+            "Archives containing symbolic links are not allowed for security reasons".into(),
+        ));
     }
     let out = panelku_core::guard::run_safe_command("unzip", &["-o", &arc_s, "-d", &dst_s], 30_000).await;
     if !out.ok {

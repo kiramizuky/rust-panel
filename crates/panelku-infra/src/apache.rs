@@ -294,25 +294,36 @@ pub async fn create_vhost(
                 .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
         })
         .unwrap_or(if site_type == "proxy" { 3000 } else { 80 });
-    let root = body
-        .root_directory
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("/var/www/html");
+    let sanitize_apache_val = |raw: &str, label: &str| -> Result<String, AppError> {
+        let s = raw.trim();
+        if s.chars().any(|c| matches!(c, '\r' | '\n' | '\0' | '<' | '>')) {
+            return Err(AppError::BadRequest(format!(
+                "Invalid characters in Apache {label}"
+            )));
+        }
+        Ok(s.to_string())
+    };
+    let root = sanitize_apache_val(
+        body.root_directory
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("/var/www/html"),
+        "rootDirectory",
+    )?;
     let aliases_vec: Vec<String> = match &body.aliases {
         Some(serde_json::Value::Array(arr)) => arr
             .iter()
             .filter_map(|v| v.as_str().map(str::trim))
             .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect(),
+            .map(|s| sanitize_apache_val(s, "alias"))
+            .collect::<Result<Vec<_>, _>>()?,
         Some(serde_json::Value::String(s)) => s
             .split(|c: char| c == ',' || c.is_whitespace())
             .map(str::trim)
             .filter(|p| !p.is_empty())
-            .map(str::to_string)
-            .collect(),
+            .map(|p| sanitize_apache_val(p, "alias"))
+            .collect::<Result<Vec<_>, _>>()?,
         _ => Vec::new(),
     };
     let alias_line = if aliases_vec.is_empty() {
@@ -331,29 +342,35 @@ pub async fn create_vhost(
             "<VirtualHost *:80>\n    ServerName {domain}\n{alias_line}    ProxyPreserveHost On\n    ProxyPass / http://127.0.0.1:{backend_port}/\n    ProxyPassReverse / http://127.0.0.1:{backend_port}/\n    ErrorLog {log_dir_var}/{domain}-error.log\n    CustomLog {log_dir_var}/{domain}-access.log combined\n</VirtualHost>\n"
         ),
         "php" => {
-            let php_ver = body
-                .php_version
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("8.2");
+            let php_ver = sanitize_apache_val(
+                body.php_version
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("8.2"),
+                "phpVersion",
+            )?;
             format!(
                 "<VirtualHost *:80>\n    ServerName {domain}\n{alias_line}    DocumentRoot {root}\n    <Directory {root}>\n        AllowOverride All\n        Require all granted\n    </Directory>\n    <FilesMatch \\.php$>\n        SetHandler \"proxy:unix:/run/php/php{php_ver}-fpm.sock|fcgi://localhost\"\n    </FilesMatch>\n    ErrorLog {log_dir_var}/{domain}-error.log\n    CustomLog {log_dir_var}/{domain}-access.log combined\n</VirtualHost>\n"
             )
         }
         "ssl" => {
-            let cert = body
-                .ssl_cert
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("/etc/ssl/certs/ssl-cert-snakeoil.pem");
-            let key = body
-                .ssl_key
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("/etc/ssl/private/ssl-cert-snakeoil.key");
+            let cert = sanitize_apache_val(
+                body.ssl_cert
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("/etc/ssl/certs/ssl-cert-snakeoil.pem"),
+                "sslCert",
+            )?;
+            let key = sanitize_apache_val(
+                body.ssl_key
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("/etc/ssl/private/ssl-cert-snakeoil.key"),
+                "sslKey",
+            )?;
             format!(
                 "<VirtualHost *:443>\n    ServerName {domain}\n{alias_line}    DocumentRoot {root}\n    SSLEngine on\n    SSLCertificateFile {cert}\n    SSLCertificateKeyFile {key}\n    ErrorLog {log_dir_var}/{domain}-error.log\n    CustomLog {log_dir_var}/{domain}-access.log combined\n</VirtualHost>\n"
             )
@@ -372,6 +389,17 @@ pub async fn create_vhost(
         .map_err(|e| AppError::Internal(format!("Failed to write vhost: {e}")))?;
     if enabled_opt.is_some() {
         let _ = run_safe_command("a2ensite", &[&fname], 5000).await;
+    }
+    let test_out = run_safe_command("apachectl", &["-t"], 5000).await;
+    if !test_out.ok {
+        if enabled_opt.is_some() {
+            let _ = run_safe_command("a2dissite", &[&fname], 5000).await;
+        }
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(AppError::BadRequest(format!(
+            "Apache config syntax check failed: {}",
+            test_out.stderr.trim()
+        )));
     }
     let _ = panelku_core::distro::service_control("apache", "reload").await;
     Ok(ok(json!({ "name": fname }), "Apache vhost created"))

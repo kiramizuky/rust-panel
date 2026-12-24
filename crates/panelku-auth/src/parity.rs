@@ -245,6 +245,7 @@ pub async fn update_user(
             .await?;
     }
     if let Some(pw) = body.password.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        enforce_password_policy(&ctx.db, pw).await?;
         let hashed = crate::password::hash_password(pw)?;
         sqlx::query("UPDATE users SET password = ?1, password_changed_at = ?2, updated_at = ?3 WHERE id = ?4")
             .bind(hashed)
@@ -294,11 +295,35 @@ pub async fn toggle_user(
         return Err(AppError::BadRequest("Cannot disable your own account".into()));
     }
 
-    let row: Option<(i64,)> = sqlx::query_as("SELECT is_active FROM users WHERE id = ?1")
-        .bind(&id)
-        .fetch_optional(&ctx.db)
-        .await?;
-    let (current,) = row.ok_or_else(|| AppError::NotFound("User not found".into()))?;
+    let row: Option<(i64, i64, String)> =
+        sqlx::query_as("SELECT is_active, is_super_admin, role_id FROM users WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (current, target_is_super_admin, target_role_id) =
+        row.ok_or_else(|| AppError::NotFound("User not found".into()))?;
+    if target_is_super_admin != 0 && !user.is_super_admin {
+        return Err(AppError::Forbidden(
+            "Only super_admin can toggle a super_admin account".into(),
+        ));
+    }
+    if !user.is_super_admin {
+        if crate::handlers::role_is_privileged(&ctx.db, &target_role_id).await {
+            return Err(AppError::Forbidden(
+                "Only super_admin can toggle a privileged account".into(),
+            ));
+        }
+        let perms_row: Option<(String,)> =
+            sqlx::query_as("SELECT permissions FROM roles WHERE id = ?1")
+                .bind(&target_role_id)
+                .fetch_optional(&ctx.db)
+                .await?;
+        if let Some((perms_raw,)) = perms_row {
+            if let Ok(target_perms) = serde_json::from_str::<Vec<String>>(&perms_raw) {
+                crate::handlers::validate_role_permissions_ceiling(&user, &target_perms)?;
+            }
+        }
+    }
     let next = if current == 0 { 1 } else { 0 };
     let now = Utc::now().to_rfc3339();
 
@@ -1015,6 +1040,12 @@ pub async fn ldap_login(
     {
         return Err(AppError::BadRequest("Username atau password tidak valid".into()));
     }
+    let lock_key = format!("ldap:{}", username.to_lowercase());
+    if crate::handlers::is_account_locked(&lock_key) {
+        return Err(AppError::TooManyRequests(
+            "Too many failed login attempts. Account temporarily locked for 15 minutes.".into(),
+        ));
+    }
 
     let row: Option<(Option<String>,)> =
         sqlx::query_as("SELECT value FROM settings WHERE key = 'auth_ldap_config'")
@@ -1057,11 +1088,17 @@ pub async fn ldap_login(
             search.stderr.trim()
         )));
     }
-    let user_dn = search
+    let user_dn = match search
         .stdout
         .lines()
         .find_map(|l| l.strip_prefix("dn:").map(|s| s.trim().to_string()))
-        .ok_or_else(|| AppError::Unauthorized("Invalid LDAP credentials".into()))?;
+    {
+        Some(dn) => dn,
+        None => {
+            crate::handlers::record_failed_attempt(&lock_key);
+            return Err(AppError::Unauthorized("Invalid LDAP credentials".into()));
+        }
+    };
 
     let user_pw_file = write_temp_ldap_secret(&body.password).await?;
     let user_pw_str = user_pw_file.to_string_lossy().to_string();
@@ -1073,8 +1110,10 @@ pub async fn ldap_login(
     .await;
     let _ = tokio::fs::remove_file(&user_pw_file).await;
     if !bind.ok {
+        crate::handlers::record_failed_attempt(&lock_key);
         return Err(AppError::Unauthorized("Invalid LDAP credentials".into()));
     }
+    crate::handlers::clear_failed_attempts(&lock_key);
 
     let now = Utc::now();
     let now_iso = now.to_rfc3339();
@@ -1724,6 +1763,40 @@ pub struct ValidatePasswordBody {
     pub password: String,
 }
 
+pub(crate) async fn enforce_password_policy(
+    db: &sqlx::SqlitePool,
+    pw: &str,
+) -> Result<(), AppError> {
+    let policy = load_password_policy(db).await?;
+    let min_len = policy["minLength"].as_u64().unwrap_or(12) as usize;
+    if pw.chars().count() < min_len {
+        return Err(AppError::BadRequest(format!(
+            "Password must be at least {min_len} characters long"
+        )));
+    }
+    if policy["requireUppercase"].as_bool().unwrap_or(true) && !pw.chars().any(|c| c.is_uppercase()) {
+        return Err(AppError::BadRequest(
+            "Password must contain at least one uppercase letter".into(),
+        ));
+    }
+    if policy["requireLowercase"].as_bool().unwrap_or(true) && !pw.chars().any(|c| c.is_lowercase()) {
+        return Err(AppError::BadRequest(
+            "Password must contain at least one lowercase letter".into(),
+        ));
+    }
+    if policy["requireNumber"].as_bool().unwrap_or(true) && !pw.chars().any(|c| c.is_ascii_digit()) {
+        return Err(AppError::BadRequest(
+            "Password must contain at least one digit".into(),
+        ));
+    }
+    if policy["requireSpecial"].as_bool().unwrap_or(true) && !pw.chars().any(|c| !c.is_alphanumeric()) {
+        return Err(AppError::BadRequest(
+            "Password must contain at least one special character".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn validate_password_policy(
     user: AuthUser,
     State(ctx): State<AuthCtx>,
@@ -1766,6 +1839,9 @@ pub async fn preview_password_policy_url(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("settings", "read")?;
     let safe_url = validate_remote_policy_url(&q.url)?;
+    panelku_core::http::validate_public_url(&safe_url)
+        .await
+        .map_err(AppError::BadRequest)?;
     let (status, resp_body) =
         panelku_core::http::request_json("GET", &safe_url, &[], None, 6)
             .await

@@ -17,7 +17,8 @@ pub async fn prometheus_metrics(
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let mut authorized = peer.ip().is_loopback();
+    let has_proxy_headers = headers.contains_key("x-forwarded-for") || headers.contains_key("x-real-ip");
+    let mut authorized = peer.ip().is_loopback() && !has_proxy_headers;
     if !authorized {
         if let Some(tok) = headers
             .get(header::AUTHORIZATION)

@@ -219,8 +219,8 @@ const AIRepairPage = {
         if (issues.length > 0) {
           html += '<div style="margin-bottom:10px;"><strong>🔍 Detected Issues:</strong></div>';
           issues.forEach(i => {
-            html += `<div style="padding:4px 0;font-size:12px;">• <span style="color:${i.severity === 'critical' ? '#ef4444' : (i.severity === 'high' ? '#f59e0b' : '#3b82f6')};">[${i.severity}]</span> <strong>${i.name}</strong>${i.autoFixable ? ' <span class="lp-badge lp-badge-success" style="font-size:9px;">Auto-fixable</span>' : ''}</div>`;
-            if (i.diagnosis) html += `<pre style="margin:4px 0 8px 16px;font-size:11px;color:var(--text-muted);">${LP.escapeHtml(i.diagnosis)}</pre>`;
+            html += `<div style="padding:4px 0;font-size:12px;">• <span style="color:${i.severity === 'critical' ? '#ef4444' : (i.severity === 'high' ? '#f59e0b' : '#3b82f6')};">[${LP.escHtml(i.severity)}]</span> <strong>${LP.escHtml(i.name)}</strong>${i.autoFixable ? ' <span class="lp-badge lp-badge-success" style="font-size:9px;">Auto-fixable</span>' : ''}</div>`;
+            if (i.diagnosis) html += `<pre style="margin:4px 0 8px 16px;font-size:11px;color:var(--text-muted);">${LP.escHtml(i.diagnosis)}</pre>`;
           });
         }
 
@@ -228,7 +228,7 @@ const AIRepairPage = {
         if (d.errorCounts && Object.keys(d.errorCounts).length > 0) {
           html += '<div style="margin-top:10px;"><strong>📊 Error Patterns:</strong></div>';
           Object.entries(d.errorCounts).forEach(([name, count]) => {
-            html += `<div style="padding:2px 0;font-size:12px;">• ${name}: <strong>${count}</strong> occurrences</div>`;
+            html += `<div style="padding:2px 0;font-size:12px;">• ${LP.escHtml(name)}: <strong>${LP.escHtml(count)}</strong> occurrences</div>`;
           });
         }
 
@@ -238,7 +238,7 @@ const AIRepairPage = {
         }
 
         // Summary
-        html += `<div style="margin-top:10px;font-size:12px;color:var(--text-muted);">${d.summary || ''}</div>`;
+        html += `<div style="margin-top:10px;font-size:12px;color:var(--text-muted);">${LP.escHtml(d.summary || '')}</div>`;
 
         outputEl.innerHTML = html || 'No analysis results';
       } else {
@@ -265,16 +265,16 @@ const AIRepairPage = {
         let html = '';
 
         if (d.matched) {
-          html += `<div style="margin-bottom:8px;"><span class="lp-badge lp-badge-${d.severity === 'critical' ? 'danger' : (d.severity === 'high' ? 'warning' : 'info')}" style="font-size:10px;">${d.severity || 'info'}</span> <strong>${d.name || 'Issue Detected'}</strong></div>`;
-          if (d.diagnosis) html += `<pre style="font-size:11px;color:var(--text-muted);margin-bottom:8px;">${LP.escapeHtml(d.diagnosis)}</pre>`;
+          html += `<div style="margin-bottom:8px;"><span class="lp-badge lp-badge-${d.severity === 'critical' ? 'danger' : (d.severity === 'high' ? 'warning' : 'info')}" style="font-size:10px;">${LP.escHtml(d.severity || 'info')}</span> <strong>${LP.escHtml(d.name || 'Issue Detected')}</strong></div>`;
+          if (d.diagnosis) html += `<pre style="font-size:11px;color:var(--text-muted);margin-bottom:8px;">${LP.escHtml(d.diagnosis)}</pre>`;
           if (d.aiAnalysis) html += `<div style="padding:10px;background:rgba(99,102,241,0.08);border-radius:8px;font-size:12px;">${this._formatAIResponse(d.aiAnalysis)}</div>`;
-          html += `<div style="margin-top:10px;font-size:12px;">${d.message || ''}</div>`;
+          html += `<div style="margin-top:10px;font-size:12px;">${LP.escHtml(d.message || '')}</div>`;
           if (d.autoFixable) {
             html += `<button class="btn-lp btn-lp-primary btn-sm mt-2" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('AIRepairPage.runFix', (LP.encJsArg(d.fixId)))
     })}"><i class="bi bi-wrench me-1"></i> Apply Fix</button>`;
           }
         } else {
-          html = `<div style="color:var(--text-muted);">${d.message || 'No matching fix found'}</div>`;
+          html = `<div style="color:var(--text-muted);">${LP.escHtml(d.message || 'No matching fix found')}</div>`;
         }
 
         outputEl.innerHTML = html;
@@ -302,10 +302,10 @@ const AIRepairPage = {
       <div class="col-md-6">
         <div class="lp-glass-card" style="padding:14px;border-left:3px solid ${p.severity === 'critical' ? '#ef4444' : (p.severity === 'high' ? '#f59e0b' : '#3b82f6')};">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px;">
-            <div style="font-weight:600;font-size:13px;color:var(--text-primary);">${p.name}</div>
-            <span class="lp-badge lp-badge-${sevColors[p.severity] || 'secondary'}" style="font-size:8px;text-transform:uppercase;">${p.severity}</span>
+            <div style="font-weight:600;font-size:13px;color:var(--text-primary);">${LP.escHtml(p.name)}</div>
+            <span class="lp-badge lp-badge-${sevColors[p.severity] || 'secondary'}" style="font-size:8px;text-transform:uppercase;">${LP.escHtml(p.severity)}</span>
           </div>
-          <div style="font-size:11px;color:var(--text-secondary);margin-bottom:8px;">${p.description}</div>
+          <div style="font-size:11px;color:var(--text-secondary);margin-bottom:8px;">${LP.escHtml(p.description)}</div>
           <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('AIRepairPage.runFix', (LP.encJsArg(p.id)))
     })}" style="font-size:11px;">
             <i class="bi bi-wrench me-1"></i> Apply Fix Now

@@ -174,7 +174,7 @@ fn failed_login_map(
     FAILED_LOGINS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-fn is_account_locked(username_key: &str) -> bool {
+pub(crate) fn is_account_locked(username_key: &str) -> bool {
     let Ok(mut map) = failed_login_map().lock() else {
         return false;
     };
@@ -184,7 +184,7 @@ fn is_account_locked(username_key: &str) -> bool {
         .is_some_and(|(count, ts)| *count >= LOCKOUT_MAX_ATTEMPTS && ts.elapsed() < window)
 }
 
-fn record_failed_attempt(username_key: &str) -> u32 {
+pub(crate) fn record_failed_attempt(username_key: &str) -> u32 {
     let Ok(mut map) = failed_login_map().lock() else {
         return 0;
     };
@@ -200,7 +200,7 @@ fn record_failed_attempt(username_key: &str) -> u32 {
     entry.0
 }
 
-fn clear_failed_attempts(username_key: &str) {
+pub(crate) fn clear_failed_attempts(username_key: &str) {
     if let Ok(mut map) = failed_login_map().lock() {
         map.remove(username_key);
     }
@@ -437,16 +437,45 @@ pub async fn refresh(
 pub async fn logout(
     State(ctx): State<AuthCtx>,
     user: AuthUser,
+    headers: HeaderMap,
     body: Option<axum::Json<RefreshRequest>>,
 ) -> Result<impl IntoResponse, AppError> {
-    if let Some(axum::Json(req)) = body {
+    let token_from_body = body.map(|axum::Json(r)| r.refresh_token).filter(|s| !s.trim().is_empty());
+    let token_from_cookie = headers
+        .get(axum::http::header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|cookies| {
+            cookies
+                .split(';')
+                .map(str::trim)
+                .find_map(|kv| kv.strip_prefix("refreshToken="))
+                .map(str::to_string)
+        });
+    if let Some(rt) = token_from_body.or(token_from_cookie) {
         let _ = sqlx::query("UPDATE sessions SET is_active = 0 WHERE refresh_token = ? AND user_id = ?")
-            .bind(&req.refresh_token)
+            .bind(&rt)
             .bind(&user.id)
             .execute(&ctx.db)
             .await;
     }
-    Ok(ok(json!({}), "Logged out successfully"))
+    let is_https = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().eq_ignore_ascii_case("https"))
+        .unwrap_or(false)
+        || std::env::var("PANELKU_SECURE_COOKIES")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+    let clear_cookie = if is_https {
+        "refreshToken=; HttpOnly; Secure; Path=/api/auth; SameSite=Lax; Max-Age=0"
+    } else {
+        "refreshToken=; HttpOnly; Path=/api/auth; SameSite=Lax; Max-Age=0"
+    };
+    let mut resp = ok(json!({}), "Logged out successfully").into_response();
+    if let Ok(val) = axum::http::HeaderValue::from_str(clear_cookie) {
+        resp.headers_mut().insert(axum::http::header::SET_COOKIE, val);
+    }
+    Ok(resp)
 }
 
 pub async fn logout_all(State(ctx): State<AuthCtx>, user: AuthUser) -> Result<impl IntoResponse, AppError> {
@@ -812,6 +841,7 @@ pub async fn create_user(
             .unwrap_or(true)
     });
 
+    crate::parity::enforce_password_policy(&ctx.db, password).await?;
     let hashed = hash_password(password)?;
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
@@ -868,6 +898,7 @@ pub async fn change_my_password(
     if !verify_password(&body.current_password, &pw_hash) {
         return Err(AppError::BadRequest("Current password is incorrect".into()));
     }
+    crate::parity::enforce_password_policy(&ctx.db, &body.new_password).await?;
     let new_hash = hash_password(&body.new_password)?;
     let now = Utc::now().to_rfc3339();
     sqlx::query("UPDATE users SET password = ?, password_changed_at = ?, updated_at = ? WHERE id = ?")

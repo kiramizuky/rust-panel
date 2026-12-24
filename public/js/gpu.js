@@ -33,8 +33,8 @@ const GPU = (() => {
     document.getElementById('gpuInfoCards').innerHTML = cards.map(c => `
       <div class="lp-glass-card" style="padding:15px;text-align:center;">
         <i class="bi ${c.icon} ${c.color}" style="font-size:24px;"></i>
-        <div style="font-size:20px;font-weight:700;margin:5px 0;">${c.value}</div>
-        <div style="font-size:11px;color:var(--text-muted);">${c.label}</div>
+        <div style="font-size:20px;font-weight:700;margin:5px 0;">${LP.escHtml(c.value)}</div>
+        <div style="font-size:11px;color:var(--text-muted);">${LP.escHtml(c.label)}</div>
       </div>
     `).join('');
   }
@@ -45,8 +45,8 @@ const GPU = (() => {
       <div class="lp-glass-card" style="padding:20px;margin-bottom:12px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px;">
           <div>
-            <h5 style="font-size:15px;font-weight:600;margin:0;">GPU ${gpu.index}: ${gpu.name}</h5>
-            <span style="font-size:11px;color:var(--text-muted);">UUID: ${gpu.uuid?.substring(0, 20)}... | PCIe Gen ${gpu.pcieGen} x${gpu.pcieWidth}</span>
+            <h5 style="font-size:15px;font-weight:600;margin:0;">GPU ${LP.escHtml(gpu.index)}: ${LP.escHtml(gpu.name)}</h5>
+            <span style="font-size:11px;color:var(--text-muted);">UUID: ${LP.escHtml(gpu.uuid?.substring(0, 20))}... | PCIe Gen ${LP.escHtml(gpu.pcieGen)} x${LP.escHtml(gpu.pcieWidth)}</span>
           </div>
           <div style="display:flex;gap:15px;align-items:center;">
             <span style="font-size:11px;color:var(--text-muted);">${gpu.temperature}°C</span>
@@ -104,10 +104,10 @@ const GPU = (() => {
         }
         tbody.innerHTML = procs.map(p => `
           <tr>
-            <td>${p.pid}</td>
+            <td>${LP.escHtml(p.pid)}</td>
             <td>${LP.escHtml(p.name)}</td>
-            <td>${p.usedMemory} MB</td>
-            <td>${p.busId}</td>
+            <td>${LP.escHtml(p.usedMemory)} MB</td>
+            <td>${LP.escHtml(p.busId)}</td>
             <td>
               <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('GPU.killProcess', (p.pid), (LP.encJsArg(p.name)))
     })}"><i class="bi bi-x-circle"></i> Kill</button>
@@ -120,7 +120,7 @@ const GPU = (() => {
 
   function renderPowerSelect(gpus) {
     const sel = document.getElementById('gpuPowerSelect');
-    sel.innerHTML = gpus.map(g => `<option value="${g.index}">GPU ${g.index}: ${g.name}</option>`).join('');
+    sel.innerHTML = gpus.map(g => `<option value="${LP.escHtml(g.index)}">GPU ${LP.escHtml(g.index)}: ${LP.escHtml(g.name)}</option>`).join('');
   }
 
   async function killProcess(pid, name) {

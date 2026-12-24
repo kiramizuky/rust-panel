@@ -202,9 +202,10 @@ pub async fn update_config(
 }
 
 pub async fn get_vapid_public_key(
-    _user: AuthUser,
+    user: AuthUser,
     State(ctx): State<PluginsCtx>,
 ) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("alerts", "read")?;
     let row: Option<(Option<String>,)> =
         sqlx::query_as("SELECT value FROM settings WHERE key = 'webpush_vapid_public_key'")
             .fetch_optional(&ctx.db)
@@ -236,6 +237,7 @@ pub async fn webpush_subscribe(
     State(ctx): State<PluginsCtx>,
     Json(body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("alerts", "manage")?;
     let key = format!("webpush_sub_{}", user.id);
     let id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
@@ -257,6 +259,7 @@ pub async fn webpush_unsubscribe(
     user: AuthUser,
     State(ctx): State<PluginsCtx>,
 ) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("alerts", "manage")?;
     let key = format!("webpush_sub_{}", user.id);
     sqlx::query("DELETE FROM settings WHERE key = ?1")
         .bind(&key)

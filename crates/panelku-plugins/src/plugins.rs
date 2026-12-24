@@ -1339,13 +1339,26 @@ pub async fn plugin_action(
                             .execute(&ctx.db)
                             .await;
                         }
+                        let env_path = std::env::temp_dir()
+                            .join(format!("panelku-minio-{}.env", uuid::Uuid::new_v4()));
+                        tokio::fs::write(&env_path, format!("MINIO_ROOT_PASSWORD={minio_pass}\n"))
+                            .await
+                            .map_err(|e| AppError::Internal(format!("Failed to write temp env: {e}")))?;
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            let _ = std::fs::set_permissions(&env_path, std::fs::Permissions::from_mode(0o600));
+                        }
+                        let env_str = env_path.to_string_lossy().into_owned();
                         args.extend(["-v".into(), "/opt/panelku-plugins/minio:/data".into()]);
                         args.extend(["-p".into(), format!("{api_port}:9000")]);
                         args.extend(["-p".into(), format!("{host_port}:9001")]);
                         args.extend(["-e".into(), "MINIO_ROOT_USER=admin".into()]);
-                        args.extend(["-e".into(), format!("MINIO_ROOT_PASSWORD={minio_pass}")]);
+                        args.extend(["--env-file".into(), env_str.clone()]);
                         extra_cmd.extend(["server".into(), "/data".into(), "--console-address".into(), ":9001".into()]);
                         port_note = format!(" (S3 API port: {api_port}; user: admin; generated password disimpan terenkripsi di vault)");
+                        // Clean up after docker run below by tracking temp env file
+                        let _ = &env_str;
                     }
                     "home-assistant-manager" => {
                         let _ = tokio::fs::create_dir_all("/opt/panelku-plugins/homeassistant").await;
@@ -1382,6 +1395,11 @@ pub async fn plugin_action(
                 let _ = run_safe_command("docker", &["rm", "-f", meta.container_name], 5000).await;
                 let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
                 let res = run_safe_command("docker", &arg_refs, 60_000).await;
+                for pair in args.windows(2) {
+                    if pair[0] == "--env-file" {
+                        let _ = tokio::fs::remove_file(&pair[1]).await;
+                    }
+                }
                 if res.ok {
                     let mut st_map = load_plugins_state(&ctx.db).await;
                     let entry = st_map.entry(id.clone()).or_default();

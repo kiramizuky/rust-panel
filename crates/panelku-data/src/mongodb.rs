@@ -476,13 +476,34 @@ pub async fn drop_user(
 
 pub async fn restore_database(
     user: AuthUser,
+    State(ctx): State<DataCtx>,
     Json(body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("mongodb", "manage")?;
-    let path = body["path"].as_str().unwrap_or("").trim();
-    if path.is_empty() || path.contains("..") {
+    let raw_path = body["path"].as_str().unwrap_or("").trim();
+    if raw_path.is_empty()
+        || raw_path.starts_with('-')
+        || raw_path.contains("..")
+        || raw_path.chars().any(|c| c.is_control())
+    {
         return Err(AppError::BadRequest("Invalid restore path".into()));
     }
+    let backups_dir = ctx.storage_dir.join("backups");
+    let canon_backups = std::fs::canonicalize(&backups_dir)
+        .map_err(|_| AppError::BadRequest("Backups directory does not exist".into()))?;
+    let candidate = if std::path::Path::new(raw_path).is_absolute() {
+        std::path::PathBuf::from(raw_path)
+    } else {
+        backups_dir.join(raw_path.trim_start_matches('/'))
+    };
+    let canon_target = std::fs::canonicalize(&candidate)
+        .map_err(|_| AppError::NotFound("Restore path not found".into()))?;
+    if !canon_target.starts_with(&canon_backups) {
+        return Err(AppError::Forbidden(
+            "Restore path must stay inside backups directory".into(),
+        ));
+    }
+    let path = canon_target.to_string_lossy().into_owned();
     let db_opt = body["database"]
         .as_str()
         .map(str::trim)
@@ -507,7 +528,8 @@ pub async fn restore_database(
             args.push("--db");
             args.push(db);
         }
-        args.push(path);
+        args.push("--");
+        args.push(&path);
     }
     let out = run_safe_command("mongorestore", &args, 60_000).await;
     if !out.ok {

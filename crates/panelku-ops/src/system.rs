@@ -662,12 +662,25 @@ pub async fn tailscale_up(
         {
             return Err(AppError::BadRequest("Invalid Tailscale authkey format".into()));
         }
-        run_safe_command(
+        let key_path = std::env::temp_dir()
+            .join(format!("panelku-ts-key-{}.txt", uuid::Uuid::new_v4()));
+        tokio::fs::write(&key_path, &authkey)
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed to write temp authkey: {e}")))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600));
+        }
+        let key_arg = format!("file:{}", key_path.display());
+        let res = run_safe_command(
             "tailscale",
-            &["up", "--authkey", &authkey, "--timeout=20s"],
+            &["up", "--authkey", &key_arg, "--timeout=20s"],
             25000,
         )
-        .await
+        .await;
+        let _ = tokio::fs::remove_file(&key_path).await;
+        res
     } else {
         run_safe_command("tailscale", &["up", "--timeout=10s"], 15000).await
     };
@@ -837,6 +850,17 @@ pub async fn cloudflare_start(
         ));
     }
     let _ = run_safe_command("docker", &["rm", "-f", "cloudflared", "panelku-cloudflared"], 8000).await;
+    let env_path = std::env::temp_dir()
+        .join(format!("panelku-cf-env-{}.env", uuid::Uuid::new_v4()));
+    tokio::fs::write(&env_path, format!("TUNNEL_TOKEN={token}\n"))
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to write temp tunnel env: {e}")))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&env_path, std::fs::Permissions::from_mode(0o600));
+    }
+    let env_str = env_path.to_string_lossy().into_owned();
     let out = run_safe_command(
         "docker",
         &[
@@ -848,16 +872,17 @@ pub async fn cloudflare_start(
             "host",
             "--restart",
             "unless-stopped",
+            "--env-file",
+            &env_str,
             "cloudflare/cloudflared:latest",
             "tunnel",
             "--no-autoupdate",
             "run",
-            "--token",
-            token,
         ],
         60000,
     )
     .await;
+    let _ = tokio::fs::remove_file(&env_path).await;
     panelku_core::record_audit(
         &ctx.db,
         &user.id,

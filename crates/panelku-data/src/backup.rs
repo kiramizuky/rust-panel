@@ -881,10 +881,7 @@ pub async fn restore_local_backup(
     if !src.exists() {
         return Err(AppError::NotFound("Backup file not found".into()));
     }
-    let dest = body.target.as_deref().unwrap_or("/").trim();
-    if dest.contains("..") {
-        return Err(AppError::BadRequest("Invalid target path".into()));
-    }
+    let dest = validate_backup_abs_path(body.target.as_deref().unwrap_or("/"), "Target restore path")?;
     let guard = ctx
         .locks
         .try_acquire_owned("backup:restore")
@@ -898,7 +895,7 @@ pub async fn restore_local_backup(
                 "-xzf".into(),
                 src.to_string_lossy().into_owned(),
                 "-C".into(),
-                dest.to_string(),
+                dest,
             ],
             Some(guard),
         )

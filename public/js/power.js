@@ -23,18 +23,18 @@ const POWER = (() => {
               <div style="font-size:11px;color:var(--text-muted);">Cores/Threads</div>
             </div>
             <div class="lp-glass-card" style="padding:12px;text-align:center;">
-              <div style="font-size:16px;font-weight:600;">${info.model ? info.model.substring(0, 30) + '...' : '—'}</div>
+              <div style="font-size:16px;font-weight:600;">${info.model ? LP.escHtml(info.model.substring(0, 30)) + '...' : '—'}</div>
               <div style="font-size:11px;color:var(--text-muted);">Model</div>
             </div>
             <div class="lp-glass-card" style="padding:12px;text-align:center;">
-              <div style="font-size:16px;font-weight:600;color:var(--accent-primary);">${info.currentGovernor || '—'}</div>
+              <div style="font-size:16px;font-weight:600;color:var(--accent-primary);">${LP.escHtml(info.currentGovernor || '—')}</div>
               <div style="font-size:11px;color:var(--text-muted);">Current Governor</div>
             </div>
           </div>
           <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
             <label class="lp-label" style="margin:0;">Set Governor:</label>
             <select id="governorSelect" class="lp-input" style="width:auto;font-size:12px;margin:0;">
-              ${(info.availableGovernors || []).map(g => `<option value="${g}" ${g === info.currentGovernor ? 'selected' : ''}>${g}</option>`).join('')}
+              ${(info.availableGovernors || []).map(g => `<option value="${LP.escHtml(g)}" ${g === info.currentGovernor ? 'selected' : ''}>${LP.escHtml(g)}</option>`).join('')}
             </select>
             <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { POWER.setGovernor()
     })}">Apply</button>
@@ -49,9 +49,9 @@ const POWER = (() => {
               <thead><tr><th>Core</th><th>Status</th><th>Governor</th><th>Current Freq</th><th>Min Freq</th><th>Max Freq</th></tr></thead>
               <tbody>${(info.cpus || []).map(c => `
                 <tr>
-                  <td>CPU${c.index}</td>
+                  <td>CPU${LP.escHtml(c.index)}</td>
                   <td>${c.online !== false ? '<span class="text-success">Online</span>' : '<span class="text-danger">Offline</span>'}</td>
-                  <td>${c.governor || '—'}</td>
+                  <td>${LP.escHtml(c.governor || '—')}</td>
                   <td>${c.currentFreq ? (c.currentFreq / 1000000).toFixed(2) + ' GHz' : '—'}</td>
                   <td>${c.minFreq ? (c.minFreq / 1000000).toFixed(2) + ' GHz' : '—'}</td>
                   <td>${c.maxFreq ? (c.maxFreq / 1000000).toFixed(2) + ' GHz' : '—'}</td>
@@ -110,12 +110,12 @@ const POWER = (() => {
               <button class="btn-lp ${p === curProfile ? 'btn-lp-primary' : 'btn-lp-ghost'}" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { POWER.setProfile((p))
     })}" style="text-transform:capitalize;">
                 <i class="bi ${p === 'performance' ? 'bi-lightning-charge' : p === 'power-saver' || p === 'powersave' ? 'bi-battery' : 'bi-sliders'} me-1"></i>
-                ${p.replace('-', ' ')}
+                ${LP.escHtml(p.replace('-', ' '))}
               </button>
             `).join('')}
           </div>
           <div style="margin-top:10px;font-size:11px;color:var(--text-muted);">
-            Current: <strong style="color:var(--accent-primary);">${curProfile}</strong>
+            Current: <strong style="color:var(--accent-primary);">${LP.escHtml(curProfile)}</strong>
           </div>
         `;
       } else {
@@ -157,7 +157,7 @@ const POWER = (() => {
               return `
                 <div>
                   <div style="display:flex;justify-content:space-between;font-size:11px;">
-                    <span>${z.type} (${z.zone})</span>
+                    <span>${LP.escHtml(z.type)} (${LP.escHtml(z.zone)})</span>
                     <span style="${z.tempCelsius > 80 ? 'color:var(--accent-danger)' : z.tempCelsius > 60 ? 'color:#f59e0b' : ''}">${z.tempCelsius.toFixed(1)}°C</span>
                   </div>
                   <div class="power-gauge"><div class="power-gauge-bar" style="width:${pct}%;background:${z.tempCelsius > 80 ? '#ef4444' : z.tempCelsius > 60 ? '#f59e0b' : '#22c55e'};"></div></div>

@@ -162,7 +162,7 @@ const ClusterPage = (() => {
     })}" title="Copy host" style="width:28px;height:28px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:6px;font-size:12px;">
                 <i class="bi bi-clipboard"></i>
               </button>
-              <a href="${nodeUrl}" target="_blank" class="btn-lp btn-lp-ghost" title="Buka di tab baru" style="width:28px;height:28px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:6px;font-size:12px; text-decoration:none;">
+              <a href="${LP.escHtml(nodeUrl)}" target="_blank" rel="noopener noreferrer" class="btn-lp btn-lp-ghost" title="Buka di tab baru" style="width:28px;height:28px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:6px;font-size:12px; text-decoration:none;">
                 <i class="bi bi-box-arrow-up-right"></i>
               </a>
             </div>

@@ -140,7 +140,7 @@ const PasswordPolicyPage = {
       } else {
         resultEl.className = 'alert alert-danger mt-2';
         resultEl.style.cssText = 'display:block; background:rgba(239,68,68,0.12); color:#ef4444; border:1px solid rgba(239,68,68,0.25); font-size:12px; padding:8px 12px; border-radius:8px;';
-        resultEl.innerHTML = '<i class="bi bi-x-circle-fill me-1"></i> ' + (result.errors || []).join('<br>');
+        resultEl.innerHTML = '<i class="bi bi-x-circle-fill me-1"></i> ' + (result.errors || []).map(e => LP.escHtml(e)).join('<br>');
       }
       resultEl.style.display = 'block';
     } catch (err) {
@@ -185,12 +185,12 @@ const PasswordPolicyPage = {
               <span class="lp-badge lp-badge-success" style="font-size:9px;">Fetched</span>
               <span style="font-size:11px; color:var(--text-muted); margin-left:8px;">from ${LP.escHtml(url)}</span>
             </div>
-            <span style="font-size:10px; color:var(--text-muted);">Schema v${schemaVersion}</span>
+            <span style="font-size:10px; color:var(--text-muted);">Schema v${LP.escHtml(schemaVersion)}</span>
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:8px; font-size:12px;">
-            <code style="background:rgba(255,255,255,0.05); padding:4px 8px; border-radius:4px;">min ${d.minLength} chars</code>
-            <code style="background:rgba(255,255,255,0.05); padding:4px 8px; border-radius:4px;">${complexity}</code>
-            <code style="background:rgba(255,255,255,0.05); padding:4px 8px; border-radius:4px;">${d.expiryEnabled ? `Expiry ${d.expiryDays}d` : 'No expiry'}</code>
+            <code style="background:rgba(255,255,255,0.05); padding:4px 8px; border-radius:4px;">min ${LP.escHtml(d.minLength)} chars</code>
+            <code style="background:rgba(255,255,255,0.05); padding:4px 8px; border-radius:4px;">${LP.escHtml(complexity)}</code>
+            <code style="background:rgba(255,255,255,0.05); padding:4px 8px; border-radius:4px;">${d.expiryEnabled ? `Expiry ${LP.escHtml(d.expiryDays)}d` : 'No expiry'}</code>
           </div>
           <button class="btn-lp btn-lp-primary w-100 mt-2" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { PasswordPolicyPage.importFromUrl()
     })}" id="btnImportUrl" style="padding:8px; font-weight:600; font-size:12px;">

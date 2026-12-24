@@ -277,12 +277,7 @@ pub async fn waf_and_rate_limit(
 ) -> Response {
     let path = req.uri().path().to_string();
 
-    if is_static_asset(&path)
-        || path.starts_with("/socket.io/")
-        || path == "/health"
-        || path == "/api/health"
-        || path == "/api/gateway/pow/verify"
-    {
+    if is_static_asset(&path) || path == "/health" || path == "/api/health" {
         return next.run(req).await;
     }
 
@@ -294,7 +289,7 @@ pub async fn waf_and_rate_limit(
         .unwrap_or("")
         .to_string();
 
-    // 0. Fast O(1) Gateway blocklist check
+    // 0. Fast O(1) Gateway blocklist check (applies to /socket.io/ and /api/gateway/pow/verify too)
     if !is_private_or_loopback_ip(&ip) && is_ip_gateway_blocked(&state, &ip).await {
         return (
             StatusCode::FORBIDDEN,
@@ -305,6 +300,16 @@ pub async fn waf_and_rate_limit(
             })),
         )
             .into_response();
+    }
+
+    if path == "/api/gateway/pow/verify" {
+        if let Some(resp) = check_rate_limit(&state.rate_buckets, format!("pow:{ip}"), 30) {
+            return resp;
+        }
+        return next.run(req).await;
+    }
+    if path.starts_with("/socket.io/") {
+        return next.run(req).await;
     }
 
     let gw_cfg = get_gateway_cfg_cached(&state).await;
@@ -362,7 +367,7 @@ pub async fn waf_and_rate_limit(
             .map(|c| verify_clearance(&state.app_secret, &ip, c))
             .unwrap_or(false);
         if !valid_clr {
-            let challenge = create_pow_challenge(&state.app_secret);
+            let challenge = create_pow_challenge(&state.app_secret, &ip);
             return render_pow_challenge_html(&challenge, gw_cfg.pow_difficulty);
         }
     }
@@ -384,19 +389,21 @@ pub async fn waf_and_rate_limit(
         .execute(&state.db)
         .await;
 
-        let rule_id = Uuid::new_v4().to_string();
-        let _ = sqlx::query(
-            "INSERT INTO waf_rules (id, type, value, action, description, created_at, updated_at)
-             VALUES (?1, 'ip', ?2, 'block', 'Auto-banned by Honeypot', ?3, ?3)",
-        )
-        .bind(&rule_id)
-        .bind(&ip)
-        .bind(&now)
-        .execute(&state.db)
-        .await;
+        if !is_private_or_loopback_ip(&ip) {
+            let rule_id = Uuid::new_v4().to_string();
+            let _ = sqlx::query(
+                "INSERT INTO waf_rules (id, type, value, action, description, created_at, updated_at)
+                 VALUES (?1, 'ip', ?2, 'block', 'Auto-banned by Honeypot', ?3, ?3)",
+            )
+            .bind(&rule_id)
+            .bind(&ip)
+            .bind(&now)
+            .execute(&state.db)
+            .await;
 
-        let mut guard = state.waf_cache.write().await;
-        guard.0 = Instant::now() - Duration::from_secs(60);
+            let mut guard = state.waf_cache.write().await;
+            guard.0 = Instant::now() - Duration::from_secs(60);
+        }
 
         return (
             StatusCode::FORBIDDEN,

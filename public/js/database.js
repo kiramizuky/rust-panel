@@ -1354,10 +1354,14 @@ const DB = (() => {
         if (res.data.processId) LP.ProcessModal.open(res.data.processId, { title: `Backup Database: ${name}` });
         LP.toast(`Backup for database ${name} created successfully!`, 'success');
 
-        // Auto trigger authenticated browser download
+        // Auto trigger authenticated browser download (same-origin only)
         if (res.data.downloadUrl) {
           try {
-            const dlRes = await fetch(res.data.downloadUrl, {
+            const parsedDl = new URL(res.data.downloadUrl, window.location.origin);
+            if (parsedDl.origin !== window.location.origin) {
+              throw new Error('Blocked cross-origin download URL');
+            }
+            const dlRes = await fetch(parsedDl.href, {
               headers: { Authorization: `Bearer ${LP.state.accessToken || ''}` },
             });
             if (!dlRes.ok) throw new Error(`Download failed (HTTP ${dlRes.status})`);

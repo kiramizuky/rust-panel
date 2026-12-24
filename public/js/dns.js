@@ -51,7 +51,7 @@ const DNSPage = {
                data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { DNSPage.selectProvider((p.id))
     })}">
             <i class="bi ${providerIcons[p.id] || 'bi-globe2'}" style="font-size:24px;color:${providerColors[p.id] || 'var(--text-muted)'};display:block;margin-bottom:6px;"></i>
-            <div style="font-weight:600;font-size:13px;">${p.name}</div>
+            <div style="font-weight:600;font-size:13px;">${LP.escHtml(p.name)}</div>
             <div style="font-size:10px;color:var(--text-muted);margin-top:2px;">
               ${p.configured ? '<span style="color:var(--accent-success);"><i class="bi bi-check-circle-fill"></i> Configured</span>' : '<span style="color:var(--text-muted);"><i class="bi bi-slash-circle"></i> Not configured</span>'}
             </div>
@@ -66,7 +66,7 @@ const DNSPage = {
     this.renderProviders();
 
     document.getElementById('dnsWorkspace').style.display = 'block';
-    document.getElementById('currentProviderName').innerHTML = `<i class="bi bi-cloud-check me-1"></i> ${this.providers.find(p => p.id === id)?.name || id}`;
+    document.getElementById('currentProviderName').innerHTML = `<i class="bi bi-cloud-check me-1"></i> ${LP.escHtml(this.providers.find(p => p.id === id)?.name || id)}`;
     document.getElementById('currentProviderStatus').textContent = 'Loading...';
     document.getElementById('zonesList').innerHTML = '<div style="padding:10px;color:var(--text-muted);"><div class="spinner-border spinner-border-sm me-1"></div>Loading zones...</div>';
     document.getElementById('recordsTableBody').innerHTML = '<tr><td colspan="5" style="text-align:center;padding:20px;color:var(--text-muted)">Select a zone</td></tr>';
@@ -150,7 +150,7 @@ const DNSPage = {
     const _tbody = document.getElementById('recordsTableBody');
     LP.paginate(this.records, 10, 'recordsTableBody', 'dnsPagination', r => `
       <tr>
-        <td><span class="lp-badge lp-badge-info" style="font-size:10px;font-family:monospace;">${r.type}</span></td>
+        <td><span class="lp-badge lp-badge-info" style="font-size:10px;font-family:monospace;">${LP.escHtml(r.type)}</span></td>
         <td style="font-family:monospace;font-size:13px;color:var(--text-primary);">${LP.escHtml(r.name)}</td>
         <td style="font-family:monospace;font-size:12px;color:var(--text-secondary);max-width:200px;overflow:hidden;text-overflow:ellipsis;" title="${LP.escHtml(r.content)}">${LP.escHtml(r.content)}</td>
         <td style="font-size:12px;color:var(--text-muted);font-family:monospace;">${r.ttl === 1 ? 'Auto' : r.ttl + 's'}</td>
@@ -172,7 +172,7 @@ const DNSPage = {
     const _tbody = document.getElementById('recordsTableBody');
     LP.paginate(filtered, 10, 'recordsTableBody', 'dnsPagination', r => `
       <tr>
-        <td><span class="lp-badge lp-badge-info" style="font-size:10px;font-family:monospace;">${r.type}</span></td>
+        <td><span class="lp-badge lp-badge-info" style="font-size:10px;font-family:monospace;">${LP.escHtml(r.type)}</span></td>
         <td style="font-family:monospace;font-size:13px;color:var(--text-primary);">${LP.escHtml(r.name)}</td>
         <td style="font-family:monospace;font-size:12px;color:var(--text-secondary);max-width:200px;overflow:hidden;">${LP.escHtml(r.content)}</td>
         <td style="font-size:12px;color:var(--text-muted);font-family:monospace;">${r.ttl === 1 ? 'Auto' : r.ttl + 's'}</td>

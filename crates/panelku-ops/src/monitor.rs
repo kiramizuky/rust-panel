@@ -371,6 +371,7 @@ pub async fn get_dashboard(
     axum::extract::State(ctx): axum::extract::State<crate::router::OpsCtx>,
     user: AuthUser,
 ) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("monitor", "read")?;
     let websites_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM websites")
         .fetch_one(&ctx.db)
         .await

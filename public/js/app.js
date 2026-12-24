@@ -622,16 +622,13 @@ const LP = {
 
   // ── HTML/Js String Escape ────────────────────────────────
   escHtml(str) {
-    // Safe for text content (&, <, >) and double-quoted attributes (&quot;).
-    // NOTE: Do NOT escape ' here — &#39; would be decoded by innerHTML back to ',
-    // which breaks inline onclick handlers that use single-quoted JS strings.
-    // For onclick with user data, use data-* attributes + event delegation instead.
     if (str === null || str === undefined) return '';
     return String(str)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   },
 
   /**

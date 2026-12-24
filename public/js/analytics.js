@@ -152,7 +152,7 @@ const AnalyticsPage = {
             const statusIcon = s.active === 'active' ? 'bi-check-circle-fill text-success' : 'bi-x-circle-fill text-danger';
             return `
               <div class="d-flex justify-content-between py-1" style="border-bottom:1px solid rgba(255,255,255,0.03);">
-                <span><i class="bi ${statusIcon} me-1" style="font-size:10px;"></i> ${s.name.replace('.service', '')}</span>
+                <span><i class="bi ${statusIcon} me-1" style="font-size:10px;"></i> ${LP.escHtml(s.name.replace('.service', ''))}</span>
                 <span style="color:var(--text-muted);font-size:11px;">CPU: ${s.cpu || 0}%</span>
               </div>
             `;
@@ -545,15 +545,15 @@ const AnalyticsPage = {
       tbody.innerHTML = services.map(s => {
         const activeIcon = s.active === 'active' ? '<span class="lp-badge lp-badge-success"><span class="lp-badge-dot"></span> active</span>'
           : s.active === 'failed' ? '<span class="lp-badge lp-badge-danger"><span class="lp-badge-dot"></span> failed</span>'
-          : `<span class="lp-badge lp-badge-warning">${s.active}</span>`;
+          : `<span class="lp-badge lp-badge-warning">${LP.escHtml(s.active)}</span>`;
         return `
           <tr>
             <td><strong style="font-size:13px;">${LP.escHtml(s.name.replace('.service', ''))}</strong></td>
             <td>${activeIcon}</td>
-            <td style="color:var(--text-muted);font-size:12px;">${s.sub || '—'}</td>
-            <td class="font-mono" style="font-size:12px;">${s.cpu ?? '—'}%</td>
-            <td class="font-mono" style="font-size:12px;">${s.mem ?? '—'}%</td>
-            <td class="font-mono" style="font-size:12px; color: ${s.uptimeSla ? '#10b981' : 'inherit'};">${s.uptimeSla || '—'}</td>
+            <td style="color:var(--text-muted);font-size:12px;">${LP.escHtml(s.sub || '—')}</td>
+            <td class="font-mono" style="font-size:12px;">${LP.escHtml(s.cpu ?? '—')}%</td>
+            <td class="font-mono" style="font-size:12px;">${LP.escHtml(s.mem ?? '—')}%</td>
+            <td class="font-mono" style="font-size:12px; color: ${s.uptimeSla ? '#10b981' : 'inherit'};">${LP.escHtml(s.uptimeSla || '—')}</td>
           </tr>
         `;
       }).join('');
@@ -595,8 +595,8 @@ const AnalyticsPage = {
             </td>
             <td class="font-mono ${sortBy === 'cpu' ? 'text-success fw-bold' : ''}">${p.cpu}%</td>
             <td class="font-mono ${sortBy === 'mem' ? 'text-info fw-bold' : ''}">${p.mem}%</td>
-            <td style="color:var(--text-muted);font-size:12px;">${p.user || '?'}</td>
-            <td><span style="color:${stateColor};font-size:12px;">● ${p.state || '?'}</span></td>
+            <td style="color:var(--text-muted);font-size:12px;">${LP.escHtml(p.user || '?')}</td>
+            <td><span style="color:${stateColor};font-size:12px;">● ${LP.escHtml(p.state || '?')}</span></td>
           </tr>
         `;
       }).join('');

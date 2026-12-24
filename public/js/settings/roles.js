@@ -43,17 +43,19 @@ const RolesPage = (() => {
     `;
 
     allResources.forEach(res => {
+      const safeRes = LP.escHtml(res.resource);
       html += `<tr>
         <td style="padding:8px 0;">
-          <span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25" style="font-size:11px;font-weight:600;letter-spacing:0.5px;">${res.resource.toUpperCase()}</span>
+          <span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25" style="font-size:11px;font-weight:600;letter-spacing:0.5px;">${safeRes.toUpperCase()}</span>
         </td>`;
       
       ACTIONS.forEach(action => {
-        const id = `perm_${res.resource}_${action}`;
+        const safeAct = LP.escHtml(action);
+        const id = `perm_${safeRes}_${safeAct}`;
         html += `
           <td style="text-align:center;padding:10px 0;">
             <div class="form-check d-flex justify-content-center m-0">
-              <input class="form-check-input perm-checkbox" type="checkbox" id="${id}" data-resource="${res.resource}" data-action="${action}">
+              <input class="form-check-input perm-checkbox" type="checkbox" id="${id}" data-resource="${safeRes}" data-action="${safeAct}">
             </div>
           </td>
         `;

@@ -193,13 +193,13 @@ const FMPage = (() => {
       return `
       <div class="fm-item fade-in"
         data-path="${escHtml(item.path)}"
-        data-type="${item.type}"
+        data-type="${escHtml(item.type)}"
         data-name="${escHtml(item.name)}"
-        data-size="${item.size || 0}"
-        data-modified="${item.modified || ''}"
-        data-created="${item.created || ''}"
-        data-permissions="${item.permissions || '-'}"
-        data-owner="${item.owner || '-'}"
+        data-size="${escHtml(item.size || 0)}"
+        data-modified="${escHtml(item.modified || '')}"
+        data-created="${escHtml(item.created || '')}"
+        data-permissions="${escHtml(item.permissions || '-')}"
+        data-owner="${escHtml(item.owner || '-')}"
         data-lp-on-click="${LP.registerInlineHandler('click', function (event) { FMPage.selectItem(this, event)
     })}"
         data-lp-on-dblclick="${LP.registerInlineHandler('dblclick', function (_event) { FMPage.openItem(this)

@@ -138,21 +138,34 @@ fn sha256_hex(data: &str) -> String {
     hex::encode(h.finalize())
 }
 
-pub fn create_pow_challenge(secret: &str) -> String {
-    let ts = Utc::now().timestamp();
-    let ts_str = ts.to_string();
-    let sig = hmac_hex(secret, &format!("pow:{ts_str}"));
-    format!("{ts_str}.{sig}")
+static CONSUMED_POW_CHALLENGES: std::sync::OnceLock<dashmap::DashMap<String, i64>> =
+    std::sync::OnceLock::new();
+
+fn consumed_pow_map() -> &'static dashmap::DashMap<String, i64> {
+    CONSUMED_POW_CHALLENGES.get_or_init(dashmap::DashMap::new)
 }
 
-pub fn verify_pow_solution(secret: &str, challenge: &str, nonce: &str, difficulty: u8) -> bool {
-    let mut parts = challenge.splitn(2, '.');
-    let Some(ts_str) = parts.next() else {
+pub fn create_pow_challenge(secret: &str, client_ip: &str) -> String {
+    let ts = Utc::now().timestamp();
+    let nonce_id = Uuid::new_v4().simple().to_string();
+    let ip_full = sha256_hex(client_ip);
+    let ip_hash = &ip_full[..16];
+    let sig = hmac_hex(secret, &format!("pow:{ts}:{nonce_id}:{ip_hash}"));
+    format!("{ts}.{nonce_id}.{sig}")
+}
+
+pub fn verify_pow_solution(
+    secret: &str,
+    client_ip: &str,
+    challenge: &str,
+    nonce: &str,
+    difficulty: u8,
+) -> bool {
+    let parts: Vec<&str> = challenge.splitn(3, '.').collect();
+    if parts.len() != 3 {
         return false;
-    };
-    let Some(sig) = parts.next() else {
-        return false;
-    };
+    }
+    let (ts_str, nonce_id, sig) = (parts[0], parts[1], parts[2]);
     let Ok(ts) = ts_str.parse::<i64>() else {
         return false;
     };
@@ -160,13 +173,23 @@ pub fn verify_pow_solution(secret: &str, challenge: &str, nonce: &str, difficult
     if (now - ts).abs() > 600 {
         return false;
     }
-    let expected_sig = hmac_hex(secret, &format!("pow:{ts_str}"));
+    let ip_full = sha256_hex(client_ip);
+    let ip_hash = &ip_full[..16];
+    let expected_sig = hmac_hex(secret, &format!("pow:{ts_str}:{nonce_id}:{ip_hash}"));
     if !ct_eq(sig, &expected_sig) {
         return false;
     }
     let zeros = "0".repeat(difficulty.clamp(1, 5) as usize);
     let digest = sha256_hex(&format!("{challenge}:{nonce}"));
-    digest.starts_with(&zeros)
+    if !digest.starts_with(&zeros) {
+        return false;
+    }
+    let map = consumed_pow_map();
+    map.retain(|_, exp| *exp > now - 600);
+    if map.insert(challenge.to_string(), now).is_some() {
+        return false;
+    }
+    true
 }
 
 pub fn sign_clearance(secret: &str, client_ip: &str) -> String {
@@ -764,6 +787,9 @@ pub async fn add_feed(
         return Err(AppError::BadRequest("Invalid feed name".into()));
     }
     let url = validate_feed_url(&body.url)?;
+    panelku_core::http::validate_public_url(&url)
+        .await
+        .map_err(AppError::BadRequest)?;
     let fmt = body
         .format
         .as_deref()
@@ -859,6 +885,10 @@ pub async fn sync_feeds(
             results.push(json!({ "id": feed_id, "name": name, "ok": false, "error": "Blocked URL" }));
             continue;
         };
+        if let Err(e) = panelku_core::http::validate_public_url(&safe_url).await {
+            results.push(json!({ "id": feed_id, "name": name, "ok": false, "error": e }));
+            continue;
+        }
         match panelku_core::http::request_json("GET", &safe_url, &[], None, 15).await {
             Ok((status, body)) if (200..300).contains(&status) => {
                 let mut added = 0usize;
@@ -951,6 +981,15 @@ pub async fn verify_pow_endpoint(
     req: Request,
 ) -> Response {
     let client_ip = crate::middleware::extract_client_ip(&req);
+    let is_https = req
+        .headers()
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().eq_ignore_ascii_case("https"))
+        .unwrap_or(false)
+        || std::env::var("PANELKU_SECURE_COOKIES")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
     let body_bytes = match axum::body::to_bytes(req.into_body(), 4096).await {
         Ok(b) => b,
         Err(_) => {
@@ -969,7 +1008,13 @@ pub async fn verify_pow_endpoint(
             .into_response();
     };
     let cfg = load_gateway_config(&ctx.db).await;
-    if !verify_pow_solution(&ctx.app_secret, &body.challenge, &body.nonce, cfg.pow_difficulty) {
+    if !verify_pow_solution(
+        &ctx.app_secret,
+        &client_ip,
+        &body.challenge,
+        &body.nonce,
+        cfg.pow_difficulty,
+    ) {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({ "success": false, "message": "Proof-of-Work verification failed" })),
@@ -977,7 +1022,11 @@ pub async fn verify_pow_endpoint(
             .into_response();
     }
     let token = sign_clearance(&ctx.app_secret, &client_ip);
-    let cookie = format!("pk_clearance={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1800");
+    let cookie = if is_https {
+        format!("pk_clearance={token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=1800")
+    } else {
+        format!("pk_clearance={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1800")
+    };
     let mut res = (
         StatusCode::OK,
         Json(json!({ "success": true, "message": "Challenge verified" })),

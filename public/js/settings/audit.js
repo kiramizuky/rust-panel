@@ -84,10 +84,10 @@ const AuditPage = (() => {
       return `
         <tr ${rowClass}>
           <td>${new Date(log.timestamp).toLocaleString()}</td>
-          <td><strong>${log.username || 'system'}</strong></td>
+          <td><strong>${escHtml(log.username || 'system')}</strong></td>
           <td>
             <span class="lp-badge ${log.type === 'terminal' ? 'lp-badge-info' : 'lp-badge-success'}">
-              ${log.type.toUpperCase()}
+              ${escHtml(String(log.type || '').toUpperCase())}
             </span>
           </td>
           <td class="font-mono" style="font-size: 11px;" title="${escHtml(log.action)}">${escHtml(log.action)}</td>

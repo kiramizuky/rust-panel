@@ -24,7 +24,7 @@ const IOT = (() => {
               <div style="font-size:10px;color:var(--text-muted);">Mosquitto</div>
             </div>
             <div class="lp-glass-card" style="padding:10px;text-align:center;">
-              <div style="font-size:18px;font-weight:600;">${s.port || '—'}</div>
+              <div style="font-size:18px;font-weight:600;">${LP.escHtml(s.port || '—')}</div>
               <div style="font-size:10px;color:var(--text-muted);">Port</div>
             </div>
             <div class="lp-glass-card" style="padding:10px;text-align:center;">
@@ -32,7 +32,7 @@ const IOT = (() => {
               <div style="font-size:10px;color:var(--text-muted);">Clients</div>
             </div>
             <div class="lp-glass-card" style="padding:10px;text-align:center;">
-              <div style="font-size:12px;font-weight:600;">${s.version || '—'}</div>
+              <div style="font-size:12px;font-weight:600;">${LP.escHtml(s.version || '—')}</div>
               <div style="font-size:10px;color:var(--text-muted);">Version</div>
             </div>
           </div>
@@ -151,11 +151,11 @@ const IOT = (() => {
               <div style="font-size:10px;color:var(--text-muted);">Status</div>
             </div>
             <div class="lp-glass-card" style="padding:10px;text-align:center;">
-              <div style="font-size:14px;font-weight:600;">${s.port || '—'}</div>
+              <div style="font-size:14px;font-weight:600;">${LP.escHtml(s.port || '—')}</div>
               <div style="font-size:10px;color:var(--text-muted);">Port</div>
             </div>
           </div>
-          ${s.active ? `<a href="http://${location.hostname}:${s.port || 8123}" target="_blank" class="btn-lp btn-lp-primary"><i class="bi bi-box-arrow-up-right"></i> Open Home Assistant</a>` : ''}
+          ${s.active ? `<a href="http://${LP.escHtml(location.hostname)}:${LP.escHtml(s.port || 8123)}" target="_blank" rel="noopener noreferrer" class="btn-lp btn-lp-primary"><i class="bi bi-box-arrow-up-right"></i> Open Home Assistant</a>` : ''}
           ${!s.installed ? `<button class="btn-lp btn-lp-primary" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { IOT.installHa()
     })}"><i class="bi bi-download"></i> Install Docker</button>` : ''}
         `;

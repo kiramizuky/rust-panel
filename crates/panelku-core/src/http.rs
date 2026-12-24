@@ -197,8 +197,19 @@ pub async fn download_to_file(
     max_bytes: u64,
     timeout_secs: u64,
 ) -> Result<u64, String> {
-    validate_public_url(url).await?;
-    let client = default_client()?;
+    let addrs = validate_public_url(url).await?;
+    let parsed = reqwest::Url::parse(url.trim()).map_err(|_| "Malformed URL".to_string())?;
+    let mut builder = Client::builder()
+        .use_rustls_tls()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10));
+    if let Some(host) = parsed.host_str() {
+        let host_clean = host.trim_matches(['[', ']']);
+        builder = builder.resolve_to_addrs(host_clean, &addrs);
+    }
+    let client = builder
+        .build()
+        .map_err(|e| format!("Failed building pinned HTTP client: {e}"))?;
     let mut resp = client
         .get(url)
         .timeout(Duration::from_secs(timeout_secs.max(1)))

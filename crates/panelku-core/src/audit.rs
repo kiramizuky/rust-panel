@@ -170,7 +170,10 @@ pub fn record_audit_with_status(
             let prev_hash = prev.map(|(h,)| h).unwrap_or_else(|| "0".repeat(64));
             let payload_hash = sha256_hex(
                 format!(
-                    "{id}|{action}|{resource}|{status}|{}|{now}",
+                    "{id}|{}|{}|{action}|{resource}|{}|{status}|{}|{now}",
+                    user_id.as_deref().unwrap_or(""),
+                    username.as_deref().unwrap_or(""),
+                    resource_id.as_deref().unwrap_or(""),
                     details.as_deref().unwrap_or("")
                 )
                 .as_bytes(),
@@ -219,15 +222,34 @@ pub async fn verify_audit_chain(db: &SqlitePool) -> Result<Value, sqlx::Error> {
             break;
         }
 
-        let log_row: Option<(String, Option<String>, String, Option<String>)> = sqlx::query_as(
-            "SELECT action, resource, status, details FROM audit_logs WHERE id = ?1",
+        let log_row: Option<(
+            Option<String>,
+            Option<String>,
+            String,
+            Option<String>,
+            Option<String>,
+            String,
+            Option<String>,
+        )> = sqlx::query_as(
+            "SELECT user_id, username, action, resource, resource_id, status, details FROM audit_logs WHERE id = ?1",
         )
         .bind(&audit_id)
         .fetch_optional(db)
         .await?;
 
-        if let Some((action, resource, status, details)) = log_row {
-            let recomputed_payload = sha256_hex(
+        if let Some((user_id, username, action, resource, resource_id, status, details)) = log_row {
+            let recomputed_new = sha256_hex(
+                format!(
+                    "{audit_id}|{}|{}|{action}|{}|{}|{status}|{}|{created_at}",
+                    user_id.as_deref().unwrap_or(""),
+                    username.as_deref().unwrap_or(""),
+                    resource.as_deref().unwrap_or(""),
+                    resource_id.as_deref().unwrap_or(""),
+                    details.as_deref().unwrap_or("")
+                )
+                .as_bytes(),
+            );
+            let recomputed_legacy = sha256_hex(
                 format!(
                     "{audit_id}|{action}|{}|{status}|{}|{created_at}",
                     resource.as_deref().unwrap_or(""),
@@ -235,7 +257,7 @@ pub async fn verify_audit_chain(db: &SqlitePool) -> Result<Value, sqlx::Error> {
                 )
                 .as_bytes(),
             );
-            if recomputed_payload != payload_hash {
+            if recomputed_new != payload_hash && recomputed_legacy != payload_hash {
                 broken_at_seq = Some(seq);
                 reason = Some(format!("audit_logs record {audit_id} tampered"));
                 break;
