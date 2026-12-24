@@ -920,10 +920,6 @@ pub async fn get_queue_job(
     Ok(ok(status, "Queue job status"))
 }
 
-fn backup_shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 async fn get_rclone_config_flag(db: &sqlx::SqlitePool) -> Option<String> {
     let row: Option<(Option<String>,)> =
         sqlx::query_as("SELECT value FROM settings WHERE key = 'rclone_config_path'")
