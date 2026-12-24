@@ -111,7 +111,7 @@ fn extract_cookie<'a>(req: &'a Request, name: &str) -> Option<&'a str> {
 }
 
 // M1: Only trust proxy headers when the peer socket is loopback (reverse proxy)
-fn extract_client_ip(req: &Request) -> String {
+pub fn extract_client_ip(req: &Request) -> String {
     let peer_ip = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()

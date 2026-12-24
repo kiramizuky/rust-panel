@@ -1,7 +1,7 @@
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr};
 
 use axum::{
-    extract::{ConnectInfo, Path as AxumPath, Request, State},
+    extract::{Path as AxumPath, Request, State},
     http::{header, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
     Json,
@@ -164,7 +164,7 @@ pub fn verify_pow_solution(secret: &str, challenge: &str, nonce: &str, difficult
     if !ct_eq(sig, &expected_sig) {
         return false;
     }
-    let zeros = "0".repeat(difficulty.clamp(1, 6) as usize);
+    let zeros = "0".repeat(difficulty.clamp(1, 5) as usize);
     let digest = sha256_hex(&format!("{challenge}:{nonce}"));
     digest.starts_with(&zeros)
 }
@@ -199,8 +199,16 @@ pub fn verify_clearance(secret: &str, client_ip: &str, cookie_val: &str) -> bool
     ct_eq(parts[2], &expected_sig)
 }
 
+fn html_attr_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 pub fn render_pow_challenge_html(challenge: &str, difficulty: u8) -> Response {
-    let diff = difficulty.clamp(1, 6);
+    let diff = difficulty.clamp(1, 5);
+    let safe_challenge = html_attr_escape(challenge);
     let html = format!(
         r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -211,36 +219,11 @@ body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:
 .spin{{width:36px;height:36px;border:3px solid rgba(56,189,248,.2);border-top-color:#38bdf8;border-radius:50%;margin:0 auto 18px;animation:r 0.9s linear infinite}}
 @keyframes r{{to{{transform:rotate(360deg)}}}}
 h1{{font-size:19px;margin:0 0 8px}}p{{font-size:13px;color:#94a3b8;line-height:1.6}}code{{color:#38bdf8}}
-</style></head><body><div class="card"><div class="spin"></div>
+</style></head><body data-challenge="{safe_challenge}" data-difficulty="{diff}"><div class="card"><div class="spin"></div>
 <h1>PanelKu Under-Attack Shield</h1>
 <p id="st">Verifying browser integrity (SHA-256 Proof-of-Work, difficulty {diff})...</p>
 <p style="font-size:11px;margin-top:18px">Protected by PanelKu Edge Security Gateway</p></div>
-<script>
-(async()=>{{
-  const ch={challenge_json};
-  const target='0'.repeat({diff});
-  const enc=new TextEncoder();
-  const st=document.getElementById('st');
-  let nonce=0;
-  while(nonce<20000000){{
-    const buf=await crypto.subtle.digest('SHA-256',enc.encode(ch+':'+nonce));
-    const arr=new Uint8Array(buf);
-    let hex='';
-    for(let i=0;i<arr.length;i++)hex+=arr[i].toString(16).padStart(2,'0');
-    if(hex.startsWith(target)){{
-      st.textContent='Challenge solved. Redirecting...';
-      const r=await fetch('/api/gateway/pow/verify',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{challenge:ch,nonce:String(nonce)}})}});
-      if(r.ok){{location.reload();return;}}
-      st.textContent='Verification failed. Please refresh.';return;
-    }}
-    nonce++;
-    if((nonce&1023)===0)await new Promise(r=>setTimeout(r,0));
-  }}
-  st.textContent='Verification timed out. Please refresh.';
-}})();
-</script></body></html>"#,
-        challenge_json = serde_json::to_string(challenge).unwrap_or_else(|_| "\"\"".into()),
-        diff = diff,
+<script src="/js/pow-challenge.js"></script></body></html>"#,
     );
     (StatusCode::SERVICE_UNAVAILABLE, Html(html)).into_response()
 }
@@ -963,27 +946,11 @@ pub struct PowVerifyBody {
     pub nonce: String,
 }
 
-fn client_ip_from_req(req: &Request) -> String {
-    let peer = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ci| ci.0.ip());
-    if peer.map(|ip| ip.is_loopback()).unwrap_or(false) {
-        if let Some(xff) = req.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-            if let Some(first) = xff.split(',').next().map(str::trim).filter(|s| !s.is_empty()) {
-                return first.to_string();
-            }
-        }
-    }
-    peer.map(|ip| ip.to_string())
-        .unwrap_or_else(|| "127.0.0.1".to_string())
-}
-
 pub async fn verify_pow_endpoint(
     State(ctx): State<SecurityCtx>,
     req: Request,
 ) -> Response {
-    let client_ip = client_ip_from_req(&req);
+    let client_ip = crate::middleware::extract_client_ip(&req);
     let body_bytes = match axum::body::to_bytes(req.into_body(), 4096).await {
         Ok(b) => b,
         Err(_) => {
