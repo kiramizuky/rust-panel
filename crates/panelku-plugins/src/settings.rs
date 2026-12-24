@@ -24,7 +24,20 @@ pub async fn get_settings(
     let rows: Vec<(String, Option<String>, String, String)> = sqlx::query_as(
         "SELECT key, value, type, group_name FROM settings
          WHERE key NOT LIKE 'dns_provider_%'
-           AND key NOT LIKE 'backup_remote_%'
+           AND key NOT LIKE 'backup_%'
+           AND key NOT LIKE 'vault_secret_%'
+           AND key NOT LIKE 'website_%'
+           AND key NOT LIKE 'db_cred%'
+           AND key NOT LIKE 'plugin_cfg_%'
+           AND key NOT LIKE 'ai_%'
+           AND key NOT LIKE 'cloudflare_%'
+           AND key NOT LIKE 'cf_%'
+           AND key NOT LIKE 'rclone_%'
+           AND key NOT LIKE 'whatsapp_%'
+           AND key NOT LIKE 'gateway_%'
+           AND key NOT LIKE 'ldap_%'
+           AND key NOT LIKE 'password_policy%'
+           AND key NOT LIKE 'soar_%'
            AND key != 'fim_baseline'
          ORDER BY group_name, key",
     )
@@ -57,10 +70,26 @@ pub async fn update_setting(
     user.require_permission("settings", "manage")?;
 
     let key = body.key.trim();
+    const BLOCKED_PREFIXES: &[&str] = &[
+        "dns_provider_",
+        "backup_",
+        "vault_secret_",
+        "website_",
+        "db_cred",
+        "plugin_cfg_",
+        "ai_",
+        "cloudflare_",
+        "cf_",
+        "rclone_",
+        "whatsapp_",
+        "gateway_",
+        "ldap_",
+        "password_policy",
+        "soar_",
+    ];
     if key.is_empty()
-        || key.starts_with("dns_provider_")
-        || key.starts_with("backup_remote_")
         || key == "fim_baseline"
+        || BLOCKED_PREFIXES.iter().any(|p| key.starts_with(p))
     {
         return Err(AppError::BadRequest("Kunci pengaturan tidak valid".into()));
     }

@@ -18,6 +18,44 @@ pub struct UpdateAlertConfigBody {
     pub thresholds: Option<Value>,
 }
 
+fn mask_secret_field(obj: &mut Value, field: &str, flag_field: &str) {
+    let has = obj
+        .get(field)
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    if let Some(map) = obj.as_object_mut() {
+        map.insert(field.into(), Value::String(String::new()));
+        map.insert(flag_field.into(), Value::Bool(has));
+    }
+}
+
+fn merge_and_encrypt_secret(
+    vault: &panelku_core::vault::SecretVault,
+    incoming: &mut Value,
+    existing_raw: &str,
+    field: &str,
+) {
+    let existing: Value = serde_json::from_str(existing_raw).unwrap_or_else(|_| json!({}));
+    let new_val = incoming
+        .get(field)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if new_val.is_empty() {
+        if let Some(prev) = existing.get(field).and_then(|v| v.as_str()) {
+            if let Some(map) = incoming.as_object_mut() {
+                map.insert(field.into(), Value::String(prev.to_string()));
+            }
+        }
+    } else if let Ok(enc) = vault.encrypt(&new_val) {
+        if let Some(map) = incoming.as_object_mut() {
+            map.insert(field.into(), Value::String(enc));
+        }
+    }
+}
+
 pub async fn get_config(
     user: AuthUser,
     State(ctx): State<PluginsCtx>,
@@ -32,15 +70,27 @@ pub async fn get_config(
     .await?;
 
     let data = match row {
-        Some((tg, em, dc, sl, wh, wa, th)) => json!({
-            "telegram": serde_json::from_str::<Value>(&tg).unwrap_or_else(|_| json!({})),
-            "email": serde_json::from_str::<Value>(&em).unwrap_or_else(|_| json!({})),
-            "discord": serde_json::from_str::<Value>(&dc).unwrap_or_else(|_| json!({})),
-            "slack": serde_json::from_str::<Value>(&sl).unwrap_or_else(|_| json!({})),
-            "webhook": serde_json::from_str::<Value>(&wh).unwrap_or_else(|_| json!({})),
-            "whatsapp": serde_json::from_str::<Value>(&wa).unwrap_or_else(|_| json!({})),
-            "thresholds": serde_json::from_str::<Value>(&th).unwrap_or_else(|_| json!({})),
-        }),
+        Some((tg, em, dc, sl, wh, wa, th)) => {
+            let mut tg_v = serde_json::from_str::<Value>(&tg).unwrap_or_else(|_| json!({}));
+            let mut em_v = serde_json::from_str::<Value>(&em).unwrap_or_else(|_| json!({}));
+            let mut dc_v = serde_json::from_str::<Value>(&dc).unwrap_or_else(|_| json!({}));
+            let mut sl_v = serde_json::from_str::<Value>(&sl).unwrap_or_else(|_| json!({}));
+            let mut wh_v = serde_json::from_str::<Value>(&wh).unwrap_or_else(|_| json!({}));
+            mask_secret_field(&mut tg_v, "botToken", "hasBotToken");
+            mask_secret_field(&mut em_v, "smtpPass", "hasSmtpPass");
+            mask_secret_field(&mut dc_v, "webhookUrl", "hasWebhookUrl");
+            mask_secret_field(&mut sl_v, "webhookUrl", "hasWebhookUrl");
+            mask_secret_field(&mut wh_v, "url", "hasUrl");
+            json!({
+                "telegram": tg_v,
+                "email": em_v,
+                "discord": dc_v,
+                "slack": sl_v,
+                "webhook": wh_v,
+                "whatsapp": serde_json::from_str::<Value>(&wa).unwrap_or_else(|_| json!({})),
+                "thresholds": serde_json::from_str::<Value>(&th).unwrap_or_else(|_| json!({})),
+            })
+        }
         None => json!({
             "telegram": { "enabled": false, "botToken": "", "chatId": "" },
             "email": { "enabled": false, "smtpHost": "", "smtpPort": 587, "smtpUser": "", "smtpPass": "", "fromAddress": "", "toAddress": "" },
@@ -82,11 +132,41 @@ pub async fn update_config(
 
     let id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
-    let tg = body.telegram.map(|v| v.to_string()).unwrap_or(e_tg);
-    let em = body.email.map(|v| v.to_string()).unwrap_or(e_em);
-    let dc = body.discord.map(|v| v.to_string()).unwrap_or(e_dc);
-    let sl = body.slack.map(|v| v.to_string()).unwrap_or(e_sl);
-    let wh = body.webhook.map(|v| v.to_string()).unwrap_or(e_wh);
+    let tg = match body.telegram {
+        Some(mut v) => {
+            merge_and_encrypt_secret(&ctx.vault, &mut v, &e_tg, "botToken");
+            v.to_string()
+        }
+        None => e_tg,
+    };
+    let em = match body.email {
+        Some(mut v) => {
+            merge_and_encrypt_secret(&ctx.vault, &mut v, &e_em, "smtpPass");
+            v.to_string()
+        }
+        None => e_em,
+    };
+    let dc = match body.discord {
+        Some(mut v) => {
+            merge_and_encrypt_secret(&ctx.vault, &mut v, &e_dc, "webhookUrl");
+            v.to_string()
+        }
+        None => e_dc,
+    };
+    let sl = match body.slack {
+        Some(mut v) => {
+            merge_and_encrypt_secret(&ctx.vault, &mut v, &e_sl, "webhookUrl");
+            v.to_string()
+        }
+        None => e_sl,
+    };
+    let wh = match body.webhook {
+        Some(mut v) => {
+            merge_and_encrypt_secret(&ctx.vault, &mut v, &e_wh, "url");
+            v.to_string()
+        }
+        None => e_wh,
+    };
     let wa = body.whatsapp.map(|v| v.to_string()).unwrap_or(e_wa);
     let th = body.thresholds.map(|v| v.to_string()).unwrap_or(e_th);
 
@@ -218,7 +298,8 @@ pub async fn test_alert(
     let mut sent_count = 0usize;
 
     if tg["enabled"].as_bool() == Some(true) {
-        let token = tg["botToken"].as_str().unwrap_or("").trim();
+        let raw_token = tg["botToken"].as_str().unwrap_or("").trim();
+        let token = ctx.vault.decrypt(raw_token).unwrap_or_else(|_| raw_token.to_string());
         let chat_id = tg["chatId"]
             .as_str()
             .map(str::to_string)
@@ -281,10 +362,11 @@ pub async fn test_alert(
     }
 
     if dc["enabled"].as_bool() == Some(true) {
-        let url = dc["webhookUrl"].as_str().unwrap_or("").trim();
+        let raw_url = dc["webhookUrl"].as_str().unwrap_or("").trim();
+        let url = ctx.vault.decrypt(raw_url).unwrap_or_else(|_| raw_url.to_string());
         if !url.is_empty() {
-            let res = match panelku_core::http::validate_public_url(url).await {
-                Ok(_) => panelku_core::http::post_json(url, &json!({ "content": msg }), 10).await,
+            let res = match panelku_core::http::validate_public_url(&url).await {
+                Ok(_) => panelku_core::http::post_json(&url, &json!({ "content": msg }), 10).await,
                 Err(e) => Err(e),
             };
             if res.is_ok() {
@@ -299,10 +381,11 @@ pub async fn test_alert(
     }
 
     if sl["enabled"].as_bool() == Some(true) {
-        let url = sl["webhookUrl"].as_str().unwrap_or("").trim();
+        let raw_url = sl["webhookUrl"].as_str().unwrap_or("").trim();
+        let url = ctx.vault.decrypt(raw_url).unwrap_or_else(|_| raw_url.to_string());
         if !url.is_empty() {
-            let res = match panelku_core::http::validate_public_url(url).await {
-                Ok(_) => panelku_core::http::post_json(url, &json!({ "text": msg }), 10).await,
+            let res = match panelku_core::http::validate_public_url(&url).await {
+                Ok(_) => panelku_core::http::post_json(&url, &json!({ "text": msg }), 10).await,
                 Err(e) => Err(e),
             };
             if res.is_ok() {
@@ -317,11 +400,12 @@ pub async fn test_alert(
     }
 
     if wh["enabled"].as_bool() == Some(true) {
-        let url = wh["url"].as_str().unwrap_or("").trim();
+        let raw_url = wh["url"].as_str().unwrap_or("").trim();
+        let url = ctx.vault.decrypt(raw_url).unwrap_or_else(|_| raw_url.to_string());
         if !url.is_empty() {
-            let res = match panelku_core::http::validate_public_url(url).await {
+            let res = match panelku_core::http::validate_public_url(&url).await {
                 Ok(_) => panelku_core::http::post_json(
-                    url,
+                    &url,
                     &json!({ "event": "alert.test", "message": msg, "timestamp": now }),
                     10,
                 )

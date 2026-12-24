@@ -1467,8 +1467,10 @@ pub async fn wa_update_webhook(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("plugins", "manage")?;
     let webhook = body["webhookUrl"].as_str().unwrap_or("").trim();
-    if !webhook.is_empty() && !(webhook.starts_with("http://") || webhook.starts_with("https://")) {
-        return Err(AppError::BadRequest("Invalid webhookUrl".into()));
+    if !webhook.is_empty() {
+        panelku_core::http::validate_public_url(webhook)
+            .await
+            .map_err(|e| AppError::BadRequest(format!("Invalid webhookUrl: {e}")))?;
     }
     let now = chrono::Utc::now().to_rfc3339();
     let res = sqlx::query(
@@ -1523,6 +1525,9 @@ pub async fn wa_send_message(
                 "No whatsapp_gateway_url in settings or session webhookUrl configured".into(),
             )
         })?;
+    panelku_core::http::validate_public_url(&target_url)
+        .await
+        .map_err(|e| AppError::BadRequest(format!("Invalid target gateway URL: {e}")))?;
     let payload = json!({
         "sessionId": sid,
         "sessionName": name,

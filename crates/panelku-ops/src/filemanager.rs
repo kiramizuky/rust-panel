@@ -91,7 +91,7 @@ pub fn resolve_safe_path(root: &std::path::Path, req_path: &str) -> Result<PathB
 
     // Prevent symlink escape outside the configured root directory.
     let canon_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if joined.symlink_metadata().is_ok() {
+    if let Ok(smeta) = joined.symlink_metadata() {
         match std::fs::canonicalize(&joined) {
             Ok(canon_target) => {
                 if !canon_target.starts_with(&canon_root) {
@@ -101,7 +101,12 @@ pub fn resolve_safe_path(root: &std::path::Path, req_path: &str) -> Result<PathB
                 }
             }
             Err(_) => {
-                // Broken symlink: verify its parent directory stays inside root.
+                if smeta.file_type().is_symlink() {
+                    return Err(AppError::Forbidden(
+                        "Broken symlink outside allowed root is not allowed".into(),
+                    ));
+                }
+                // Verify parent directory stays inside root.
                 if let Some(parent) = joined.parent() {
                     if let Ok(canon_parent) = std::fs::canonicalize(parent) {
                         if !canon_parent.starts_with(&canon_root) {
@@ -548,8 +553,8 @@ pub async fn upload(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("filemanager", "create")?;
     let has_query_path = q.path.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
-    let dir_path = q.path.unwrap_or_else(|| "/".into());
-    let mut base_dir = resolve_safe_path(&ctx.fs_root, &dir_path)?;
+    let mut current_rel_dir = q.path.unwrap_or_else(|| "/".into());
+    let mut base_dir = resolve_safe_path(&ctx.fs_root, &current_rel_dir)?;
     tokio::fs::create_dir_all(&base_dir).await.ok();
 
     let mut uploaded = Vec::new();
@@ -561,7 +566,8 @@ pub async fn upload(
                 if let Ok(text) = field.text().await {
                     let p = text.trim();
                     if !p.is_empty() {
-                        base_dir = resolve_safe_path(&ctx.fs_root, p)?;
+                        current_rel_dir = p.to_string();
+                        base_dir = resolve_safe_path(&ctx.fs_root, &current_rel_dir)?;
                         tokio::fs::create_dir_all(&base_dir).await.ok();
                     }
                 }
@@ -579,9 +585,30 @@ pub async fn upload(
             continue;
         };
         let raw_rel = pending_rel.take().unwrap_or(name);
-        let file_path = resolve_relative_upload_path(&base_dir, &raw_rel)?;
+        let candidate = resolve_relative_upload_path(&base_dir, &raw_rel)?;
+        let rel_from_base = candidate
+            .strip_prefix(&base_dir)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| raw_rel.clone());
+        let combined_rel = if current_rel_dir.trim() == "/" || current_rel_dir.trim().is_empty() {
+            format!("/{rel_from_base}")
+        } else {
+            format!("{}/{}", current_rel_dir.trim_end_matches('/'), rel_from_base)
+        };
+        let file_path = resolve_safe_path(&ctx.fs_root, &combined_rel)?;
         if let Some(parent) = file_path.parent() {
             tokio::fs::create_dir_all(parent).await.ok();
+            // Re-verify after creating parent dirs in case an existing symlink was traversed.
+            let _ = resolve_safe_path(&ctx.fs_root, &combined_rel)?;
+        }
+        if file_path
+            .symlink_metadata()
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            return Err(AppError::Forbidden(
+                "Refusing to overwrite symlink during upload".into(),
+            ));
         }
         let mut out = tokio::fs::File::create(&file_path)
             .await
@@ -589,11 +616,7 @@ pub async fn upload(
         while let Some(chunk) = field.chunk().await.map_err(|e| AppError::BadRequest(e.to_string()))? {
             out.write_all(&chunk).await.map_err(|e| AppError::Internal(e.to_string()))?;
         }
-        let rel_display = file_path
-            .strip_prefix(&base_dir)
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or(raw_rel);
-        uploaded.push(rel_display);
+        uploaded.push(rel_from_base);
     }
     Ok(ok(json!({ "files": uploaded, "count": uploaded.len() }), "Files uploaded"))
 }
@@ -1501,7 +1524,21 @@ pub async fn fetch_url(
         safe_name
     };
 
-    let dest_file = dest_dir.join(&safe_name);
+    let final_rel = if dir_rel == "/" {
+        format!("/{safe_name}")
+    } else {
+        format!("{}/{}", dir_rel.trim_end_matches('/'), safe_name)
+    };
+    let dest_file = resolve_safe_path(&ctx.fs_root, &final_rel)?;
+    if dest_file
+        .symlink_metadata()
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(AppError::Forbidden(
+            "Refusing to overwrite symlink during remote fetch".into(),
+        ));
+    }
     let size = panelku_core::http::download_to_file(
         url,
         &dest_file,
@@ -1510,11 +1547,6 @@ pub async fn fetch_url(
     )
     .await
     .map_err(AppError::BadRequest)?;
-    let final_rel = if dir_rel == "/" {
-        format!("/{safe_name}")
-    } else {
-        format!("{}/{}", dir_rel.trim_end_matches('/'), safe_name)
-    };
     Ok(ok(
         json!({ "path": final_rel, "filename": safe_name, "size": size }),
         "Remote file downloaded",

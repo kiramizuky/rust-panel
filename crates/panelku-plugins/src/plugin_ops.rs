@@ -467,7 +467,13 @@ pub async fn get_plugin_workspace(
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or("http://127.0.0.1:18789");
-            let reachable = probe_url("GET", gw_url, 2).await.is_ok();
+            let reachable = if gw_url == "http://127.0.0.1:18789"
+                || panelku_core::http::validate_public_url(gw_url).await.is_ok()
+            {
+                probe_url("GET", gw_url, 2).await.is_ok()
+            } else {
+                false
+            };
             (
                 "openclaw",
                 json!({ "installed": installed, "gatewayUrl": gw_url, "reachable": reachable }),
@@ -986,7 +992,13 @@ pub async fn run_plugin_op(
             let url = body.params["gatewayUrl"]
                 .as_str()
                 .or_else(|| cfg["gatewayUrl"].as_str())
-                .unwrap_or("http://127.0.0.1:18789");
+                .unwrap_or("http://127.0.0.1:18789")
+                .trim();
+            if url != "http://127.0.0.1:18789" {
+                panelku_core::http::validate_public_url(url)
+                    .await
+                    .map_err(AppError::BadRequest)?;
+            }
             let probe = probe_url("GET", url, 3).await;
             Ok(ok(json!({ "reachable": probe.is_ok(), "url": url }), "OpenClaw gateway probe completed"))
         }

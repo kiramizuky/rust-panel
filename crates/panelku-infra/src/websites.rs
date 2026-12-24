@@ -412,7 +412,7 @@ pub async fn get_website(
             "gitRepo": git_repo,
             "gitBranch": git_branch,
             "autoDeploy": auto_deploy != 0,
-            "webhookToken": webhook_token,
+            "hasWebhookToken": !webhook_token.trim().is_empty(),
             "createdAt": created_at
         }),
         "Website retrieved",
@@ -1453,18 +1453,16 @@ pub async fn save_gitops_config(
     let _ = resolve_allowlisted_build(&build_cmd)?;
 
     let health_url = body.health_url.as_deref().unwrap_or("").trim().to_string();
-    if !health_url.is_empty()
-        && !health_url.starts_with("http://")
-        && !health_url.starts_with("https://")
-    {
-        return Err(AppError::BadRequest("healthUrl harus diawali http:// atau https://".into()));
+    if !health_url.is_empty() {
+        panelku_core::http::validate_public_url(&health_url)
+            .await
+            .map_err(|e| AppError::BadRequest(format!("healthUrl tidak valid: {e}")))?;
     }
     let notify_url = body.notify_webhook_url.as_deref().unwrap_or("").trim().to_string();
-    if !notify_url.is_empty()
-        && !notify_url.starts_with("http://")
-        && !notify_url.starts_with("https://")
-    {
-        return Err(AppError::BadRequest("notifyWebhookUrl harus diawali http:// atau https://".into()));
+    if !notify_url.is_empty() {
+        panelku_core::http::validate_public_url(&notify_url)
+            .await
+            .map_err(|e| AppError::BadRequest(format!("notifyWebhookUrl tidak valid: {e}")))?;
     }
 
     let key = format!("website_gitops_{id}");
@@ -1669,6 +1667,9 @@ pub async fn trigger_gitops_webhook(
 
     let health_url = cfg["healthUrl"].as_str().unwrap_or("").trim();
     if !health_url.is_empty() {
+        panelku_core::http::validate_public_url(health_url)
+            .await
+            .map_err(|e| AppError::BadRequest(format!("healthUrl tidak valid: {e}")))?;
         let (status, _) = panelku_core::http::probe_url("GET", health_url, 5)
             .await
             .map_err(|e| AppError::BadRequest(format!("Pre-deploy health check gagal: {e}")))?;
@@ -1726,7 +1727,7 @@ pub async fn trigger_gitops_webhook(
         .await;
 
     let notify_url = cfg["notifyWebhookUrl"].as_str().unwrap_or("").trim();
-    if !notify_url.is_empty() {
+    if !notify_url.is_empty() && panelku_core::http::validate_public_url(notify_url).await.is_ok() {
         let _ = panelku_core::http::post_json(
             notify_url,
             &json!({
@@ -2134,6 +2135,9 @@ pub async fn run_gitops_deploy(
     }
 
     if !health_url.is_empty() {
+        panelku_core::http::validate_public_url(&health_url)
+            .await
+            .map_err(|e| AppError::BadRequest(format!("healthUrl tidak valid: {e}")))?;
         let (status, _) = panelku_core::http::probe_url("GET", &health_url, 5)
             .await
             .map_err(|e| AppError::BadRequest(format!("Pre-deploy health check gagal: {e}")))?;

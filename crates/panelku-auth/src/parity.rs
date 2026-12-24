@@ -149,18 +149,35 @@ pub async fn update_user(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("users", "update")?;
 
-    let exists: Option<(String, i64)> =
-        sqlx::query_as("SELECT id, is_super_admin FROM users WHERE id = ?1")
+    let exists: Option<(String, i64, String)> =
+        sqlx::query_as("SELECT id, is_super_admin, role_id FROM users WHERE id = ?1")
             .bind(&id)
             .fetch_optional(&ctx.db)
             .await?;
-    let Some((_uid, target_is_super_admin)) = exists else {
+    let Some((_uid, target_is_super_admin, target_role_id)) = exists else {
         return Err(AppError::NotFound("User not found".into()));
     };
     if target_is_super_admin != 0 && !user.is_super_admin {
         return Err(AppError::Forbidden(
             "Only super_admin can modify a super_admin account".into(),
         ));
+    }
+    if !user.is_super_admin && id != user.id {
+        if crate::handlers::role_is_privileged(&ctx.db, &target_role_id).await {
+            return Err(AppError::Forbidden(
+                "Only super_admin can modify a privileged account".into(),
+            ));
+        }
+        let perms_row: Option<(String,)> =
+            sqlx::query_as("SELECT permissions FROM roles WHERE id = ?1")
+                .bind(&target_role_id)
+                .fetch_optional(&ctx.db)
+                .await?;
+        if let Some((perms_raw,)) = perms_row {
+            if let Ok(target_perms) = serde_json::from_str::<Vec<String>>(&perms_raw) {
+                crate::handlers::validate_role_permissions_ceiling(&user, &target_perms)?;
+            }
+        }
     }
 
     let now = Utc::now().to_rfc3339();

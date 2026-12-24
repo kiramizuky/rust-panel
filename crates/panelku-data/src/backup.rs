@@ -93,9 +93,7 @@ pub async fn create_snapshot(
         return Err(AppError::BadRequest("Nama snapshot tidak valid".into()));
     }
 
-    if body.target_path.trim().is_empty() || body.target_path.contains("..") {
-        return Err(AppError::BadRequest("Path target tidak valid".into()));
-    }
+    let safe_target = validate_backup_abs_path(&body.target_path, "Path target")?;
 
     let lock_key = format!("backup_snapshot:{name}");
     let guard = ctx
@@ -120,7 +118,8 @@ pub async fn create_snapshot(
             vec![
                 "-czf".into(),
                 archive_str.clone(),
-                body.target_path.trim().to_string(),
+                "--".into(),
+                safe_target,
             ],
             Some(guard),
         )
@@ -497,12 +496,65 @@ pub async fn list_backup_jobs(
     Ok(ok(json!({ "jobs": jobs }), "Daftar backup job diambil"))
 }
 
+fn validate_backup_abs_path(raw: &str, label: &str) -> Result<String, AppError> {
+    let s = raw.trim();
+    if s.is_empty()
+        || !s.starts_with('/')
+        || s.starts_with('-')
+        || s.contains("..")
+        || s.chars().any(|c| c.is_control())
+    {
+        return Err(AppError::BadRequest(format!(
+            "{label} tidak valid (harus path absolut tanpa '..' atau karakter kontrol)"
+        )));
+    }
+    Ok(s.to_string())
+}
+
+fn validate_remote_name(raw: &str) -> Result<String, AppError> {
+    let s = raw.trim().trim_end_matches(':');
+    if s.is_empty() {
+        return Ok(String::new());
+    }
+    if s.starts_with('-')
+        || !s
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err(AppError::BadRequest("Nama remote tidak valid".into()));
+    }
+    Ok(s.to_string())
+}
+
+fn validate_remote_subpath(raw: &str) -> Result<String, AppError> {
+    let s = raw.trim().trim_start_matches('/');
+    if s.starts_with('-') || s.contains("..") || s.chars().any(|c| c.is_control()) {
+        return Err(AppError::BadRequest("Path remote tidak valid".into()));
+    }
+    Ok(s.to_string())
+}
+
 pub async fn save_backup_job(
     user: AuthUser,
     State(ctx): State<DataCtx>,
     Json(body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("backup", "manage")?;
+    if let Some(src) = body
+        .get("source")
+        .or_else(|| body.get("target"))
+        .and_then(|v| v.as_str())
+    {
+        validate_backup_abs_path(src, "Source path")?;
+    }
+    if let Some(rem) = body.get("remote").and_then(|v| v.as_str()) {
+        if rem != "local" {
+            validate_remote_name(rem)?;
+        }
+    }
+    if let Some(dp) = body.get("destPath").and_then(|v| v.as_str()) {
+        validate_remote_subpath(dp)?;
+    }
     let row: Option<(Option<String>,)> =
         sqlx::query_as("SELECT value FROM settings WHERE key = 'backup_jobs'")
             .fetch_optional(&ctx.db)
@@ -915,19 +967,18 @@ pub async fn run_backup_job(
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    let source = jobs[idx]["source"]
+    let source_raw = jobs[idx]["source"]
         .as_str()
         .or_else(|| jobs[idx]["target"].as_str())
-        .unwrap_or("/var/www")
-        .trim()
-        .to_string();
-    let remote = jobs[idx]["remote"].as_str().unwrap_or("").trim().to_string();
-    let dest_path = jobs[idx]["destPath"]
-        .as_str()
-        .unwrap_or("")
-        .trim()
-        .trim_start_matches('/')
-        .to_string();
+        .unwrap_or("/var/www");
+    let source = validate_backup_abs_path(source_raw, "Source path")?;
+    let remote_raw = jobs[idx]["remote"].as_str().unwrap_or("").trim();
+    let remote = if remote_raw == "local" || remote_raw.is_empty() {
+        String::new()
+    } else {
+        validate_remote_name(remote_raw)?
+    };
+    let dest_path = validate_remote_subpath(jobs[idx]["destPath"].as_str().unwrap_or(""))?;
 
     let backups_dir = ctx.storage_dir.join("backups");
     tokio::fs::create_dir_all(&backups_dir)
@@ -937,37 +988,88 @@ pub async fn run_backup_job(
     let dest_file = backups_dir.join(format!("job-{safe_name}-{ts}.tar.gz"));
     let dest_str = dest_file.to_string_lossy().into_owned();
 
-    let mut cmd_str = format!(
-        "tar -czf {} {}",
-        backup_shell_quote(&dest_str),
-        backup_shell_quote(&source)
-    );
-    if !remote.is_empty() && remote != "local" {
-        let cfg_flag = match get_rclone_config_flag(&ctx.db).await {
-            Some(p) => format!("--config {} ", backup_shell_quote(&p)),
-            None => String::new(),
-        };
-        let remote_spec = if dest_path.is_empty() {
-            format!("{}:", remote.trim_end_matches(':'))
-        } else {
-            format!("{}:{dest_path}", remote.trim_end_matches(':'))
-        };
-        cmd_str.push_str(&format!(
-            " && rclone copy {cfg_flag}{} {}",
-            backup_shell_quote(&dest_str),
-            backup_shell_quote(&remote_spec)
-        ));
-    }
+    let cfg_path = if !remote.is_empty() {
+        get_rclone_config_flag(&ctx.db).await
+    } else {
+        None
+    };
 
-    let process_id = ctx
+    let mut steps = vec!["Create tar.gz archive".to_string()];
+    if !remote.is_empty() {
+        steps.push(format!("Upload archive to {remote}"));
+    }
+    let handle = ctx
         .processes
-        .spawn_command(
-            format!("Backup Job: {name}"),
-            "bash",
-            vec!["-c".into(), cmd_str],
-            None,
-        )
-        .await;
+        .create(format!("Backup Job: {name}"), source.clone(), steps);
+    let process_id = handle.id();
+
+    let dest_str_bg = dest_str.clone();
+    let source_bg = source.clone();
+    let remote_bg = remote.clone();
+    let dest_path_bg = dest_path.clone();
+    tokio::spawn(async move {
+        handle.start_step(0, format!("Archiving {source_bg}"));
+        let tar_out = tokio::process::Command::new("tar")
+            .args(["-czf", &dest_str_bg, "--", &source_bg])
+            .output()
+            .await;
+        match tar_out {
+            Ok(out) if out.status.success() => {
+                handle.log(String::from_utf8_lossy(&out.stdout), "stdout");
+                handle.complete_step(0, format!("Archive created: {dest_str_bg}"));
+            }
+            Ok(out) => {
+                let err = String::from_utf8_lossy(&out.stderr).to_string();
+                handle.log(&err, "stderr");
+                handle.fail(format!("tar exited with {}: {err}", out.status));
+                return;
+            }
+            Err(e) => {
+                handle.fail(format!("Failed to execute tar: {e}"));
+                return;
+            }
+        }
+
+        if !remote_bg.is_empty() {
+            handle.start_step(1, format!("Uploading to {remote_bg}"));
+            let remote_spec = if dest_path_bg.is_empty() {
+                format!("{remote_bg}:")
+            } else {
+                format!("{remote_bg}:{dest_path_bg}")
+            };
+            let mut rclone_args: Vec<String> = vec!["copy".into()];
+            if let Some(p) = cfg_path {
+                rclone_args.push("--config".into());
+                rclone_args.push(p);
+            }
+            rclone_args.push("--".into());
+            rclone_args.push(dest_str_bg.clone());
+            rclone_args.push(remote_spec);
+
+            match tokio::process::Command::new("rclone")
+                .args(&rclone_args)
+                .output()
+                .await
+            {
+                Ok(out) if out.status.success() => {
+                    handle.log(String::from_utf8_lossy(&out.stdout), "stdout");
+                    handle.complete_step(1, "Remote upload complete");
+                }
+                Ok(out) => {
+                    let err = String::from_utf8_lossy(&out.stderr).to_string();
+                    handle.log(&err, "stderr");
+                    handle.fail(format!("rclone exited with {}: {err}", out.status));
+                    return;
+                }
+                Err(e) => {
+                    handle.fail(format!("Failed to execute rclone: {e}"));
+                    return;
+                }
+            }
+        }
+
+        handle.finish("Backup job completed");
+    });
 
     let now = chrono::Utc::now().to_rfc3339();
     if let Some(obj) = jobs[idx].as_object_mut() {
