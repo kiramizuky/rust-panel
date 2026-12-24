@@ -1042,7 +1042,7 @@ pub async fn ldap_login(
     }
     let lock_key = format!("ldap:{}", username.to_lowercase());
     if crate::handlers::is_account_locked(&lock_key) {
-        return Err(AppError::TooManyRequests(
+        return Err(AppError::Forbidden(
             "Too many failed login attempts. Account temporarily locked for 15 minutes.".into(),
         ));
     }
