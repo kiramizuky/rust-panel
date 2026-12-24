@@ -23,6 +23,47 @@ const VulnerabilitiesPage = {
     await this.loadFindings();
   },
 
+  async exportFormalReport(method) {
+    LP.loading(true);
+    try {
+      const [sumRes, findRes] = await Promise.all([
+        LP.get('/vulnerabilities/summary').catch(() => null),
+        LP.get('/vulnerabilities/findings?limit=200').catch(() => null),
+      ]);
+      const sum = sumRes?.data || {};
+      const findings = LP.asArray(findRes?.data, 'findings', 'items');
+      const cfg = {
+        filename: 'laporan-audit-kerentanan',
+        category: 'LAPORAN KEAMANAN',
+        title: 'Laporan Audit Kerentanan & Postur Sistem',
+        subtitle: 'Hasil Pemindaian Multi-Vektor (OS, Runtime, Website, Plugin, CIS & Container)',
+        classification: 'CONFIDENTIAL — VULNERABILITY ASSESSMENT',
+        summary: [
+          { label: 'Skor Keamanan', value: `${sum.score ?? '--'}/100`, tone: 'info' },
+          { label: 'Total Temuan', value: findings.length, tone: 'warning' },
+          { label: 'Critical', value: findings.filter(f => String(f.severity).toLowerCase() === 'critical').length, tone: 'danger' },
+          { label: 'High', value: findings.filter(f => String(f.severity).toLowerCase() === 'high').length, tone: 'warning' },
+          { label: 'Low / Info', value: findings.filter(f => ['low', 'info'].includes(String(f.severity).toLowerCase())).length, tone: 'success' },
+        ],
+        sections: [{
+          title: 'Daftar Temuan Kerentanan & Rekomendasi',
+          columns: ['Vektor', 'Judul Temuan', 'Target / Paket', 'Rekomendasi Perbaikan', 'Severity', 'Status'],
+          rows: findings.map(f => [
+            f.vector || f.category || '-',
+            f.title || f.name || '-',
+            f.target || f.package || '-',
+            f.remediation || f.description || '-',
+            f.severity || 'medium',
+            f.status || 'open',
+          ]),
+        }],
+      };
+      LP.ReportExporter[method](cfg);
+    } finally {
+      LP.loading(false);
+    }
+  },
+
   initModals() {
     const remEl = document.getElementById('modalRemediateConfirm');
     if (remEl && typeof bootstrap !== 'undefined') {
@@ -56,6 +97,19 @@ const VulnerabilitiesPage = {
     });
 
     // Export options
+    const bindFormal = (id, fnName) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          this.exportFormalReport(fnName);
+        });
+      }
+    };
+    bindFormal('actExportPDF', 'exportPDF');
+    bindFormal('actExportExcel', 'exportExcel');
+    bindFormal('actExportCSV', 'exportCSV');
+
     const actExpMd = document.getElementById('actExportMarkdown');
     if (actExpMd) {
       actExpMd.addEventListener('click', (e) => {

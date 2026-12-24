@@ -487,7 +487,7 @@ pub async fn threat_map(
         true
     };
 
-    let mut threats: Vec<Value> = Vec::new();
+    let mut raw_threats: Vec<(String, String, String, String, Option<String>, String, String, i64, String)> = Vec::new();
     let mut unique_ips = std::collections::HashSet::new();
 
     let hp_rows: Vec<(String, String, String, Option<String>, String)> = sqlx::query_as(
@@ -501,22 +501,17 @@ pub async fn threat_map(
             continue;
         }
         unique_ips.insert(ip.clone());
-        threats.push(json!({
-            "id": format!("hp-{id}"),
-            "ip": ip,
-            "countryCode": "XX",
-            "countryName": "Unknown",
-            "target": path,
-            "category": "Honeypot Trap",
-            "userAgent": ua,
-            "reason": "Probed exploit honeypot endpoint",
-            "action": "AUTO-BANNED",
-            "count": 1,
-            "lat": 0,
-            "lng": 0,
-            "timestamp": ts,
-            "lastSeen": ts,
-        }));
+        raw_threats.push((
+            format!("hp-{id}"),
+            ip,
+            path,
+            "Honeypot Trap".into(),
+            ua,
+            "Probed exploit honeypot endpoint".into(),
+            "AUTO-BANNED".into(),
+            1,
+            ts,
+        ));
     }
 
     let xdr_rows: Vec<(String, String, String, Option<String>, Option<String>, i64, String)> = sqlx::query_as(
@@ -534,19 +529,49 @@ pub async fn threat_map(
         if ip != "host" {
             unique_ips.insert(ip.clone());
         }
+        raw_threats.push((
+            format!("xdr-{id}"),
+            ip,
+            mitre.unwrap_or(rid),
+            "XDR Alert".into(),
+            Some("XDR Correlator".into()),
+            title,
+            "BLOCKED".into(),
+            cnt,
+            ts,
+        ));
+    }
+
+    let query_ips: Vec<String> = unique_ips.iter().cloned().collect();
+    let geo_map = resolve_geoip_batch(&query_ips).await;
+
+    let mut threats: Vec<Value> = Vec::with_capacity(raw_threats.len());
+    let mut country_counts: std::collections::HashMap<(String, String), usize> =
+        std::collections::HashMap::new();
+
+    for (tid, ip, target, category, ua, reason, action, count, ts) in raw_threats {
+        let geo = geo_map
+            .get(&ip)
+            .cloned()
+            .unwrap_or_else(|| default_geo_for_ip(&ip));
+        *country_counts
+            .entry((geo.country_code.clone(), geo.country_name.clone()))
+            .or_insert(0) += 1;
         threats.push(json!({
-            "id": format!("xdr-{id}"),
+            "id": tid,
             "ip": ip,
-            "countryCode": "XX",
-            "countryName": "Unknown",
-            "target": mitre.unwrap_or(rid),
-            "category": "XDR Alert",
-            "userAgent": "XDR Correlator",
-            "reason": title,
-            "action": "BLOCKED",
-            "count": cnt,
-            "lat": 0,
-            "lng": 0,
+            "countryCode": geo.country_code,
+            "countryName": geo.country_name,
+            "city": geo.city,
+            "isp": geo.isp,
+            "target": target,
+            "category": category,
+            "userAgent": ua,
+            "reason": reason,
+            "action": action,
+            "count": count,
+            "lat": geo.lat,
+            "lng": geo.lng,
             "timestamp": ts,
             "lastSeen": ts,
         }));
@@ -561,16 +586,25 @@ pub async fn threat_map(
     let blocked_list: Vec<String> = blocked_countries.into_iter().map(|(c,)| c).collect();
 
     let total = threats.len();
-    let countries = if total > 0 {
-        vec![json!({
-            "countryCode": "XX",
-            "countryName": "External / Unresolved GeoIP",
-            "count": total,
-            "percentage": 100,
-        })]
-    } else {
-        Vec::new()
-    };
+    let mut sorted_countries: Vec<((String, String), usize)> = country_counts.into_iter().collect();
+    sorted_countries.sort_by(|a, b| b.1.cmp(&a.1));
+    let countries: Vec<Value> = sorted_countries
+        .into_iter()
+        .take(10)
+        .map(|((cc, cname), cnt)| {
+            let pct = if total > 0 {
+                ((cnt as f64 / total as f64) * 100.0).round() as usize
+            } else {
+                0
+            };
+            json!({
+                "countryCode": cc,
+                "countryName": cname,
+                "count": cnt,
+                "percentage": pct,
+            })
+        })
+        .collect();
 
     let all_country_options = json!([
         { "code": "CN", "name": "China" },
@@ -599,6 +633,116 @@ pub async fn threat_map(
         }),
         "Threat map data retrieved",
     ))
+}
+
+#[derive(Clone, Debug)]
+struct GeoIpInfo {
+    country_code: String,
+    country_name: String,
+    city: String,
+    isp: String,
+    lat: f64,
+    lng: f64,
+}
+
+static GEOIP_CACHE: std::sync::OnceLock<dashmap::DashMap<String, GeoIpInfo>> =
+    std::sync::OnceLock::new();
+
+fn geoip_cache() -> &'static dashmap::DashMap<String, GeoIpInfo> {
+    GEOIP_CACHE.get_or_init(dashmap::DashMap::new)
+}
+
+fn default_geo_for_ip(ip: &str) -> GeoIpInfo {
+    if ip == "host" {
+        GeoIpInfo {
+            country_code: "HOST".into(),
+            country_name: "Local Host".into(),
+            city: "Local".into(),
+            isp: "System".into(),
+            lat: 0.0,
+            lng: 0.0,
+        }
+    } else if crate::xdr::is_private_or_loopback_ip(ip) {
+        GeoIpInfo {
+            country_code: "LAN".into(),
+            country_name: "Local Network".into(),
+            city: "Private Subnet".into(),
+            isp: "Internal LAN".into(),
+            lat: 0.0,
+            lng: 0.0,
+        }
+    } else {
+        GeoIpInfo {
+            country_code: "XX".into(),
+            country_name: "External / Unresolved GeoIP".into(),
+            city: String::new(),
+            isp: String::new(),
+            lat: 0.0,
+            lng: 0.0,
+        }
+    }
+}
+
+async fn resolve_geoip_batch(ips: &[String]) -> std::collections::HashMap<String, GeoIpInfo> {
+    let mut result = std::collections::HashMap::new();
+    let mut to_lookup: Vec<String> = Vec::new();
+    let cache = geoip_cache();
+
+    for ip in ips {
+        if ip == "host" || crate::xdr::is_private_or_loopback_ip(ip) {
+            result.insert(ip.clone(), default_geo_for_ip(ip));
+            continue;
+        }
+        if let Some(hit) = cache.get(ip) {
+            result.insert(ip.clone(), hit.value().clone());
+            continue;
+        }
+        if ip.parse::<std::net::IpAddr>().is_ok() && !to_lookup.contains(ip) {
+            to_lookup.push(ip.clone());
+        }
+    }
+
+    for chunk in to_lookup.chunks(90) {
+        let batch_payload = Value::Array(chunk.iter().map(|s| json!({ "query": s })).collect());
+        if let Ok((status, text)) = panelku_core::http::request_json(
+            "POST",
+            "http://ip-api.com/batch?fields=status,query,country,countryCode,lat,lon,city,isp",
+            &[],
+            Some(&batch_payload),
+            4,
+        )
+        .await
+        {
+            if (200..300).contains(&status) {
+                if let Ok(arr) = serde_json::from_str::<Vec<Value>>(&text) {
+                    for item in arr {
+                        if item["status"].as_str() == Some("success") {
+                            if let Some(q) = item["query"].as_str() {
+                                let info = GeoIpInfo {
+                                    country_code: item["countryCode"]
+                                        .as_str()
+                                        .unwrap_or("XX")
+                                        .to_string(),
+                                    country_name: item["country"]
+                                        .as_str()
+                                        .unwrap_or("Unknown")
+                                        .to_string(),
+                                    city: item["city"].as_str().unwrap_or("").to_string(),
+                                    isp: item["isp"].as_str().unwrap_or("").to_string(),
+                                    lat: item["lat"].as_f64().unwrap_or(0.0),
+                                    lng: item["lon"].as_f64().unwrap_or(0.0),
+                                };
+                                cache.insert(q.to_string(), info.clone());
+                                result.insert(q.to_string(), info);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    result
 }
 
 #[derive(Clone, serde::Serialize, Deserialize)]

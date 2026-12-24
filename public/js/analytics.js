@@ -74,6 +74,65 @@ const AnalyticsPage = {
 
   async exportData(format = 'json') {
     const hours = parseInt(document.getElementById('anlTimeRange').value) || 24;
+    if (format === 'pdf' || format === 'excel') {
+      LP.loading(true);
+      try {
+        const [histRes, svcRes, procRes] = await Promise.all([
+          LP.get(`/analytics/metrics/history?hours=${hours}`).catch(() => null),
+          LP.get('/analytics/services').catch(() => null),
+          LP.get('/analytics/processes?sort=cpu&limit=15').catch(() => null),
+        ]);
+        const stats = histRes?.data?.stats || {};
+        const services = LP.asArray(svcRes?.data, 'services');
+        const svcStats = svcRes?.data?.stats || {};
+        const procs = LP.asArray(procRes?.data, 'processes');
+        const cfg = {
+          filename: 'laporan-kesehatan-server',
+          category: 'LAPORAN KESEHATAN SERVER',
+          title: 'Laporan Kesehatan & Performa Infrastruktur Server',
+          subtitle: `Analisis Utilitas CPU, Memori, Disk, Layanan Systemd & Proses (${hours} Jam Terakhir)`,
+          classification: 'INTERNAL — INFRASTRUCTURE HEALTH',
+          summary: [
+            { label: 'Rata-rata CPU', value: `${stats.cpu?.avg ?? 0}%`, tone: (stats.cpu?.avg ?? 0) > 85 ? 'danger' : 'info' },
+            { label: 'Rata-rata RAM', value: `${stats.ram?.avg ?? 0}%`, tone: (stats.ram?.avg ?? 0) > 85 ? 'danger' : 'info' },
+            { label: 'Rata-rata Disk', value: `${stats.disk?.avg ?? 0}%`, tone: (stats.disk?.avg ?? 0) > 85 ? 'warning' : 'success' },
+            { label: 'Layanan Aktif', value: `${svcStats.running ?? services.filter(s => s.active === 'active').length} / ${svcStats.total ?? services.length}`, tone: 'success' },
+            { label: 'Layanan Gagal', value: svcStats.failed ?? services.filter(s => s.active === 'failed').length, tone: (svcStats.failed ?? 0) > 0 ? 'danger' : 'success' },
+          ],
+          sections: [
+            {
+              title: 'Status Layanan Sistem (Systemd)',
+              columns: ['Nama Layanan', 'Sub-State', 'CPU %', 'RAM %', 'Uptime SLA', 'Status'],
+              rows: services.slice(0, 50).map(s => [
+                (s.name || '').replace('.service', ''),
+                s.sub || '-',
+                `${s.cpu ?? 0}%`,
+                `${s.mem ?? 0}%`,
+                s.uptimeSla || '-',
+                s.active || 'unknown',
+              ]),
+            },
+            {
+              title: 'Top 15 Proses Konsumsi Resource',
+              columns: ['PID', 'Nama Proses', 'User', 'CPU %', 'RAM %', 'Status'],
+              rows: procs.map(p => [
+                p.pid,
+                p.name || p.command || '-',
+                p.user || '-',
+                `${p.cpu ?? 0}%`,
+                `${p.mem ?? 0}%`,
+                p.state || 'running',
+              ]),
+            },
+          ],
+        };
+        if (format === 'pdf') LP.ReportExporter.exportPDF(cfg);
+        else LP.ReportExporter.exportExcel(cfg);
+      } finally {
+        LP.loading(false);
+      }
+      return;
+    }
     try {
       LP.loading(true);
       const res = await fetch(`/api/analytics/metrics/export?hours=${hours}&format=${format}`, {

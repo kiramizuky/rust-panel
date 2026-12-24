@@ -755,6 +755,77 @@ const WAFPage = {
     } catch (err) {
       LP.toast(err.message || 'Error applying hardening', 'error');
     }
+  },
+
+  async _buildWafReportConfig() {
+    const [tmRes, rulesRes, csRes] = await Promise.all([
+      LP.get('/waf/threat-map?range=24h').catch(() => null),
+      LP.get('/waf/rules').catch(() => null),
+      LP.get('/waf/crowdsec/decisions').catch(() => null),
+    ]);
+    const tm = tmRes?.data || {};
+    const threats = LP.asArray(tm.threats);
+    const countries = LP.asArray(tm.topAttackingCountries);
+    const rules = LP.asArray(rulesRes?.data, 'rules');
+    const decisions = LP.asArray(csRes?.data, 'decisions');
+    const score = document.getElementById('securityScoreText')?.textContent || '--';
+
+    return {
+      filename: 'laporan-keamanan-waf',
+      category: 'LAPORAN KEAMANAN',
+      title: 'Laporan Keamanan WAF & Threat Intelligence',
+      subtitle: 'Analisis Intrusi, Resolusi GeoIP Penyerang, Aturan WAF & CrowdSec',
+      classification: 'CONFIDENTIAL — SECURITY OPERATIONS',
+      summary: [
+        { label: 'Security Score', value: score, tone: 'info' },
+        { label: 'Ancaman (24 Jam)', value: tm.totalThreats ?? threats.length, tone: 'danger' },
+        { label: 'IP Penyerang Unik', value: tm.uniqueIps ?? 0, tone: 'warning' },
+        { label: 'Aturan WAF Aktif', value: rules.length, tone: 'success' },
+        { label: 'Ban CrowdSec', value: decisions.length, tone: 'danger' },
+      ],
+      sections: [
+        {
+          title: 'Distribusi Negara Asal Ancaman (GeoIP)',
+          columns: ['Kode Negara', 'Negara / Jaringan', 'Jumlah Serangan', 'Persentase'],
+          rows: countries.map(c => [c.countryCode, c.countryName, c.count, `${c.percentage}%`]),
+        },
+        {
+          title: 'Log Ancaman & Honeypot Terbaru',
+          columns: ['Waktu', 'IP Sumber', 'Lokasi GeoIP', 'Kategori', 'Target / Rule', 'Aksi'],
+          rows: threats.slice(0, 100).map(t => [
+            t.timestamp ? new Date(t.timestamp).toLocaleString('id-ID') : '-',
+            t.ip || '-',
+            `${t.countryName || 'Unknown'} (${t.countryCode || 'XX'})${t.city ? ' - ' + t.city : ''}`,
+            t.category || '-',
+            t.target || t.reason || '-',
+            t.action || 'BLOCKED',
+          ]),
+        },
+        {
+          title: 'Daftar Aturan WAF & Geo-Shield',
+          columns: ['Tipe', 'Nilai / Pola', 'Deskripsi', 'Aksi'],
+          rows: rules.slice(0, 100).map(r => [r.type, r.value, r.description || '-', r.action]),
+        },
+      ],
+    };
+  },
+
+  async exportReportPDF() {
+    LP.loading(true);
+    try { LP.ReportExporter.exportPDF(await this._buildWafReportConfig()); }
+    finally { LP.loading(false); }
+  },
+
+  async exportReportExcel() {
+    LP.loading(true);
+    try { LP.ReportExporter.exportExcel(await this._buildWafReportConfig()); }
+    finally { LP.loading(false); }
+  },
+
+  async exportReportCSV() {
+    LP.loading(true);
+    try { LP.ReportExporter.exportCSV(await this._buildWafReportConfig()); }
+    finally { LP.loading(false); }
   }
 };
 

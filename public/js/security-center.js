@@ -966,6 +966,90 @@ const SecurityCenter = {
       out.textContent = 'Co-Pilot error: ' + (err.message || err);
     }
   },
+
+  async _buildSecurityCenterReportConfig() {
+    const [alertsRes, casesRes, blockedRes] = await Promise.all([
+      this._req('GET', '/api/xdr/alerts').catch(() => null),
+      this._req('GET', '/api/soar/cases').catch(() => null),
+      this._req('GET', '/api/gateway/blocked').catch(() => null),
+    ]);
+    const alerts = LP.asArray(alertsRes?.data, 'alerts');
+    const cases = LP.asArray(casesRes?.data, 'cases');
+    const blocked = LP.asArray(blockedRes?.data, 'blockedIps', 'ips');
+    const openAlerts = alerts.filter(a => a.status !== 'resolved' && a.status !== 'closed').length;
+    const critAlerts = alerts.filter(a => String(a.severity).toLowerCase() === 'critical').length;
+    const threatLevel = document.getElementById('scThreatBadge')?.textContent || 'NORMAL';
+
+    return {
+      filename: 'laporan-insiden-xdr',
+      category: 'LAPORAN INSIDEN & KEAMANAN',
+      title: 'Laporan Insiden Keamanan XDR, SIEM & Edge Gateway',
+      subtitle: 'Korelasi Ancaman Host/Network, Kasus Insiden SOAR & Blokir IP Aktif',
+      classification: 'CONFIDENTIAL — INCIDENT RESPONSE',
+      summary: [
+        { label: 'Level Ancaman', value: threatLevel, tone: threatLevel === 'NORMAL' ? 'success' : 'danger' },
+        { label: 'Alert XDR Terbuka', value: openAlerts, tone: 'warning' },
+        { label: 'Alert Critical', value: critAlerts, tone: 'danger' },
+        { label: 'Kasus Insiden SOAR', value: cases.length, tone: 'info' },
+        { label: 'IP Diblokir Gateway', value: blocked.length, tone: 'danger' },
+      ],
+      sections: [
+        {
+          title: 'Daftar Alert Korelasi XDR (MITRE ATT&CK)',
+          columns: ['Waktu', 'Rule / MITRE', 'Judul Insiden', 'IP Sumber', 'Jumlah Event', 'Severity', 'Status'],
+          rows: alerts.slice(0, 100).map(a => [
+            a.updatedAt || a.createdAt || '-',
+            a.mitreTechnique || a.ruleId || '-',
+            a.title || '-',
+            a.srcIp || 'host',
+            a.eventCount ?? 1,
+            a.severity || 'medium',
+            a.status || 'open',
+          ]),
+        },
+        {
+          title: 'Daftar Kasus Insiden (SOAR Case Management)',
+          columns: ['ID Kasus', 'Judul Insiden', 'Assignee', 'Dibuat', 'Severity', 'Status'],
+          rows: cases.slice(0, 100).map(c => [
+            c.id || '-',
+            c.title || '-',
+            c.assignee || 'Unassigned',
+            c.createdAt || '-',
+            c.severity || 'medium',
+            c.status || 'open',
+          ]),
+        },
+        {
+          title: 'Daftar IP Diblokir Edge Gateway',
+          columns: ['IP / CIDR', 'Sumber Deteksi', 'Alasan Blokir', 'Kedaluwarsa'],
+          rows: blocked.slice(0, 100).map(b => [
+            b.cidr ? `${b.ip}/${b.cidr}` : (b.ip || '-'),
+            b.source || 'gateway',
+            b.reason || '-',
+            b.expiresAt || 'Permanen',
+          ]),
+        },
+      ],
+    };
+  },
+
+  async exportReportPDF() {
+    LP.loading(true);
+    try { LP.ReportExporter.exportPDF(await this._buildSecurityCenterReportConfig()); }
+    finally { LP.loading(false); }
+  },
+
+  async exportReportExcel() {
+    LP.loading(true);
+    try { LP.ReportExporter.exportExcel(await this._buildSecurityCenterReportConfig()); }
+    finally { LP.loading(false); }
+  },
+
+  async exportReportCSV() {
+    LP.loading(true);
+    try { LP.ReportExporter.exportCSV(await this._buildSecurityCenterReportConfig()); }
+    finally { LP.loading(false); }
+  },
 };
 
 window.SecurityCenter = SecurityCenter;

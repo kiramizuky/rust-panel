@@ -10,6 +10,16 @@
   </div>
   <div class="d-flex gap-2 flex-wrap">
     <span id="scThreatBadge" class="badge bg-success d-inline-flex align-items-center px-3 py-2" style="font-size:12px;">NORMAL</span>
+    <div class="dropdown">
+      <button class="btn-lp btn-lp-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+        <i class="bi bi-file-earmark-bar-graph me-1"></i> Export Laporan
+      </button>
+      <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end lp-dropdown">
+        <li><a class="dropdown-item" href="#" data-lp-click="SecurityCenter.exportReportPDF"><i class="bi bi-file-earmark-pdf text-danger me-2"></i>Laporan Insiden &amp; XDR (PDF)</a></li>
+        <li><a class="dropdown-item" href="#" data-lp-click="SecurityCenter.exportReportExcel"><i class="bi bi-file-earmark-excel text-success me-2"></i>Laporan Insiden &amp; XDR (Excel)</a></li>
+        <li><a class="dropdown-item" href="#" data-lp-click="SecurityCenter.exportReportCSV"><i class="bi bi-filetype-csv text-info me-2"></i>Laporan Insiden &amp; XDR (CSV)</a></li>
+      </ul>
+    </div>
     <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.collectLogs"><i class="bi bi-radar me-1"></i> Collect Host Logs</button>
     <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.refreshAll"><i class="bi bi-arrow-clockwise"></i></button>
   </div>

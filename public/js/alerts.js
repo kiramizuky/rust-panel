@@ -106,6 +106,75 @@ const AlertsPage = {
     } catch (err) {
       LP.toast('Connection error', 'error');
     }
+  },
+
+  async _buildAlertsReportConfig() {
+    const [cfgRes, casesRes] = await Promise.all([
+      LP.get('/alerts/config').catch(() => null),
+      LP.get('/soar/cases').catch(() => null),
+    ]);
+    const c = cfgRes?.data || {};
+    const th = c.thresholds || {};
+    const cases = LP.asArray(casesRes?.data, 'cases');
+    const channels = [
+      ['Telegram', c.telegram?.enabled ? 'ACTIVE' : 'INACTIVE', c.telegram?.chatId || '-'],
+      ['Email (SMTP)', c.email?.enabled ? 'ACTIVE' : 'INACTIVE', c.email?.smtpHost || '-'],
+      ['Discord', c.discord?.enabled ? 'ACTIVE' : 'INACTIVE', c.discord?.hasWebhookUrl ? 'Configured' : '-'],
+      ['Slack', c.slack?.enabled ? 'ACTIVE' : 'INACTIVE', c.slack?.hasWebhookUrl ? 'Configured' : '-'],
+      ['Custom Webhook', c.webhook?.enabled ? 'ACTIVE' : 'INACTIVE', c.webhook?.hasUrl ? 'Configured' : '-'],
+    ];
+    const activeChannels = channels.filter(x => x[1] === 'ACTIVE').length;
+
+    return {
+      filename: 'laporan-insiden-alerts',
+      category: 'LAPORAN INSIDEN',
+      title: 'Laporan Insiden & Konfigurasi Peringatan Sistem',
+      subtitle: 'Status Kanal Notifikasi Darurat, Ambang Batas Kesehatan & Daftar Insiden',
+      classification: 'INTERNAL — OPERATIONS & INCIDENT LOG',
+      summary: [
+        { label: 'Kanal Alert Aktif', value: `${activeChannels} / ${channels.length}`, tone: activeChannels > 0 ? 'success' : 'warning' },
+        { label: 'Threshold CPU', value: `${th.cpuPercent ?? 90}%`, tone: 'info' },
+        { label: 'Threshold RAM', value: `${th.ramPercent ?? 90}%`, tone: 'info' },
+        { label: 'Threshold Disk', value: `${th.diskPercent ?? 90}%`, tone: 'info' },
+        { label: 'Total Insiden', value: cases.length, tone: cases.length > 0 ? 'danger' : 'success' },
+      ],
+      sections: [
+        {
+          title: 'Status Kanal Notifikasi Sistem',
+          columns: ['Kanal', 'Status', 'Tujuan / Host'],
+          rows: channels,
+        },
+        {
+          title: 'Riwayat Kasus Insiden Sistem',
+          columns: ['ID', 'Judul Insiden', 'Waktu Dibuat', 'Severity', 'Status'],
+          rows: cases.slice(0, 100).map(cs => [
+            cs.id || '-',
+            cs.title || '-',
+            cs.createdAt || '-',
+            cs.severity || 'medium',
+            cs.status || 'open',
+          ]),
+        },
+      ],
+    };
+  },
+
+  async exportReportPDF() {
+    LP.loading(true);
+    try { LP.ReportExporter.exportPDF(await this._buildAlertsReportConfig()); }
+    finally { LP.loading(false); }
+  },
+
+  async exportReportExcel() {
+    LP.loading(true);
+    try { LP.ReportExporter.exportExcel(await this._buildAlertsReportConfig()); }
+    finally { LP.loading(false); }
+  },
+
+  async exportReportCSV() {
+    LP.loading(true);
+    try { LP.ReportExporter.exportCSV(await this._buildAlertsReportConfig()); }
+    finally { LP.loading(false); }
   }
 };
 

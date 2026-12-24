@@ -8,7 +8,19 @@
       <p class="lp-page-subtitle">Configure Telegram and Email notifications for system events</p>
     </div>
   </div>
-  <button class="btn-lp btn-lp-primary" data-lp-click="AlertsPage.testAlert"><i class="bi bi-bell-fill"></i> Test Alert</button>
+  <div class="d-flex gap-2 flex-wrap">
+    <div class="dropdown">
+      <button class="btn-lp btn-lp-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+        <i class="bi bi-file-earmark-bar-graph me-1"></i> Export Laporan
+      </button>
+      <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end lp-dropdown">
+        <li><a class="dropdown-item" href="#" data-lp-click="AlertsPage.exportReportPDF"><i class="bi bi-file-earmark-pdf text-danger me-2"></i>Laporan Insiden &amp; Alert (PDF)</a></li>
+        <li><a class="dropdown-item" href="#" data-lp-click="AlertsPage.exportReportExcel"><i class="bi bi-file-earmark-excel text-success me-2"></i>Laporan Insiden &amp; Alert (Excel)</a></li>
+        <li><a class="dropdown-item" href="#" data-lp-click="AlertsPage.exportReportCSV"><i class="bi bi-filetype-csv text-info me-2"></i>Laporan Insiden &amp; Alert (CSV)</a></li>
+      </ul>
+    </div>
+    <button class="btn-lp btn-lp-primary" data-lp-click="AlertsPage.testAlert"><i class="bi bi-bell-fill"></i> Test Alert</button>
+  </div>
 </div>
 
 <div class="row g-4 align-items-stretch">
