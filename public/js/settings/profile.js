@@ -483,8 +483,8 @@ const ProfilePage = (() => {
   async function loadAiSettings() {
     try {
       const res = await LP.get('/users/me/ai');
-      if (res?.success && res.data?.aiSettings) {
-        const settings = res.data.aiSettings;
+      const settings = res?.data?.aiSettings || res?.data;
+      if (res?.success && settings) {
         document.getElementById('aiProvider').value = settings.provider || 'built-in';
         document.getElementById('aiApiKey').value = settings.apiKey || '';
         document.getElementById('aiModel').value = settings.model || '';
