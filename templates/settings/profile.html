@@ -174,7 +174,25 @@
               </datalist>
             </div>
 
-            <button class="btn-lp btn-lp-primary w-100" data-lp-click="ProfilePage.saveAiSettings" style="font-size:12px; height:36px; padding:0;">Save AI Settings</button>
+            <div id="aiLabelGroup" class="lp-form-group mb-0" style="display:none;">
+              <label class="lp-label" style="font-size:11px; font-weight:600; color:var(--text-muted);">Key Label (optional)</label>
+              <input type="text" id="aiKeyLabel" class="lp-input" placeholder="e.g. Groq Primary / Gemini Backup">
+            </div>
+
+            <div class="d-flex gap-2">
+              <button class="btn-lp btn-lp-primary flex-fill" data-lp-click="ProfilePage.saveAiSettings" style="font-size:12px; height:36px; padding:0;">Save as Default</button>
+              <button class="btn-lp btn-lp-ghost flex-fill" data-lp-click="ProfilePage.addFallbackAiKey" style="font-size:12px; height:36px; padding:0; border:1px solid var(--glass-border);">+ Add Fallback Key</button>
+            </div>
+
+            <div style="border-top:1px solid var(--glass-border); padding-top:12px; margin-top:4px;">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <span style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Multi-AI Key &amp; Fallback Order</span>
+                <span style="font-size:10px; color:var(--text-muted);">Auto-fallback jika error</span>
+              </div>
+              <div id="aiKeysList" style="display:flex; flex-direction:column; gap:8px; max-height:200px; overflow-y:auto;">
+                <small class="text-muted">Belum ada AI key tambahan.</small>
+              </div>
+            </div>
           </div>
         </div>
       </div>

@@ -478,6 +478,8 @@ const ProfilePage = (() => {
     }
   }
 
+  let aiKeys = [];
+
   async function loadAiSettings() {
     try {
       const res = await LP.get('/users/me/ai');
@@ -486,24 +488,80 @@ const ProfilePage = (() => {
         document.getElementById('aiProvider').value = settings.provider || 'built-in';
         document.getElementById('aiApiKey').value = settings.apiKey || '';
         document.getElementById('aiModel').value = settings.model || '';
+        if (Array.isArray(settings.keys) && settings.keys.length > 0) {
+          aiKeys = settings.keys;
+        } else if (settings.provider && settings.provider !== 'built-in' && (settings.hasApiKey || settings.apiKey)) {
+          aiKeys = [{
+            id: 'primary',
+            label: `${settings.provider.toUpperCase()} Primary`,
+            provider: settings.provider,
+            model: settings.model || '',
+            apiKey: settings.apiKey || '********',
+            hasApiKey: true,
+            enabled: true,
+            isDefault: true,
+          }];
+        } else {
+          aiKeys = [];
+        }
         toggleAiFields();
+        renderAiKeys();
       }
     } catch (e) {
       console.error('Failed to load AI settings', e);
     }
   }
 
+  function renderAiKeys() {
+    const el = document.getElementById('aiKeysList');
+    if (!el) return;
+    if (!aiKeys.length) {
+      el.innerHTML = '<small class="text-muted">Belum ada AI key tersimpan.</small>';
+      return;
+    }
+    el.innerHTML = aiKeys.map((k, idx) => {
+      const hDef = LP.registerInlineHandler('click', () => ProfilePage.setDefaultAiKey(k.id));
+      const hTog = LP.registerInlineHandler('click', () => ProfilePage.toggleAiKeyEnabled(k.id));
+      const hUp = LP.registerInlineHandler('click', () => ProfilePage.moveAiKey(k.id, -1));
+      const hDn = LP.registerInlineHandler('click', () => ProfilePage.moveAiKey(k.id, 1));
+      const hDel = LP.registerInlineHandler('click', () => ProfilePage.deleteAiKey(k.id));
+      return `
+        <div class="d-flex justify-content-between align-items-center p-2 rounded" style="background:rgba(255,255,255,0.03); border:1px solid ${k.isDefault ? 'rgba(99,102,241,0.5)' : 'var(--glass-border)'}; font-size:11.5px;">
+          <div style="min-width:0;">
+            <div class="d-flex align-items-center gap-1 flex-wrap">
+              <span class="badge bg-secondary" style="font-size:9px; text-transform:uppercase;">${LP.escHtml(k.provider)}</span>
+              <strong class="text-truncate">${LP.escHtml(k.label || k.provider)}</strong>
+              ${k.isDefault ? '<span class="badge bg-primary" style="font-size:9px;">DEFAULT</span>' : `<span class="badge bg-dark border border-secondary" style="font-size:9px;">FALLBACK #${idx}</span>`}
+              ${k.enabled === false ? '<span class="badge bg-danger" style="font-size:9px;">OFF</span>' : ''}
+            </div>
+            <div class="text-muted font-mono text-truncate" style="font-size:10px;">${LP.escHtml(k.model || '(default model)')}</div>
+          </div>
+          <div class="d-flex align-items-center gap-1 flex-shrink-0 ms-2">
+            ${!k.isDefault ? `<button type="button" class="btn btn-sm btn-outline-primary py-0 px-1" style="font-size:10px;" data-lp-on-click="${hDef}" title="Jadikan Default">Default</button>` : ''}
+            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" style="font-size:10px;" data-lp-on-click="${hUp}" title="Naikkan prioritas"><i class="bi bi-arrow-up"></i></button>
+            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" style="font-size:10px;" data-lp-on-click="${hDn}" title="Turunkan prioritas"><i class="bi bi-arrow-down"></i></button>
+            <button type="button" class="btn btn-sm ${k.enabled === false ? 'btn-outline-warning' : 'btn-outline-success'} py-0 px-1" style="font-size:10px;" data-lp-on-click="${hTog}">${k.enabled === false ? 'Off' : 'On'}</button>
+            <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" style="font-size:10px;" data-lp-on-click="${hDel}" title="Hapus"><i class="bi bi-trash"></i></button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
   function toggleAiFields() {
     const provider = document.getElementById('aiProvider').value;
     const keyGroup = document.getElementById('aiKeyGroup');
     const modelGroup = document.getElementById('aiModelGroup');
+    const labelGroup = document.getElementById('aiLabelGroup');
 
     if (provider === 'built-in') {
       keyGroup.style.display = 'none';
       modelGroup.style.display = 'none';
+      if (labelGroup) labelGroup.style.display = 'none';
     } else {
       keyGroup.style.display = 'block';
       modelGroup.style.display = 'block';
+      if (labelGroup) labelGroup.style.display = 'block';
       
       const modelInput = document.getElementById('aiModel');
       const keyInput = document.getElementById('aiApiKey');
@@ -523,22 +581,97 @@ const ProfilePage = (() => {
     }
   }
 
-  async function saveAiSettings() {
-    const provider = document.getElementById('aiProvider').value;
-    const apiKey = document.getElementById('aiApiKey').value.trim();
-    const model = document.getElementById('aiModel').value.trim() || document.getElementById('aiModel').placeholder;
-
+  async function _persistAiKeys(toastMsg) {
     try {
-      const res = await LP.put('/users/me/ai', { provider, apiKey, model });
+      const res = await LP.put('/users/me/ai', { keys: aiKeys });
       if (res?.success) {
-        LP.toast('AI settings saved successfully', 'success');
-        loadAiSettings();
+        LP.toast(toastMsg || 'AI keys updated successfully', 'success');
+        await loadAiSettings();
       } else {
-        LP.toast(res?.message || 'Failed to save settings', 'error');
+        LP.toast(res?.message || 'Failed to save AI keys', 'error');
       }
     } catch (err) {
       LP.toast('Error saving AI settings', 'error');
     }
+  }
+
+  async function saveAiSettings() {
+    const provider = document.getElementById('aiProvider').value;
+    if (provider === 'built-in') {
+      aiKeys = [];
+      return _persistAiKeys('Built-in mode activated');
+    }
+    const apiKey = document.getElementById('aiApiKey').value.trim();
+    const model = document.getElementById('aiModel').value.trim() || document.getElementById('aiModel').placeholder;
+    const label = document.getElementById('aiKeyLabel')?.value.trim() || `${provider.toUpperCase()} Default`;
+    if (!apiKey) {
+      return LP.toast('API Key wajib diisi', 'warning');
+    }
+
+    aiKeys = aiKeys.map(k => ({ ...k, isDefault: false }));
+    const existingIdx = aiKeys.findIndex(k => k.provider === provider && k.label === label);
+    const entry = {
+      id: existingIdx >= 0 ? aiKeys[existingIdx].id : ('k_' + Date.now().toString(36)),
+      label,
+      provider,
+      model,
+      apiKey,
+      enabled: true,
+      isDefault: true,
+    };
+    if (existingIdx >= 0) aiKeys[existingIdx] = entry;
+    else aiKeys.unshift(entry);
+    return _persistAiKeys('Default AI key saved');
+  }
+
+  async function addFallbackAiKey() {
+    const provider = document.getElementById('aiProvider').value;
+    if (provider === 'built-in') {
+      return LP.toast('Pilih provider AI (Groq, OpenAI, Gemini, OpenRouter) untuk fallback', 'warning');
+    }
+    const apiKey = document.getElementById('aiApiKey').value.trim();
+    const model = document.getElementById('aiModel').value.trim() || document.getElementById('aiModel').placeholder;
+    const label = document.getElementById('aiKeyLabel')?.value.trim() || `${provider.toUpperCase()} Fallback`;
+    if (!apiKey || apiKey === '********') {
+      return LP.toast('Masukkan API Key baru untuk fallback', 'warning');
+    }
+    aiKeys.push({
+      id: 'k_' + Date.now().toString(36),
+      label,
+      provider,
+      model,
+      apiKey,
+      enabled: true,
+      isDefault: aiKeys.length === 0,
+    });
+    if (document.getElementById('aiKeyLabel')) document.getElementById('aiKeyLabel').value = '';
+    document.getElementById('aiApiKey').value = '';
+    return _persistAiKeys('Fallback AI key added');
+  }
+
+  async function setDefaultAiKey(id) {
+    aiKeys = aiKeys.map(k => ({ ...k, isDefault: k.id === id }));
+    await _persistAiKeys('Default AI key updated');
+  }
+
+  async function toggleAiKeyEnabled(id) {
+    aiKeys = aiKeys.map(k => k.id === id ? { ...k, enabled: k.enabled === false } : k);
+    await _persistAiKeys('AI key status updated');
+  }
+
+  async function moveAiKey(id, dir) {
+    const idx = aiKeys.findIndex(k => k.id === id);
+    const next = idx + dir;
+    if (idx < 0 || next < 0 || next >= aiKeys.length) return;
+    const tmp = aiKeys[idx];
+    aiKeys[idx] = aiKeys[next];
+    aiKeys[next] = tmp;
+    await _persistAiKeys('Fallback priority updated');
+  }
+
+  async function deleteAiKey(id) {
+    aiKeys = aiKeys.filter(k => k.id !== id);
+    await _persistAiKeys('AI key removed');
   }
 
   async function updateProfile(e) {
@@ -581,6 +714,11 @@ const ProfilePage = (() => {
     confirmEnable2FA,
     toggleAiFields,
     saveAiSettings,
+    addFallbackAiKey,
+    setDefaultAiKey,
+    toggleAiKeyEnabled,
+    moveAiKey,
+    deleteAiKey,
     loadAiSettings,
     registerPasskey,
     deletePasskey,

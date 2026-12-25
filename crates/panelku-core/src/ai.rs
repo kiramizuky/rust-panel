@@ -10,11 +10,58 @@ pub struct UserAiConfig {
     pub api_key: String,
 }
 
-pub async fn load_user_ai_config(
+fn default_model_for_provider(provider: &str) -> &'static str {
+    match provider {
+        "gemini" => "gemini-2.0-flash",
+        "anthropic" => "claude-3-5-sonnet-latest",
+        "ollama" => "llama3.1",
+        "groq" => "llama-3.3-70b-versatile",
+        _ => "gpt-4o-mini",
+    }
+}
+
+fn parse_ai_entry(vault: &SecretVault, entry: &Value) -> Option<UserAiConfig> {
+    if entry.get("enabled").and_then(|v| v.as_bool()) == Some(false) {
+        return None;
+    }
+    let provider = entry["provider"]
+        .as_str()
+        .unwrap_or("openai")
+        .trim()
+        .to_lowercase();
+    if provider == "built-in" {
+        return None;
+    }
+    let model = entry["model"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| default_model_for_provider(&provider))
+        .trim()
+        .to_string();
+
+    let raw_key = entry["apiKey"].as_str().unwrap_or("").trim();
+    if raw_key.is_empty() && provider != "ollama" {
+        return None;
+    }
+
+    let api_key = if raw_key.is_empty() {
+        String::new()
+    } else {
+        vault.decrypt(raw_key).unwrap_or_else(|_| raw_key.to_string())
+    };
+
+    Some(UserAiConfig {
+        provider,
+        model,
+        api_key,
+    })
+}
+
+pub async fn load_user_ai_configs(
     db: &SqlitePool,
     vault: &SecretVault,
     user_id: &str,
-) -> Result<Option<UserAiConfig>, AppError> {
+) -> Result<Vec<UserAiConfig>, AppError> {
     let row: Option<(String,)> =
         sqlx::query_as("SELECT ai_settings FROM users WHERE id = ?1")
             .bind(user_id)
@@ -25,40 +72,36 @@ pub async fn load_user_ai_config(
         .and_then(|(s,)| serde_json::from_str(&s).ok())
         .unwrap_or_else(|| json!({}));
 
-    let provider = cfg["provider"]
-        .as_str()
-        .unwrap_or("openai")
-        .trim()
-        .to_lowercase();
-    let model = cfg["model"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(match provider.as_str() {
-            "gemini" => "gemini-2.0-flash",
-            "anthropic" => "claude-3-5-sonnet-latest",
-            "ollama" => "llama3.1",
-            "groq" => "llama-3.3-70b-versatile",
-            _ => "gpt-4o-mini",
-        })
-        .trim()
-        .to_string();
-
-    let raw_key = cfg["apiKey"].as_str().unwrap_or("").trim();
-    if raw_key.is_empty() && provider != "ollama" {
-        return Ok(None);
+    let mut out: Vec<UserAiConfig> = Vec::new();
+    if let Some(arr) = cfg.get("keys").and_then(|v| v.as_array()) {
+        let mut ordered: Vec<&Value> = arr.iter().collect();
+        ordered.sort_by_key(|v| {
+            let is_def = v.get("isDefault").and_then(|b| b.as_bool()).unwrap_or(false);
+            let prio = v.get("priority").and_then(|n| n.as_i64()).unwrap_or(999);
+            (if is_def { 0 } else { 1 }, prio)
+        });
+        for item in ordered {
+            if let Some(parsed) = parse_ai_entry(vault, item) {
+                out.push(parsed);
+            }
+        }
     }
 
-    let api_key = if raw_key.is_empty() {
-        String::new()
-    } else {
-        vault.decrypt(raw_key).unwrap_or_else(|_| raw_key.to_string())
-    };
+    if out.is_empty() {
+        if let Some(primary) = parse_ai_entry(vault, &cfg) {
+            out.push(primary);
+        }
+    }
 
-    Ok(Some(UserAiConfig {
-        provider,
-        model,
-        api_key,
-    }))
+    Ok(out)
+}
+
+pub async fn load_user_ai_config(
+    db: &SqlitePool,
+    vault: &SecretVault,
+    user_id: &str,
+) -> Result<Option<UserAiConfig>, AppError> {
+    Ok(load_user_ai_configs(db, vault, user_id).await?.into_iter().next())
 }
 
 pub async fn ask_user_ai(
@@ -68,11 +111,39 @@ pub async fn ask_user_ai(
     system_prompt: &str,
     user_prompt: &str,
 ) -> Result<String, AppError> {
-    let cfg = load_user_ai_config(db, vault, user_id).await?.ok_or_else(|| {
-        AppError::BadRequest(
+    let configs = load_user_ai_configs(db, vault, user_id).await?;
+    if configs.is_empty() {
+        return Err(AppError::BadRequest(
             "AI API key is not configured. Please set your AI Provider & API Key in Settings -> Profile.".into(),
-        )
-    })?;
+        ));
+    }
+
+    let mut last_err: Option<AppError> = None;
+    for (idx, cfg) in configs.iter().enumerate() {
+        match ask_single_ai(cfg, system_prompt, user_prompt).await {
+            Ok(text) => return Ok(text),
+            Err(err) => {
+                tracing::warn!(
+                    provider = %cfg.provider,
+                    model = %cfg.model,
+                    attempt = idx + 1,
+                    total = configs.len(),
+                    error = %err,
+                    "AI key attempt failed; trying fallback if available"
+                );
+                last_err = Some(err);
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| AppError::Internal("All AI providers failed".into())))
+}
+
+async fn ask_single_ai(
+    cfg: &UserAiConfig,
+    system_prompt: &str,
+    user_prompt: &str,
+) -> Result<String, AppError> {
 
     let (url, headers, body): (String, Vec<(&'static str, String)>, Value) = match cfg.provider.as_str() {
         "gemini" => (

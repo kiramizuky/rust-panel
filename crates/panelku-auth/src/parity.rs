@@ -33,6 +33,7 @@ pub struct UpdateAiSettingsBody {
     pub provider: Option<String>,
     pub api_key: Option<String>,
     pub model: Option<String>,
+    pub keys: Option<Vec<Value>>,
 }
 
 #[derive(Deserialize)]
@@ -403,6 +404,19 @@ pub async fn get_my_ai_settings(
             .unwrap_or(false);
         obj.insert("apiKey".into(), Value::String(if has_key { "********".into() } else { String::new() }));
         obj.insert("hasApiKey".into(), Value::Bool(has_key));
+        if let Some(Value::Array(arr)) = obj.get_mut("keys") {
+            for item in arr.iter_mut() {
+                if let Some(kobj) = item.as_object_mut() {
+                    let hk = kobj
+                        .get("apiKey")
+                        .and_then(|v| v.as_str())
+                        .map(|s| !s.is_empty())
+                        .unwrap_or(false);
+                    kobj.insert("apiKey".into(), Value::String(if hk { "********".into() } else { String::new() }));
+                    kobj.insert("hasApiKey".into(), Value::Bool(hk));
+                }
+            }
+        }
     }
 
     Ok(ok(val, "AI settings retrieved"))
@@ -423,17 +437,115 @@ pub async fn update_my_ai_settings(
         .and_then(|(s,)| serde_json::from_str(&s).ok())
         .unwrap_or_else(|| json!({ "provider": "openai", "apiKey": "", "model": "gpt-4o-mini" }));
 
+    let existing_keys: Vec<Value> = current
+        .get("keys")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
     if let Some(obj) = current.as_object_mut() {
-        if let Some(p) = body.provider {
-            obj.insert("provider".into(), Value::String(p));
-        }
-        if let Some(m) = body.model {
-            obj.insert("model".into(), Value::String(m));
-        }
-        if let Some(k) = body.api_key {
-            if !k.is_empty() && k != "********" {
-                let enc = ctx.vault.encrypt(&k)?;
-                obj.insert("apiKey".into(), Value::String(enc));
+        if let Some(raw_keys) = body.keys {
+            let mut next_keys: Vec<Value> = Vec::new();
+            for (idx, item) in raw_keys.into_iter().enumerate() {
+                let id = item
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| Uuid::new_v4().simple().to_string()[..8].to_string());
+                let provider = item
+                    .get("provider")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("openai")
+                    .trim()
+                    .to_lowercase();
+                let model = item
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let label = item
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&provider)
+                    .to_string();
+                let enabled = item.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+                let is_default = item.get("isDefault").and_then(|v| v.as_bool()).unwrap_or(false);
+                let raw_key = item
+                    .get("apiKey")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+
+                let enc_key = if !raw_key.is_empty() && raw_key != "********" {
+                    ctx.vault.encrypt(raw_key)?
+                } else {
+                    existing_keys
+                        .iter()
+                        .find(|ek| ek.get("id").and_then(|v| v.as_str()) == Some(id.as_str()))
+                        .and_then(|ek| ek.get("apiKey").and_then(|v| v.as_str()))
+                        .map(str::to_string)
+                        .unwrap_or_default()
+                };
+
+                next_keys.push(json!({
+                    "id": id,
+                    "label": label,
+                    "provider": provider,
+                    "model": model,
+                    "apiKey": enc_key,
+                    "enabled": enabled,
+                    "isDefault": is_default,
+                    "priority": idx as i64,
+                }));
+            }
+
+            if !next_keys.is_empty()
+                && !next_keys
+                    .iter()
+                    .any(|k| k["isDefault"].as_bool() == Some(true) && k["enabled"].as_bool() != Some(false))
+            {
+                if let Some(first_en) = next_keys.iter_mut().find(|k| k["enabled"].as_bool() != Some(false)) {
+                    if let Some(m) = first_en.as_object_mut() {
+                        m.insert("isDefault".into(), Value::Bool(true));
+                    }
+                } else if let Some(first) = next_keys.first_mut() {
+                    if let Some(m) = first.as_object_mut() {
+                        m.insert("isDefault".into(), Value::Bool(true));
+                    }
+                }
+            }
+
+            if let Some(def) = next_keys
+                .iter()
+                .find(|k| k["isDefault"].as_bool() == Some(true))
+                .or_else(|| next_keys.first())
+            {
+                obj.insert("provider".into(), def["provider"].clone());
+                obj.insert("model".into(), def["model"].clone());
+                obj.insert("apiKey".into(), def["apiKey"].clone());
+            } else {
+                obj.insert("provider".into(), Value::String("built-in".into()));
+                obj.insert("model".into(), Value::String(String::new()));
+                obj.insert("apiKey".into(), Value::String(String::new()));
+            }
+            obj.insert("keys".into(), Value::Array(next_keys));
+        } else {
+            if let Some(p) = body.provider {
+                obj.insert("provider".into(), Value::String(p));
+            }
+            if let Some(m) = body.model {
+                obj.insert("model".into(), Value::String(m));
+            }
+            if let Some(k) = body.api_key {
+                if !k.is_empty() && k != "********" {
+                    let enc = ctx.vault.encrypt(&k)?;
+                    obj.insert("apiKey".into(), Value::String(enc));
+                }
             }
         }
     }
