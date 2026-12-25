@@ -4,7 +4,7 @@ set -euo pipefail
 # One-line installer for panelku-cli.
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/packaging/install-cli.sh | \
-#     sudo PANELKU_REPO="kiramizuky/rust-panel" PANELKU_VERSION="v4.0.0-alpha.1" bash
+#     sudo PANELKU_REPO="kiramizuky/rust-panel" PANELKU_VERSION="v4.7.0" bash
 
 REPO="${PANELKU_REPO:-kiramizuky/rust-panel}"
 VERSION="${PANELKU_VERSION:-latest}"

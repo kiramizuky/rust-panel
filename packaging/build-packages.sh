@@ -7,7 +7,7 @@ set -euo pipefail
 # Usage:
 #   bash packaging/build-packages.sh [VERSION] [TARGET_DIR] [OUT_DIR]
 
-RAW_VERSION="${1:-4.0.0-alpha.1}"
+RAW_VERSION="${1:-4.7.0}"
 VERSION="${RAW_VERSION#v}"
 TARGET_DIR="${2:-target/release}"
 OUT_DIR="${3:-dist}"

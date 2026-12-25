@@ -5,7 +5,7 @@ set -euo pipefail
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/packaging/install-agent.sh | \
 #     sudo PANELKU_REPO="kiramizuky/rust-panel" \
-#          PANELKU_VERSION="v4.0.0-alpha.1" \
+#          PANELKU_VERSION="v4.7.0" \
 #          PANELKU_CONTROLLER_URL="https://panel.example.com" \
 #          PANELKU_NODE_ID="<node-id>" \
 #          PANELKU_NODE_API_KEY="<node-api-key>" \

@@ -15,7 +15,7 @@ members = [
 ]
 
 [workspace.package]
-version = "4.0.0-alpha.1"
+version = "4.7.0"
 edition = "2021"
 license = "MIT"
 authors = ["Phersa Creative Studio"]

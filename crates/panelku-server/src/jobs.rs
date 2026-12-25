@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
@@ -199,7 +200,7 @@ pub fn start_background_jobs(
     db: SqlitePool,
     storage_dir: PathBuf,
     processes: ProcessRunner,
-    vault: SecretVault,
+    vault: Arc<SecretVault>,
 ) {
     // 1. Monitor History Job (every 60s)
     let db_mon = db.clone();
@@ -1024,8 +1025,8 @@ async fn handle_telegram_approval(db: &SqlitePool, approval_id: &str, decision: 
 
     panelku_core::record_audit(
         db,
-        None::<String>,
-        Some("telegram-admin".into()),
+        "system",
+        "telegram-admin",
         format!("security.approval.{new_status}"),
         "security",
         Some(approval_id.to_string()),
