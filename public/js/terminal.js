@@ -124,13 +124,15 @@ const TerminalPage = (() => {
               rows: tab.term.rows || 24,
               lastOffset: tab.lastOffset || 0,
             });
-          } else {
+          } else if (!tab.creating) {
             tab.needsRecreate = false;
             tab.sessionId = null;
             tab.lastOffset = 0;
-            pendingTabsQueue.push(id);
+            tab.creating = true;
+            if (!pendingTabsQueue.includes(id)) pendingTabsQueue.push(id);
             tab.term.write('\r\n\x1b[32m[Connected. Initializing shell session...]\x1b[0m\r\n');
             socket.emit('terminal:create', {
+              tabId: id,
               cols: tab.term.cols || 80,
               rows: tab.term.rows || 24,
               shell: 'bash',
@@ -153,12 +155,16 @@ const TerminalPage = (() => {
     });
 
     socket.on('terminal:created', (data) => {
-      // Find a tab that is waiting for a session id
-      const pendingTabId = pendingTabsQueue.shift() || Object.keys(tabs).find(id => !tabs[id].sessionId);
-      if (pendingTabId && tabs[pendingTabId]) {
-        tabs[pendingTabId].sessionId = data.sessionId;
-        tabs[pendingTabId].needsRecreate = false;
-        tabs[pendingTabId].lastOffset = 0;
+      const targetTabId = (data.tabId && tabs[data.tabId])
+        ? data.tabId
+        : (pendingTabsQueue.shift() || Object.keys(tabs).find(id => !tabs[id].sessionId));
+      if (targetTabId && tabs[targetTabId]) {
+        const idx = pendingTabsQueue.indexOf(targetTabId);
+        if (idx !== -1) pendingTabsQueue.splice(idx, 1);
+        tabs[targetTabId].sessionId = data.sessionId;
+        tabs[targetTabId].creating = false;
+        tabs[targetTabId].needsRecreate = false;
+        tabs[targetTabId].lastOffset = 0;
       }
     });
 
@@ -226,10 +232,12 @@ const TerminalPage = (() => {
           tab.sessionId = null;
           tab.needsRecreate = false;
           tab.lastOffset = 0;
-          pendingTabsQueue.push(targetTabId);
+          if (!pendingTabsQueue.includes(targetTabId)) pendingTabsQueue.push(targetTabId);
           tab.term.write('\r\n\x1b[33m[Previous session expired. Starting a new session...]\x1b[0m\r\n');
           if (socket && socket.connected) {
+            tab.creating = true;
             socket.emit('terminal:create', {
+              tabId: targetTabId,
               cols: tab.term.cols || 80,
               rows: tab.term.rows || 24,
               shell: 'bash',
@@ -364,9 +372,11 @@ const TerminalPage = (() => {
       }
     });
 
-    pendingTabsQueue.push(tabId);
     if (socket && socket.connected) {
+      tabs[tabId].creating = true;
+      pendingTabsQueue.push(tabId);
       socket.emit('terminal:create', {
+        tabId,
         cols: term.cols,
         rows: term.rows,
         shell: 'bash',

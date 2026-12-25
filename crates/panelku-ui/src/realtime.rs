@@ -344,6 +344,11 @@ pub fn init_socketio(
                         return;
                     };
 
+                    let tab_id = payload
+                        .as_ref()
+                        .and_then(|v| v.get("tabId"))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
                     let session_id = Uuid::new_v4().to_string();
                     let handle = Arc::new(PtySessionHandle {
                         owner_user_id,
@@ -356,7 +361,7 @@ pub fn init_socketio(
                     });
                     sessions.insert(session_id.clone(), Arc::clone(&handle));
 
-                    let _ = socket.emit("terminal:created", &json!({ "sessionId": session_id }));
+                    let _ = socket.emit("terminal:created", &json!({ "sessionId": session_id, "tabId": tab_id }));
 
                     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64);
                     let (exit_tx, exit_rx) = tokio::sync::oneshot::channel::<u32>();
