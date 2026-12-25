@@ -506,12 +506,19 @@ const ProfilePage = (() => {
       modelGroup.style.display = 'block';
       
       const modelInput = document.getElementById('aiModel');
+      const keyInput = document.getElementById('aiApiKey');
       if (provider === 'openai') {
         modelInput.placeholder = 'gpt-4o-mini';
+        if (keyInput) keyInput.placeholder = 'sk-...';
       } else if (provider === 'gemini') {
-        modelInput.placeholder = 'gemini-1.5-flash';
+        modelInput.placeholder = 'gemini-2.0-flash';
+        if (keyInput) keyInput.placeholder = 'AIza...';
+      } else if (provider === 'groq') {
+        modelInput.placeholder = 'llama-3.3-70b-versatile';
+        if (keyInput) keyInput.placeholder = 'gsk_...';
       } else if (provider === 'openrouter') {
         modelInput.placeholder = 'google/gemini-2.5-flash';
+        if (keyInput) keyInput.placeholder = 'sk-or-...';
       }
     }
   }

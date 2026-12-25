@@ -152,6 +152,7 @@
                 <option value="built-in">Built-in (Heuristics / Offline)</option>
                 <option value="openai">OpenAI API</option>
                 <option value="gemini">Google Gemini API</option>
+                <option value="groq">Groq Cloud (LPU Fast Inference)</option>
                 <option value="openrouter">OpenRouter API</option>
               </select>
             </div>
@@ -163,7 +164,14 @@
 
             <div id="aiModelGroup" class="lp-form-group mb-0" style="display:none;">
               <label class="lp-label" style="font-size:11px; font-weight:600; color:var(--text-muted);">AI Model</label>
-              <input type="text" id="aiModel" class="lp-input font-mono" placeholder="gpt-4o-mini">
+              <input type="text" id="aiModel" class="lp-input font-mono" list="aiModelSuggestions" placeholder="gpt-4o-mini">
+              <datalist id="aiModelSuggestions">
+                <option value="llama-3.3-70b-versatile">
+                <option value="llama-3.1-8b-instant">
+                <option value="openai/gpt-oss-120b">
+                <option value="gpt-4o-mini">
+                <option value="gemini-2.0-flash">
+              </datalist>
             </div>
 
             <button class="btn-lp btn-lp-primary w-100" data-lp-click="ProfilePage.saveAiSettings" style="font-size:12px; height:36px; padding:0;">Save AI Settings</button>

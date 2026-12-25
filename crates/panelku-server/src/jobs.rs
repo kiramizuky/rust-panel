@@ -10,17 +10,51 @@ use uuid::Uuid;
 
 use panelku_core::distro;
 use panelku_core::guard::run_safe_command;
-use panelku_core::ProcessRunner;
+use panelku_core::{ProcessRunner, SecretVault};
 
-async fn dispatch_alerts(db: &SqlitePool, message: &str) {
-    let row: Option<(String, String, String, String)> = sqlx::query_as(
-        "SELECT telegram, discord, slack, webhook FROM alert_configs WHERE singleton = 'global'",
+fn decrypt_cfg_secret(vault: &SecretVault, val: Option<&str>) -> String {
+    let raw = val.unwrap_or("").trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    vault.decrypt(raw).unwrap_or_else(|_| raw.to_string())
+}
+
+async fn load_telegram_credentials(db: &SqlitePool, vault: &SecretVault) -> Option<(String, String)> {
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT telegram FROM alert_configs WHERE singleton = 'global'")
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+    let tg: Value = row
+        .and_then(|(s,)| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+    if tg["enabled"].as_bool() != Some(true) {
+        return None;
+    }
+    let token = decrypt_cfg_secret(vault, tg["botToken"].as_str());
+    let chat_id = tg["chatId"]
+        .as_str()
+        .map(str::trim)
+        .map(str::to_string)
+        .or_else(|| tg["chatId"].as_i64().map(|n| n.to_string()))
+        .unwrap_or_default();
+    if token.is_empty() || chat_id.is_empty() {
+        return None;
+    }
+    Some((token, chat_id))
+}
+
+async fn dispatch_alerts(db: &SqlitePool, vault: &SecretVault, message: &str) {
+    let row: Option<(String, String, String, String, String)> = sqlx::query_as(
+        "SELECT telegram, discord, slack, webhook, whatsapp FROM alert_configs WHERE singleton = 'global'",
     )
     .fetch_optional(db)
     .await
     .unwrap_or(None);
 
-    let Some((tg_raw, dc_raw, sl_raw, wh_raw)) = row else {
+    let Some((tg_raw, dc_raw, sl_raw, wh_raw, wa_raw)) = row else {
         return;
     };
 
@@ -28,11 +62,13 @@ async fn dispatch_alerts(db: &SqlitePool, message: &str) {
     let dc: Value = serde_json::from_str(&dc_raw).unwrap_or_else(|_| json!({}));
     let sl: Value = serde_json::from_str(&sl_raw).unwrap_or_else(|_| json!({}));
     let wh: Value = serde_json::from_str(&wh_raw).unwrap_or_else(|_| json!({}));
+    let wa: Value = serde_json::from_str(&wa_raw).unwrap_or_else(|_| json!({}));
 
     if tg["enabled"].as_bool() == Some(true) {
-        let token = tg["botToken"].as_str().unwrap_or("").trim();
+        let token = decrypt_cfg_secret(vault, tg["botToken"].as_str());
         let chat_id = tg["chatId"]
             .as_str()
+            .map(str::trim)
             .map(str::to_string)
             .or_else(|| tg["chatId"].as_i64().map(|n| n.to_string()))
             .unwrap_or_default();
@@ -48,24 +84,24 @@ async fn dispatch_alerts(db: &SqlitePool, message: &str) {
     }
 
     if dc["enabled"].as_bool() == Some(true) {
-        let url = dc["webhookUrl"].as_str().unwrap_or("").trim();
-        if !url.is_empty() {
-            let _ = panelku_core::http::post_json(url, &json!({ "content": message }), 10).await;
+        let url = decrypt_cfg_secret(vault, dc["webhookUrl"].as_str());
+        if !url.is_empty() && panelku_core::http::validate_public_url(&url).await.is_ok() {
+            let _ = panelku_core::http::post_json(&url, &json!({ "content": message }), 10).await;
         }
     }
 
     if sl["enabled"].as_bool() == Some(true) {
-        let url = sl["webhookUrl"].as_str().unwrap_or("").trim();
-        if !url.is_empty() {
-            let _ = panelku_core::http::post_json(url, &json!({ "text": message }), 10).await;
+        let url = decrypt_cfg_secret(vault, sl["webhookUrl"].as_str());
+        if !url.is_empty() && panelku_core::http::validate_public_url(&url).await.is_ok() {
+            let _ = panelku_core::http::post_json(&url, &json!({ "text": message }), 10).await;
         }
     }
 
     if wh["enabled"].as_bool() == Some(true) {
-        let url = wh["url"].as_str().unwrap_or("").trim();
-        if !url.is_empty() {
+        let url = decrypt_cfg_secret(vault, wh["url"].as_str());
+        if !url.is_empty() && panelku_core::http::validate_public_url(&url).await.is_ok() {
             let _ = panelku_core::http::post_json(
-                url,
+                &url,
                 &json!({
                     "event": "panel.alert",
                     "message": message,
@@ -74,6 +110,53 @@ async fn dispatch_alerts(db: &SqlitePool, message: &str) {
                 10,
             )
             .await;
+        }
+    }
+
+    if wa["enabled"].as_bool() == Some(true) {
+        let to = wa["to"]
+            .as_str()
+            .or_else(|| wa["phone"].as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !to.is_empty() {
+            let gw_url: Option<(Option<String>,)> = sqlx::query_as(
+                "SELECT value FROM settings WHERE key = 'whatsapp_gateway_url' LIMIT 1",
+            )
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+            let sess: Option<(String, String, Option<String>)> = sqlx::query_as(
+                "SELECT id, session_name, webhook_url FROM whatsapp_sessions WHERE status IN ('connected', 'ready', 'active') ORDER BY updated_at DESC LIMIT 1",
+            )
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+            let target_url = gw_url
+                .and_then(|(v,)| v)
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| sess.as_ref().and_then(|s| s.2.clone()));
+            if let Some(url) = target_url {
+                if panelku_core::http::validate_public_url(&url).await.is_ok() {
+                    let (sid, sname) = sess
+                        .map(|s| (s.0, s.1))
+                        .unwrap_or_else(|| ("default".into(), "default".into()));
+                    let _ = panelku_core::http::post_json(
+                        &url,
+                        &json!({
+                            "sessionId": sid,
+                            "sessionName": sname,
+                            "to": to,
+                            "message": message,
+                        }),
+                        10,
+                    )
+                    .await;
+                }
+            }
         }
     }
 }
@@ -116,6 +199,7 @@ pub fn start_background_jobs(
     db: SqlitePool,
     storage_dir: PathBuf,
     processes: ProcessRunner,
+    vault: SecretVault,
 ) {
     // 1. Monitor History Job (every 60s)
     let db_mon = db.clone();
@@ -199,6 +283,7 @@ pub fn start_background_jobs(
 
     // 3. Health, Auto-Heal & Threshold Alerting Job (every 60s)
     let db_heal = db.clone();
+    let vault_heal = vault.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
         let mut cooldowns: HashMap<String, Instant> = HashMap::new();
@@ -286,7 +371,7 @@ pub fn start_background_jobs(
                     .await;
 
                     if should_alert(&mut cooldowns, &format!("svc:{unit}")) {
-                        dispatch_alerts(&db_heal, &format!("[PanelKu Auto-Heal] {summary}")).await;
+                        dispatch_alerts(&db_heal, &vault_heal, &format!("[PanelKu Auto-Heal] {summary}")).await;
                     }
                 }
             }
@@ -332,6 +417,7 @@ pub fn start_background_jobs(
             if cpu >= cpu_th && should_alert(&mut cooldowns, "metric:cpu") {
                 dispatch_alerts(
                     &db_heal,
+                    &vault_heal,
                     &format!("[PanelKu Alert] High CPU usage: {cpu:.1}% (threshold {cpu_th:.0}%)"),
                 )
                 .await;
@@ -339,6 +425,7 @@ pub fn start_background_jobs(
             if ram >= ram_th && should_alert(&mut cooldowns, "metric:ram") {
                 dispatch_alerts(
                     &db_heal,
+                    &vault_heal,
                     &format!("[PanelKu Alert] High RAM usage: {ram:.1}% (threshold {ram_th:.0}%)"),
                 )
                 .await;
@@ -346,6 +433,7 @@ pub fn start_background_jobs(
             if disk >= disk_th && should_alert(&mut cooldowns, "metric:disk") {
                 dispatch_alerts(
                     &db_heal,
+                    &vault_heal,
                     &format!("[PanelKu Alert] High Disk usage: {disk:.1}% (threshold {disk_th:.0}%)"),
                 )
                 .await;
@@ -355,7 +443,9 @@ pub fn start_background_jobs(
 
     // 4. Backup Scheduler Loop (every 60s)
     let db_ssl = db.clone();
+    let vault_ssl = vault.clone();
     let db_dr = db.clone();
+    let vault_dr = vault.clone();
     let storage_dr = storage_dir.clone();
     let db_bak = db.clone();
     tokio::spawn(async move {
@@ -507,6 +597,7 @@ pub fn start_background_jobs(
             if !expiring.is_empty() {
                 dispatch_alerts(
                     &db_ssl,
+                    &vault_ssl,
                     &format!(
                         "[PanelKu SSL] {} certificate(s) expiring within 14 days: {} — running certbot renew",
                         expiring.len(),
@@ -595,6 +686,7 @@ pub fn start_background_jobs(
             if !passed {
                 dispatch_alerts(
                     &db_dr,
+                    &vault_dr,
                     &format!("[PanelKu DR Drill FAILED] Archive {archive_name} failed integrity check"),
                 )
                 .await;
@@ -626,8 +718,9 @@ pub fn start_background_jobs(
         }
     });
 
-    // 7. V1 Unified XDR Host Log Collector & Stateful Correlator (every 60s)
+    // 7. V1 Unified XDR Host Log Collector, AI Auto-Containment & Telegram Approval (every 60s)
     let db_xdr = db.clone();
+    let vault_xdr = vault.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
         let mut xdr_cooldowns: HashMap<String, Instant> = HashMap::new();
@@ -636,23 +729,307 @@ pub fn start_background_jobs(
             let (_ingested, alerts) = panelku_security::xdr::run_scheduled_xdr_sweep(&db_xdr).await;
             for alert in alerts {
                 let sev = alert["severity"].as_str().unwrap_or("");
-                if sev == "critical" || sev == "high" {
-                    let rule_id = alert["ruleId"].as_str().unwrap_or("XDR");
-                    let src_ip = alert["srcIp"].as_str().unwrap_or("host");
-                    let key = format!("xdr:{rule_id}:{src_ip}");
-                    if should_alert(&mut xdr_cooldowns, &key) {
-                        let title = alert["title"].as_str().unwrap_or("Security Alert");
-                        let tech = alert["mitreTechnique"].as_str().unwrap_or("-");
-                        dispatch_alerts(
+                if sev != "critical" && sev != "high" {
+                    continue;
+                }
+                let alert_id = alert["id"].as_str().unwrap_or("").to_string();
+                let rule_id = alert["ruleId"].as_str().unwrap_or("XDR");
+                let src_ip = alert["srcIp"].as_str().unwrap_or("host");
+                let title = alert["title"].as_str().unwrap_or("Security Alert");
+                let tech = alert["mitreTechnique"].as_str().unwrap_or("-");
+                let key = format!("xdr:{rule_id}:{src_ip}");
+                if !should_alert(&mut xdr_cooldowns, &key) {
+                    continue;
+                }
+
+                let ai_uid = find_system_ai_user_id(&db_xdr, &vault_xdr).await;
+                let is_safe_autonomous = matches!(rule_id, "XDR-1001" | "XDR-1003")
+                    && src_ip != "host"
+                    && !panelku_security::xdr::is_private_or_loopback_ip(src_ip);
+
+                if is_safe_autonomous {
+                    let _ = block_ip_gateway(&db_xdr, src_ip, &format!("AI Auto-Containment: {rule_id}")).await;
+                    if !alert_id.is_empty() {
+                        let _ = sqlx::query(
+                            "UPDATE xdr_alerts SET status = 'contained', active_response = 'ai_auto_blocked', updated_at = ?1 WHERE id = ?2",
+                        )
+                        .bind(Utc::now().to_rfc3339())
+                        .bind(&alert_id)
+                        .execute(&db_xdr)
+                        .await;
+                    }
+                    let mut ai_note = String::new();
+                    if let Some(ref uid) = ai_uid {
+                        if let Ok(resp) = panelku_core::ai::ask_user_ai(
                             &db_xdr,
-                            &format!(
-                                "[PanelKu XDR {sev}] {rule_id} ({tech}): {title} | source={src_ip}"
-                            ),
+                            &vault_xdr,
+                            uid,
+                            "You are a concise Linux SOC AI. Reply in max 2 short sentences in Indonesian.",
+                            &format!("Insiden otomatis ditangani (IP {src_ip} diblokir): {rule_id} ({tech}) - {title}. Berikan ringkasan singkat."),
+                        ).await {
+                            ai_note = format!("\nAI Summary: {}", resp.trim());
+                        }
+                    }
+                    dispatch_alerts(
+                        &db_xdr,
+                        &vault_xdr,
+                        &format!(
+                            "[PanelKu AI Auto-Contained] {rule_id} ({tech}): {title}\nSource: {src_ip} (otomatis diblokir){ai_note}"
+                        ),
+                    )
+                    .await;
+                } else {
+                    let mut ai_advice = String::new();
+                    if let Some(ref uid) = ai_uid {
+                        if let Ok(resp) = panelku_core::ai::ask_user_ai(
+                            &db_xdr,
+                            &vault_xdr,
+                            uid,
+                            "You are a concise Linux SOC AI. Reply in max 3 short bullet points in Indonesian.",
+                            &format!("Insiden berisiko tinggi memerlukan persetujuan admin: {rule_id} ({tech}) - {title}, source={src_ip}. Jelaskan risiko dan tindakan yang disarankan."),
+                        ).await {
+                            ai_advice = resp.trim().to_string();
+                        }
+                    }
+
+                    let approval_id = Uuid::new_v4().simple().to_string()[..12].to_string();
+                    let now = Utc::now().to_rfc3339();
+                    let approval_val = json!({
+                        "id": approval_id,
+                        "alertId": alert_id,
+                        "ruleId": rule_id,
+                        "srcIp": src_ip,
+                        "title": title,
+                        "severity": sev,
+                        "mitreTechnique": tech,
+                        "status": "pending",
+                        "aiAdvice": ai_advice,
+                        "createdAt": now,
+                    });
+                    let _ = sqlx::query(
+                        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, 'json', 'security_approval', ?4, ?4)
+                         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                    )
+                    .bind(Uuid::new_v4().to_string())
+                    .bind(format!("ai_approval:{approval_id}"))
+                    .bind(approval_val.to_string())
+                    .bind(&now)
+                    .execute(&db_xdr)
+                    .await;
+
+                    let msg = if ai_advice.is_empty() {
+                        format!("[PanelKu XDR {sev}] {rule_id} ({tech}): {title}\nSource: {src_ip}\nPerlu verifikasi admin.")
+                    } else {
+                        format!("[PanelKu XDR {sev}] {rule_id} ({tech}): {title}\nSource: {src_ip}\n\nAnalisis AI:\n{ai_advice}")
+                    };
+
+                    if let Some((tg_token, tg_chat)) = load_telegram_credentials(&db_xdr, &vault_xdr).await {
+                        let url = format!("https://api.telegram.org/bot{tg_token}/sendMessage");
+                        let _ = panelku_core::http::post_json(
+                            &url,
+                            &json!({
+                                "chat_id": tg_chat,
+                                "text": msg,
+                                "reply_markup": {
+                                    "inline_keyboard": [[
+                                        { "text": "✅ Approve & Execute", "callback_data": format!("apr:{approval_id}:yes") },
+                                        { "text": "⏳ Pending", "callback_data": format!("apr:{approval_id}:pending") },
+                                        { "text": "❌ Dismiss", "callback_data": format!("apr:{approval_id}:no") }
+                                    ]]
+                                }
+                            }),
+                            10,
                         )
                         .await;
                     }
+                    dispatch_alerts(&db_xdr, &vault_xdr, &msg).await;
                 }
             }
         }
     });
+
+    // 8. Telegram Interactive Approval Callback Poller (every 5s)
+    let db_tg = db.clone();
+    let vault_tg = vault.clone();
+    tokio::spawn(async move {
+        let mut last_update_id: i64 = 0;
+        let mut interval = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            interval.tick().await;
+            let Some((tg_token, tg_chat)) = load_telegram_credentials(&db_tg, &vault_tg).await else {
+                continue;
+            };
+            let poll_url = format!(
+                "https://api.telegram.org/bot{tg_token}/getUpdates?offset={}&timeout=2&allowed_updates=%5B%22callback_query%22%5D",
+                last_update_id + 1
+            );
+            let Ok((status, body)) = panelku_core::http::request_json("GET", &poll_url, &[], None, 6).await else {
+                continue;
+            };
+            if !(200..300).contains(&status) {
+                continue;
+            }
+            let Ok(parsed) = serde_json::from_str::<Value>(&body) else {
+                continue;
+            };
+            let Some(updates) = parsed["result"].as_array() else {
+                continue;
+            };
+            for upd in updates {
+                if let Some(uid) = upd["update_id"].as_i64() {
+                    if uid > last_update_id {
+                        last_update_id = uid;
+                    }
+                }
+                let cq = &upd["callback_query"];
+                if cq.is_null() {
+                    continue;
+                }
+                let cq_id = cq["id"].as_str().unwrap_or("");
+                let msg_chat_id = cq["message"]["chat"]["id"]
+                    .as_i64()
+                    .map(|n| n.to_string())
+                    .or_else(|| cq["message"]["chat"]["id"].as_str().map(str::to_string))
+                    .unwrap_or_default();
+                if msg_chat_id != tg_chat {
+                    continue;
+                }
+                let data_str = cq["data"].as_str().unwrap_or("");
+                let parts: Vec<&str> = data_str.split(':').collect();
+                if parts.len() == 3 && parts[0] == "apr" {
+                    let reply_txt = handle_telegram_approval(&db_tg, parts[1], parts[2]).await;
+                    let ack_url = format!("https://api.telegram.org/bot{tg_token}/answerCallbackQuery");
+                    let _ = panelku_core::http::post_json(
+                        &ack_url,
+                        &json!({ "callback_query_id": cq_id, "text": reply_txt }),
+                        8,
+                    )
+                    .await;
+                    let msg_url = format!("https://api.telegram.org/bot{tg_token}/sendMessage");
+                    let _ = panelku_core::http::post_json(
+                        &msg_url,
+                        &json!({ "chat_id": tg_chat, "text": format!("[PanelKu] {reply_txt}") }),
+                        8,
+                    )
+                    .await;
+                }
+            }
+        }
+    });
+}
+
+async fn find_system_ai_user_id(db: &SqlitePool, vault: &SecretVault) -> Option<String> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, ai_settings FROM users WHERE is_active = 1 ORDER BY is_super_admin DESC, created_at ASC",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    for (uid, _) in rows {
+        if let Ok(Some(_)) = panelku_core::ai::load_user_ai_config(db, vault, &uid).await {
+            return Some(uid);
+        }
+    }
+    None
+}
+
+async fn block_ip_gateway(db: &SqlitePool, ip: &str, reason: &str) -> Result<(), sqlx::Error> {
+    let now = Utc::now();
+    let exp = (now + ChronoDuration::hours(24)).to_rfc3339();
+    let now_s = now.to_rfc3339();
+    sqlx::query(
+        "INSERT INTO gateway_blocked_ips (id, ip, cidr, source, reason, expires_at, synced_nft, created_at)
+         VALUES (?1, ?2, '', 'ai:auto', ?3, ?4, 0, ?5)
+         ON CONFLICT(ip, cidr) DO UPDATE SET expires_at = excluded.expires_at, reason = excluded.reason, synced_nft = 0",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(ip)
+    .bind(reason)
+    .bind(&exp)
+    .bind(&now_s)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+async fn handle_telegram_approval(db: &SqlitePool, approval_id: &str, decision: &str) -> String {
+    let key = format!("ai_approval:{approval_id}");
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = ?1")
+            .bind(&key)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+    let Some(mut val) = row.and_then(|(v,)| v).and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
+        return format!("Approval {approval_id} tidak ditemukan.");
+    };
+    let alert_id = val["alertId"].as_str().unwrap_or("").to_string();
+    let rule_id = val["ruleId"].as_str().unwrap_or("").to_string();
+    let src_ip = val["srcIp"].as_str().unwrap_or("host").to_string();
+    let title = val["title"].as_str().unwrap_or("Security Incident").to_string();
+    let now = Utc::now().to_rfc3339();
+
+    let (new_status, alert_status, summary) = match decision {
+        "yes" => {
+            let mut actions = Vec::new();
+            if src_ip != "host" && !panelku_security::xdr::is_private_or_loopback_ip(&src_ip) {
+                if block_ip_gateway(db, &src_ip, &format!("Admin approved via Telegram ({rule_id})")).await.is_ok() {
+                    actions.push(format!("IP {src_ip} diblokir"));
+                }
+            }
+            let case_id = Uuid::new_v4().to_string();
+            let _ = sqlx::query(
+                "INSERT INTO soar_cases (id, title, severity, status, src_ip, alert_id, notes, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, 'investigating', ?4, ?5, 'Approved via Telegram Bot', ?6, ?6)",
+            )
+            .bind(&case_id)
+            .bind(&title)
+            .bind(val["severity"].as_str().unwrap_or("high"))
+            .bind(&src_ip)
+            .bind(&alert_id)
+            .bind(&now)
+            .execute(db)
+            .await;
+            actions.push("SOAR case dibuat".into());
+            ("approved", "contained", format!("Disetujui ({rule_id}): {}", actions.join(", ")))
+        }
+        "pending" => ("pending", "investigating", format!("Ditandai Pending/Investigating ({rule_id})")),
+        _ => ("dismissed", "false_positive", format!("Diabaikan ({rule_id})")),
+    };
+
+    if !alert_id.is_empty() {
+        let _ = sqlx::query(
+            "UPDATE xdr_alerts SET status = ?1, active_response = ?2, updated_at = ?3 WHERE id = ?4",
+        )
+        .bind(alert_status)
+        .bind(format!("telegram:{new_status}"))
+        .bind(&now)
+        .bind(&alert_id)
+        .execute(db)
+        .await;
+    }
+
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("status".into(), Value::String(new_status.into()));
+        obj.insert("decidedAt".into(), Value::String(now.clone()));
+    }
+    let _ = sqlx::query("UPDATE settings SET value = ?1, updated_at = ?2 WHERE key = ?3")
+        .bind(val.to_string())
+        .bind(&now)
+        .bind(&key)
+        .execute(db)
+        .await;
+
+    panelku_core::record_audit(
+        db,
+        None::<String>,
+        Some("telegram-admin".into()),
+        format!("security.approval.{new_status}"),
+        "security",
+        Some(approval_id.to_string()),
+        Some(summary.clone()),
+    );
+    summary
 }

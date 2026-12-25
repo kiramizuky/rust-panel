@@ -758,39 +758,51 @@ const WAFPage = {
   },
 
   async _buildWafReportConfig() {
-    const [tmRes, rulesRes, csRes] = await Promise.all([
+    const [tmRes, rulesRes, csRes, f2bRes, advRes] = await Promise.all([
       LP.get('/waf/threat-map?range=24h').catch(() => null),
       LP.get('/waf/rules').catch(() => null),
       LP.get('/waf/crowdsec/decisions').catch(() => null),
+      LP.get('/waf/fail2ban/logs').catch(() => null),
+      LP.get('/waf/security/scan').catch(() => null),
     ]);
     const tm = tmRes?.data || {};
     const threats = LP.asArray(tm.threats);
     const countries = LP.asArray(tm.topAttackingCountries);
     const rules = LP.asArray(rulesRes?.data, 'rules');
     const decisions = LP.asArray(csRes?.data, 'decisions');
-    const score = document.getElementById('securityScoreText')?.textContent || '--';
+    const f2bBans = LP.asArray(f2bRes?.data, 'bannedIps', 'logs', 'jails');
+    const advIssues = LP.asArray(advRes?.data, 'issues', 'findings');
+    const score = advRes?.data?.score ?? (document.getElementById('securityScoreText')?.textContent || '--');
 
     return {
       filename: 'laporan-keamanan-waf',
       category: 'LAPORAN KEAMANAN',
-      title: 'Laporan Keamanan WAF & Threat Intelligence',
-      subtitle: 'Analisis Intrusi, Resolusi GeoIP Penyerang, Aturan WAF & CrowdSec',
+      title: 'Laporan Keamanan WAF, Fail2Ban, CrowdSec & Threat Intelligence',
+      subtitle: 'Analisis Intrusi, Resolusi GeoIP Penyerang, Daftar IP Diblokir & Postur Keamanan',
       classification: 'CONFIDENTIAL — SECURITY OPERATIONS',
       summary: [
-        { label: 'Security Score', value: score, tone: 'info' },
+        { label: 'Security Score', value: `${score}`, tone: 'info' },
         { label: 'Ancaman (24 Jam)', value: tm.totalThreats ?? threats.length, tone: 'danger' },
         { label: 'IP Penyerang Unik', value: tm.uniqueIps ?? 0, tone: 'warning' },
         { label: 'Aturan WAF Aktif', value: rules.length, tone: 'success' },
-        { label: 'Ban CrowdSec', value: decisions.length, tone: 'danger' },
+        { label: 'Ban CrowdSec & Fail2Ban', value: decisions.length + f2bBans.length, tone: 'danger' },
       ],
       sections: [
         {
-          title: 'Distribusi Negara Asal Ancaman (GeoIP)',
+          title: '1. Distribusi Negara Asal Ancaman (GeoIP)',
           columns: ['Kode Negara', 'Negara / Jaringan', 'Jumlah Serangan', 'Persentase'],
           rows: countries.map(c => [c.countryCode, c.countryName, c.count, `${c.percentage}%`]),
         },
         {
-          title: 'Log Ancaman & Honeypot Terbaru',
+          title: '2. IP Diblokir CrowdSec & Fail2Ban',
+          columns: ['IP / Target', 'Sumber Pencegahan', 'Alasan / Skenario', 'Durasi / Jail'],
+          rows: [
+            ...decisions.slice(0, 100).map(d => [d.ip || '-', `CrowdSec (${d.origin || 'cs'})`, d.scenario || '-', d.duration || '-']),
+            ...f2bBans.slice(0, 100).map(f => [f.ip || f.target || '-', 'Fail2Ban', f.jail || f.reason || '-', f.status || 'BLOCKED']),
+          ],
+        },
+        {
+          title: '3. Log Ancaman & Honeypot Terbaru',
           columns: ['Waktu', 'IP Sumber', 'Lokasi GeoIP', 'Kategori', 'Target / Rule', 'Aksi'],
           rows: threats.slice(0, 100).map(t => [
             t.timestamp ? new Date(t.timestamp).toLocaleString('id-ID') : '-',
@@ -802,9 +814,14 @@ const WAFPage = {
           ]),
         },
         {
-          title: 'Daftar Aturan WAF & Geo-Shield',
+          title: '4. Daftar Aturan WAF & Geo-Shield',
           columns: ['Tipe', 'Nilai / Pola', 'Deskripsi', 'Aksi'],
           rows: rules.slice(0, 100).map(r => [r.type, r.value, r.description || '-', r.action]),
+        },
+        {
+          title: '5. Temuan Security Advisor & Hardening',
+          columns: ['Judul Temuan', 'Deskripsi / Dampak', 'Severity', 'Status'],
+          rows: advIssues.slice(0, 50).map(i => [i.title || i.name || '-', i.description || i.recommendation || '-', i.severity || 'medium', i.passed ? 'PASSED' : 'OPEN']),
         },
       ],
     };

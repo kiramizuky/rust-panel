@@ -184,16 +184,17 @@
             <select id="airProvider" class="lp-input">
               <option value="openai">OpenAI</option>
               <option value="gemini">Google Gemini</option>
+              <option value="groq">Groq Cloud (LPU Fast Inference)</option>
               <option value="openrouter">OpenRouter</option>
             </select>
           </div>
           <div class="lp-form-group mb-3">
             <label class="lp-label">API Key</label>
-            <input type="password" id="airApiKey" class="lp-input" placeholder="Enter your AI provider API key">
+            <input type="password" id="airApiKey" class="lp-input" placeholder="Enter your AI provider API key (e.g. sk-..., gsk_...)">
           </div>
           <div class="lp-form-group mb-3">
             <label class="lp-label">Model (optional)</label>
-            <input type="text" id="airModel" class="lp-input" placeholder="e.g. gpt-4o-mini, gemini-1.5-flash">
+            <input type="text" id="airModel" class="lp-input" placeholder="e.g. llama-3.3-70b-versatile, gpt-4o-mini, gemini-2.0-flash">
           </div>
           <div class="lp-form-group mb-3">
             <div class="form-check form-switch">

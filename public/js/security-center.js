@@ -1047,47 +1047,133 @@ const SecurityCenter = {
   },
 
   async _buildSecurityCenterReportConfig() {
-    const [alertsRes, casesRes, blockedRes] = await Promise.all([
+    const [
+      alertsRes,
+      casesRes,
+      blockedRes,
+      meshRes,
+      edrIncRes,
+      persistRes,
+      playbooksRes,
+      gwStatusRes,
+      canariesRes,
+    ] = await Promise.all([
       this._req('GET', '/api/xdr/alerts').catch(() => null),
       this._req('GET', '/api/soar/cases').catch(() => null),
-      this._req('GET', '/api/gateway/blocked').catch(() => null),
+      this._req('GET', '/api/gateway/blocklist').catch(() => null),
+      this._req('GET', '/api/fleet/mesh-bans').catch(() => null),
+      this._req('GET', '/api/edr/incidents').catch(() => null),
+      this._req('GET', '/api/hijack/persistence').catch(() => null),
+      this._req('GET', '/api/soar/playbooks').catch(() => null),
+      this._req('GET', '/api/gateway/status').catch(() => null),
+      this._req('GET', '/api/edr/canaries').catch(() => null),
     ]);
+
     const alerts = LP.asArray(alertsRes?.data, 'alerts');
     const cases = LP.asArray(casesRes?.data, 'cases');
-    const blocked = LP.asArray(blockedRes?.data, 'blockedIps', 'ips');
+    const blocked = LP.asArray(blockedRes?.data, 'entries', 'blockedIps', 'ips');
+    const meshBans = LP.asArray(meshRes?.data, 'bans', 'entries');
+    const edrIncidents = LP.asArray(edrIncRes?.data, 'incidents');
+    const persistItems = LP.asArray(persistRes?.data, 'items', 'findings', 'entries');
+    const playbooks = LP.asArray(playbooksRes?.data, 'playbooks');
+    const canaries = LP.asArray(canariesRes?.data, 'canaries');
+    const gw = gwStatusRes?.data || {};
+    const gwCfg = gw.config || {};
+
     const openAlerts = alerts.filter(a => a.status !== 'resolved' && a.status !== 'closed').length;
     const critAlerts = alerts.filter(a => String(a.severity).toLowerCase() === 'critical').length;
     const threatLevel = document.getElementById('scThreatBadge')?.textContent || 'NORMAL';
+    const activePlaybooks = playbooks.filter(p => p.enabled).length;
+
+    const preventionControls = [
+      ['Edge Gateway Under-Attack Shield (PoW)', gwCfg.underAttackMode ? 'ACTIVE' : 'STANDBY', `Difficulty ${gwCfg.powDifficulty ?? 3}`],
+      ['Auto-Ban HTTP 429 Flood', (gwCfg.autoBan429Threshold ?? 0) > 0 ? 'ACTIVE' : 'OFF', `Threshold ${gwCfg.autoBan429Threshold ?? 0}x / API Limit ${gwCfg.apiRateLimitPerMin ?? '-'}/m`],
+      ['Kernel nftables Hardware Blocklist', gw.nftables?.available ? 'ACTIVE' : 'INACTIVE', `${gw.nftables?.totalEntries ?? blocked.length} entries synced`],
+      ['Ransomware Canary Traps', canaries.length > 0 ? 'ACTIVE' : 'INACTIVE', `${canaries.length} direktori terjaga`],
+      ['SOAR Automated Playbooks', activePlaybooks > 0 ? 'ACTIVE' : 'OFF', `${activePlaybooks}/${playbooks.length} playbook aktif`],
+      ...playbooks.map(p => [
+        `Playbook: ${p.name || p.id}`,
+        p.enabled ? 'ACTIVE' : 'OFF',
+        `Trigger: ${p.triggerType || '-'} | Dijalankan: ${p.runCount ?? 0}x`,
+      ]),
+    ];
+
+    const allBlockedIps = [
+      ...blocked.map(b => [
+        b.cidr ? `${b.ip}/${b.cidr}` : (b.ip || '-'),
+        b.source || 'Edge Gateway',
+        b.reason || '-',
+        b.expiresAt || 'Permanen',
+      ]),
+      ...meshBans.map(m => [
+        m.target || m.ip || '-',
+        'Fleet Mesh Ban',
+        m.reason || '-',
+        m.expiresAt || 'Permanen',
+      ]),
+    ];
+
+    const threatFiles = [
+      ...edrIncidents.map(inc => [
+        inc.createdAt || '-',
+        inc.filePath || inc.path || inc.target || '-',
+        inc.kind || inc.type || 'EDR / Ransomware',
+        inc.detail || inc.reason || (inc.entropy ? `Entropy ${inc.entropy}` : '-'),
+        inc.status || (inc.resolved ? 'resolved' : 'open'),
+      ]),
+      ...persistItems.map(p => [
+        p.mtime || p.detectedAt || '-',
+        p.path || p.unit || p.name || '-',
+        `Persistence (${p.kind || p.type || 'host'})`,
+        p.detail || p.command || '-',
+        p.suspicious ? 'HIGH' : 'INFO',
+      ]),
+    ];
 
     return {
-      filename: 'laporan-insiden-xdr',
-      category: 'LAPORAN INSIDEN & KEAMANAN',
-      title: 'Laporan Insiden Keamanan XDR, SIEM & Edge Gateway',
-      subtitle: 'Korelasi Ancaman Host/Network, Kasus Insiden SOAR & Blokir IP Aktif',
-      classification: 'CONFIDENTIAL — INCIDENT RESPONSE',
+      filename: 'laporan-keamanan-xdr-lengkap',
+      category: 'LAPORAN KEAMANAN & INSIDEN',
+      title: 'Laporan Keamanan Terpadu XDR, EDR, Anti-DDoS & SOAR',
+      subtitle: 'Korelasi Ancaman, IP Diblokir, File Berbahaya, Kasus Insiden & Kontrol Pencegahan Otomatis',
+      classification: 'CONFIDENTIAL — SECURITY OPERATIONS',
       summary: [
         { label: 'Level Ancaman', value: threatLevel, tone: threatLevel === 'NORMAL' ? 'success' : 'danger' },
-        { label: 'Alert XDR Terbuka', value: openAlerts, tone: 'warning' },
-        { label: 'Alert Critical', value: critAlerts, tone: 'danger' },
-        { label: 'Kasus Insiden SOAR', value: cases.length, tone: 'info' },
-        { label: 'IP Diblokir Gateway', value: blocked.length, tone: 'danger' },
+        { label: 'Alert XDR Terbuka', value: `${openAlerts} (${critAlerts} Critical)`, tone: openAlerts > 0 ? 'warning' : 'success' },
+        { label: 'IP Diblokir Total', value: allBlockedIps.length, tone: 'danger' },
+        { label: 'File / Persistence Ancaman', value: threatFiles.length, tone: threatFiles.length > 0 ? 'danger' : 'success' },
+        { label: 'Pencegahan Otomatis Aktif', value: `${activePlaybooks} Playbook + ${canaries.length} Canary`, tone: 'info' },
       ],
       sections: [
         {
-          title: 'Daftar Alert Korelasi XDR (MITRE ATT&CK)',
-          columns: ['Waktu', 'Rule / MITRE', 'Judul Insiden', 'IP Sumber', 'Jumlah Event', 'Severity', 'Status'],
+          title: '1. Fungsi Pencegahan Otomatis yang Berjalan (Auto-Prevention & SOAR)',
+          columns: ['Mekanisme / Playbook', 'Status', 'Detail Konfigurasi / Eksekusi'],
+          rows: preventionControls,
+        },
+        {
+          title: '2. Daftar IP yang Diblokir (Edge Gateway & Fleet Mesh)',
+          columns: ['IP / CIDR', 'Sumber Blokir', 'Alasan Pemblokiran', 'Masa Berlaku'],
+          rows: allBlockedIps.slice(0, 150),
+        },
+        {
+          title: '3. File & Persistence yang Menjadi Ancaman (EDR / FIM / Ransomware)',
+          columns: ['Waktu Deteksi', 'Path File / Unit', 'Kategori Ancaman', 'Indikator / Detail', 'Status'],
+          rows: threatFiles.slice(0, 150),
+        },
+        {
+          title: '4. Alert Korelasi XDR & Saran Penanganan (MITRE ATT&CK)',
+          columns: ['Waktu', 'Rule / MITRE', 'Judul Insiden', 'IP Sumber', 'Saran Penanganan Utama', 'Severity', 'Status'],
           rows: alerts.slice(0, 100).map(a => [
             a.updatedAt || a.createdAt || '-',
             a.mitreTechnique || a.ruleId || '-',
             a.title || '-',
             a.srcIp || 'host',
-            a.eventCount ?? 1,
+            Array.isArray(a.remediation) && a.remediation.length > 0 ? a.remediation[0] : '-',
             a.severity || 'medium',
             a.status || 'open',
           ]),
         },
         {
-          title: 'Daftar Kasus Insiden (SOAR Case Management)',
+          title: '5. Daftar Kasus Insiden (SOAR Case Management)',
           columns: ['ID Kasus', 'Judul Insiden', 'Assignee', 'Dibuat', 'Severity', 'Status'],
           rows: cases.slice(0, 100).map(c => [
             c.id || '-',
@@ -1096,16 +1182,6 @@ const SecurityCenter = {
             c.createdAt || '-',
             c.severity || 'medium',
             c.status || 'open',
-          ]),
-        },
-        {
-          title: 'Daftar IP Diblokir Edge Gateway',
-          columns: ['IP / CIDR', 'Sumber Deteksi', 'Alasan Blokir', 'Kedaluwarsa'],
-          rows: blocked.slice(0, 100).map(b => [
-            b.cidr ? `${b.ip}/${b.cidr}` : (b.ip || '-'),
-            b.source || 'gateway',
-            b.reason || '-',
-            b.expiresAt || 'Permanen',
           ]),
         },
       ],

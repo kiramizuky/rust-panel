@@ -244,6 +244,7 @@ async fn main() -> anyhow::Result<()> {
         state.db.clone(),
         state.config.storage_dir.clone(),
         state.processes.clone(),
+        state.vault.clone(),
     );
 
     let app = Router::new()

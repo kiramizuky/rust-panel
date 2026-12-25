@@ -32,10 +32,12 @@ pub async fn load_user_ai_config(
         .to_lowercase();
     let model = cfg["model"]
         .as_str()
+        .filter(|s| !s.trim().is_empty())
         .unwrap_or(match provider.as_str() {
             "gemini" => "gemini-2.0-flash",
             "anthropic" => "claude-3-5-sonnet-latest",
             "ollama" => "llama3.1",
+            "groq" => "llama-3.3-70b-versatile",
             _ => "gpt-4o-mini",
         })
         .trim()
