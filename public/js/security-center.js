@@ -84,16 +84,47 @@ const SecurityCenter = {
       const res = await this._req('GET', '/api/xdr/alerts' + q);
       const alerts = LP.asArray(res?.data, 'alerts');
       if (!alerts.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">No correlated XDR alerts recorded.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-4">No correlated XDR alerts recorded.</td></tr>';
         return;
       }
-      tbody.innerHTML = alerts.map(a => {
+      tbody.innerHTML = alerts.map((a, idx) => {
         const sevClass = a.severity === 'critical' ? 'bg-danger' : a.severity === 'high' ? 'bg-warning text-dark' : 'bg-info text-dark';
         const btnResolve = LP.registerInlineHandler('click', () => SecurityCenter.setAlertStatus(a.id, 'resolved'));
         const btnInvest = LP.registerInlineHandler('click', () => SecurityCenter.setAlertStatus(a.id, 'investigating'));
+        const detailRowId = `scAlertDetail_${idx}`;
+        const chevId = `scAlertChev_${idx}`;
+        const btnToggle = LP.registerInlineHandler('click', () => SecurityCenter.toggleAlertDetail(detailRowId, chevId));
+
+        const evList = Array.isArray(a.evidence) ? a.evidence : (a.evidence ? [a.evidence] : []);
+        const hasEvidence = evList.length > 0;
+        const evidenceHtml = hasEvidence
+          ? evList.slice(0, 8).map(ev => {
+              const txt = typeof ev === 'string' ? ev : JSON.stringify(ev);
+              return `<div class="font-monospace small text-light py-1 px-2 rounded mb-1" style="background:rgba(0,0,0,0.35); border-left:2px solid #38bdf8; word-break:break-all;">${LP.escHtml(txt)}</div>`;
+            }).join('')
+          : '<div class="small text-muted fst-italic">Tidak ada payload evidence tambahan pada alert ini.</div>';
+
+        const remList = Array.isArray(a.remediation) && a.remediation.length > 0
+          ? a.remediation
+          : ['Periksa log sistem terkait dan blokir IP sumber di Edge Gateway bila terbukti berbahaya.'];
+        const remediationHtml = `<ol class="mb-0 ps-3 small text-light" style="line-height:1.6;">${remList.map(step => `<li>${LP.escHtml(step)}</li>`).join('')}</ol>`;
+
+        const canBlockIp = a.srcIp && a.srcIp !== 'host';
+        const btnBlockIp = canBlockIp
+          ? LP.registerInlineHandler('click', () => SecurityCenter.quickBlockAlertIp(a.srcIp, a.ruleId))
+          : '';
+
         return `<tr style="border-bottom:1px solid rgba(255,255,255,0.05); font-size:12.5px;">
+          <td class="text-center">
+            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" data-lp-on-click="${btnToggle}" title="Detail &amp; Saran Penanganan">
+              <i id="${chevId}" class="bi bi-chevron-right"></i>
+            </button>
+          </td>
           <td><span class="badge ${sevClass}">${LP.escHtml(a.severity)}</span><div class="small text-muted font-monospace mt-1">${LP.escHtml(a.ruleId)}</div></td>
-          <td><strong>${LP.escHtml(a.title)}</strong></td>
+          <td>
+            <div class="fw-bold" style="cursor:pointer;" data-lp-on-click="${btnToggle}">${LP.escHtml(a.title)}</div>
+            ${a.description ? `<div class="small text-muted">${LP.escHtml(a.description)}</div>` : ''}
+          </td>
           <td><span class="badge bg-dark border border-secondary">${LP.escHtml(a.mitreTechnique || '-')}</span><div class="small text-muted">${LP.escHtml(a.mitreTactic || '')}</div></td>
           <td class="font-monospace">${LP.escHtml(a.srcIp || 'host')}</td>
           <td>${a.eventCount ?? 0}</td>
@@ -105,10 +136,58 @@ const SecurityCenter = {
               ${a.status !== 'resolved' ? `<button class="btn btn-sm btn-outline-success py-0 px-2" data-lp-on-click="${btnResolve}">Resolve</button>` : ''}
             </div>
           </td>
+        </tr>
+        <tr id="${detailRowId}" class="d-none" style="background:rgba(15,23,42,0.65); border-bottom:1px solid rgba(255,255,255,0.08);">
+          <td colspan="8" class="p-3">
+            <div class="row g-3">
+              <div class="col-12 col-lg-6">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <span class="small fw-bold text-info text-uppercase"><i class="bi bi-terminal me-1"></i>Detail &amp; Evidence</span>
+                  <span class="small text-muted">Level ${LP.escHtml(a.level ?? '-')} &bull; Update: ${LP.escHtml(a.updatedAt ? new Date(a.updatedAt).toLocaleString('id-ID') : '-')}</span>
+                </div>
+                ${evidenceHtml}
+              </div>
+              <div class="col-12 col-lg-6">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <span class="small fw-bold text-warning text-uppercase"><i class="bi bi-lightbulb me-1"></i>Saran Penanganan</span>
+                  ${canBlockIp ? `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" data-lp-on-click="${btnBlockIp}"><i class="bi bi-shield-x me-1"></i>Blokir IP ${LP.escHtml(a.srcIp)}</button>` : ''}
+                </div>
+                <div class="p-2 rounded" style="background:rgba(245,158,11,0.08); border:1px solid rgba(245,158,11,0.25);">
+                  ${remediationHtml}
+                </div>
+              </div>
+            </div>
+          </td>
         </tr>`;
       }).join('');
     } catch (err) {
-      tbody.innerHTML = `<tr><td colspan="7" class="text-danger text-center py-3">${LP.escHtml(err.message || err)}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" class="text-danger text-center py-3">${LP.escHtml(err.message || err)}</td></tr>`;
+    }
+  },
+
+  toggleAlertDetail(detailRowId, chevId) {
+    const row = document.getElementById(detailRowId);
+    const chev = document.getElementById(chevId);
+    if (!row) return;
+    const willShow = row.classList.contains('d-none');
+    row.classList.toggle('d-none');
+    if (chev) {
+      chev.classList.toggle('bi-chevron-right', !willShow);
+      chev.classList.toggle('bi-chevron-down', willShow);
+    }
+  },
+
+  async quickBlockAlertIp(ip, ruleId) {
+    if (!(await LP.confirm(`Blokir IP ${ip} di Edge Gateway?`, 'Blokir IP Penyerang'))) return;
+    try {
+      await this._req('POST', '/api/gateway/block', {
+        ip,
+        reason: `Blocked from XDR Alert ${ruleId || ''}`.trim(),
+      });
+      LP.success(`IP ${ip} berhasil diblokir.`);
+      await Promise.all([this.loadOverview(), this.loadGatewayBlocked?.()]);
+    } catch (err) {
+      LP.error('Gagal memblokir IP: ' + (err.message || err));
     }
   },
 

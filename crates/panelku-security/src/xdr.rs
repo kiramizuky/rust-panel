@@ -1008,10 +1008,13 @@ pub async fn list_alerts(
         .map(
             |(id, rule_id, title, severity, level, tactic, tech, src_ip, count, st, ev_json, ar, created_at, updated_at)| {
                 let evidence: Value = serde_json::from_str(&ev_json).unwrap_or_else(|_| json!([]));
+                let (description, remediation) =
+                    remediation_for_alert(&rule_id, src_ip.as_deref());
                 json!({
                     "id": id,
                     "ruleId": rule_id,
                     "title": title,
+                    "description": description,
                     "severity": severity,
                     "level": level,
                     "mitreTactic": tactic,
@@ -1020,6 +1023,7 @@ pub async fn list_alerts(
                     "eventCount": count,
                     "status": st,
                     "evidence": evidence,
+                    "remediation": remediation,
                     "activeResponse": ar,
                     "createdAt": created_at,
                     "updatedAt": updated_at,
@@ -1029,6 +1033,64 @@ pub async fn list_alerts(
         .collect();
 
     Ok(ok(json!({ "alerts": alerts }), "XDR alerts retrieved"))
+}
+
+fn remediation_for_alert(rule_id: &str, src_ip: Option<&str>) -> (&'static str, Vec<String>) {
+    let desc = CORRELATION_RULES
+        .iter()
+        .find(|r| r.id == rule_id)
+        .map(|r| r.description)
+        .unwrap_or("Korelasi anomali keamanan terdeteksi oleh mesin XDR.");
+    let ip_label = src_ip.filter(|s| !s.is_empty() && *s != "host").unwrap_or("IP sumber");
+
+    let steps = match rule_id {
+        "XDR-1001" => vec![
+            format!("Pastikan {ip_label} sudah terblokir di Edge Gateway / Firewall (UFW/nftables)."),
+            "Nonaktifkan login SSH berbasis password (PasswordAuthentication no) dan wajibkan SSH Key.".into(),
+            "Pertimbangkan mengganti port SSH default atau membatasi akses SSH hanya via Tailscale/VPN.".into(),
+        ],
+        "XDR-1002" => vec![
+            format!("SEGERA isolasi sesi aktif dari {ip_label} dan periksa perintah `who` / `last -a`."),
+            "Putar/reset password dan cabut SSH authorized_keys untuk akun yang berhasil login.".into(),
+            "Aktifkan 2FA / MFA dan periksa apakah ada file atau cron baru yang dibuat setelah waktu login.".into(),
+        ],
+        "XDR-1003" => vec![
+            format!("Blokir {ip_label} pada WAF / Edge Gateway atau aktifkan Under-Attack Shield sementara."),
+            "Periksa log akses web server untuk memastikan probe SQLi/XSS/LFI tidak menghasilkan HTTP 200.".into(),
+            "Pastikan aturan WAF Core Rule Set (CRS) dan CrowdSec aktif untuk domain terkait.".into(),
+        ],
+        "XDR-1004" => vec![
+            "SEGERA periksa proses mencurigakan (`ps auxf`, `ss -tulpn`) dan hentikan proses reverse shell / payload.".into(),
+            "Aktifkan Panic Lockdown sementara jika serangan masih berlangsung untuk memutus koneksi keluar.".into(),
+            "Audit direktori `/tmp`, `/dev/shm`, dan webroot untuk mencari webshell atau skrip dropper.".into(),
+        ],
+        "XDR-1005" => vec![
+            "Periksa perubahan terbaru pada `/etc/passwd`, `/etc/shadow`, `/etc/sudoers`, dan `~/.ssh/authorized_keys`.".into(),
+            "Verifikasi tidak ada user baru atau SSH key tidak dikenal yang ditambahkan oleh penyerang.".into(),
+            "Pulihkan file identitas dari backup bersih jika ditemukan modifikasi tidak sah.".into(),
+        ],
+        "XDR-1006" => vec![
+            "Periksa daftar crontab (`crontab -l`, `/etc/cron*`) dan systemd unit (`systemctl list-unit-files`).".into(),
+            "Hapus atau nonaktifkan job/unit mencurigakan yang tidak dibuat oleh administrator.".into(),
+            "Jalankan pemindaian kerentanan penuh untuk menemukan celah masuk awal penyerang.".into(),
+        ],
+        "XDR-1007" => vec![
+            "Identifikasi user lokal yang gagal melakukan eskalasi `sudo` berulang kali pada evidence log.".into(),
+            "Jika akun tersebut tidak seharusnya memiliki akses sudo, cabut hak istimewa atau kunci akun sementara.".into(),
+            "Periksa integritas sesi terminal aktif untuk memastikan tidak ada penyalahgunaan akun.".into(),
+        ],
+        "XDR-1008" => vec![
+            "Bandingkan checksum file yang berubah pada tab File Integrity (FIM) terhadap baseline resmi.".into(),
+            "Jika perubahan bukan bagian dari update/deploy resmi, pulihkan file dari snapshot backup.".into(),
+            "Jika perubahan sah (misal setelah update paket), perbarui baseline FIM setelah verifikasi.".into(),
+        ],
+        _ => vec![
+            format!("Periksa bukti (evidence) terkait {ip_label} dan korelasikan dengan log audit sistem."),
+            "Blokir sumber ancaman di Edge Gateway jika terbukti berbahaya dan ubah status alert ke Investigating/Resolved.".into(),
+        ],
+    };
+
+    (desc, steps)
 }
 
 #[derive(Deserialize)]
