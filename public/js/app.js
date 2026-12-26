@@ -817,11 +817,91 @@ const LP = {
     return 'success';
   },
 
+  sanitizeHtml(html) {
+    if (html == null) return '';
+    let raw = String(html);
+    if (!/<(br|div|p|ul|ol|li|table)\b/i.test(raw)) {
+      raw = raw.replace(/\n/g, '<br>');
+    }
+
+    const ALLOWED_TAGS = new Set([
+      'strong', 'b', 'em', 'i', 'u', 'small', 'code', 'pre', 'br', 'hr',
+      'p', 'div', 'span', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+    ]);
+    const DROP_TAGS = new Set([
+      'script', 'style', 'iframe', 'object', 'embed', 'svg', 'math',
+      'template', 'link', 'meta', 'base', 'form', 'input', 'textarea', 'select', 'button',
+    ]);
+    const ALLOWED_STYLE_PROPS = new Set([
+      'text-align', 'font-size', 'font-weight', 'font-family', 'line-height',
+      'color', 'background', 'background-color', 'border', 'border-radius',
+      'padding', 'margin', 'margin-top', 'margin-bottom', 'margin-left', 'margin-right',
+      'display', 'gap', 'opacity', 'max-height', 'overflow', 'overflow-y',
+      'white-space', 'word-break',
+    ]);
+    const UNSAFE_STYLE_VALUE_RE = /url\s*\(|expression\s*\(|javascript:|vbscript:|@import|\\|behavior\s*:/i;
+
+    const doc = new DOMParser().parseFromString(raw, 'text/html');
+    const out = document.createElement('div');
+
+    const sanitizeNode = (node, target) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        target.appendChild(document.createTextNode(node.nodeValue || ''));
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+
+      const tag = node.tagName.toLowerCase();
+      if (DROP_TAGS.has(tag)) return;
+
+      if (!ALLOWED_TAGS.has(tag)) {
+        for (const child of node.childNodes) {
+          sanitizeNode(child, target);
+        }
+        return;
+      }
+
+      const el = document.createElement(tag);
+      const cls = node.getAttribute('class');
+      if (cls) {
+        const cleanCls = cls.replace(/[^a-zA-Z0-9_\-\s]/g, '').trim();
+        if (cleanCls) el.setAttribute('class', cleanCls);
+      }
+
+      const style = node.getAttribute('style');
+      if (style) {
+        const safeDecls = [];
+        for (const decl of style.split(';')) {
+          const colonIdx = decl.indexOf(':');
+          if (colonIdx === -1) continue;
+          const prop = decl.slice(0, colonIdx).trim().toLowerCase();
+          const val = decl.slice(colonIdx + 1).trim();
+          if (!ALLOWED_STYLE_PROPS.has(prop) || !val) continue;
+          if (UNSAFE_STYLE_VALUE_RE.test(val)) continue;
+          safeDecls.push(`${prop}: ${val}`);
+        }
+        if (safeDecls.length > 0) {
+          el.setAttribute('style', safeDecls.join('; '));
+        }
+      }
+
+      for (const child of node.childNodes) {
+        sanitizeNode(child, el);
+      }
+      target.appendChild(el);
+    };
+
+    for (const child of doc.body.childNodes) {
+      sanitizeNode(child, out);
+    }
+    return out.innerHTML;
+  },
+
   confirm(message, title = 'Confirm') {
     return new Promise(resolve => {
       const id = 'lp_confirm_' + Date.now();
       const safeTitle = this.escHtml(title);
-      const safeMessage = this.escHtml(String(message ?? '')).replace(/\n/g, '<br>');
+      const safeMessage = this.sanitizeHtml(message);
       const modal = document.createElement('div');
       modal.innerHTML = `
         <div class="modal fade" id="${id}" tabindex="-1">
@@ -866,7 +946,7 @@ const LP = {
         inputVal = defaultValueOrType || '';
       }
 
-      const safeMessage = this.escHtml(String(message ?? '')).replace(/\n/g, '<br>');
+      const safeMessage = this.sanitizeHtml(message);
       const safeType = this.escHtml(type);
       const modal = document.createElement('div');
       modal.innerHTML = `
@@ -915,7 +995,7 @@ const LP = {
     return new Promise(resolve => {
       const id = 'lp_alert_' + Date.now();
       const safeTitle = this.escHtml(title);
-      const safeMessage = this.escHtml(String(message ?? '')).replace(/\n/g, '<br>');
+      const safeMessage = this.sanitizeHtml(message);
       const modal = document.createElement('div');
       modal.innerHTML = `
         <div class="modal fade" id="${id}" tabindex="-1">
