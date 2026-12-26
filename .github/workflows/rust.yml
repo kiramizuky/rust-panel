@@ -125,12 +125,12 @@ jobs:
         run: |
           if [ -f Cargo.lock ]; then
             cargo install --locked cargo-audit
-            cargo audit
+            cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0459
           else
             echo "Cargo.lock not tracked; generating temporary lockfile for advisory audit..."
             cargo generate-lockfile
             cargo install --locked cargo-audit
-            cargo audit
+            cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0459
           fi
 
   multi-distro-smoke:

@@ -222,7 +222,7 @@ pub async fn verify_audit_chain(db: &SqlitePool) -> Result<Value, sqlx::Error> {
             break;
         }
 
-        let log_row: Option<(
+        type AuditLogRow = (
             Option<String>,
             Option<String>,
             String,
@@ -230,7 +230,8 @@ pub async fn verify_audit_chain(db: &SqlitePool) -> Result<Value, sqlx::Error> {
             Option<String>,
             String,
             Option<String>,
-        )> = sqlx::query_as(
+        );
+        let log_row: Option<AuditLogRow> = sqlx::query_as(
             "SELECT user_id, username, action, resource, resource_id, status, details FROM audit_logs WHERE id = ?1",
         )
         .bind(&audit_id)

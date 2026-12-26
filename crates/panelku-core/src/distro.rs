@@ -284,10 +284,8 @@ pub async fn resolve_service_name(logical: &str) -> String {
     let candidates = candidate_units(logical);
     let systemd = has_systemd().await;
     for &c in &candidates {
-        if systemd {
-            if run_safe_command("systemctl", &["cat", c], 1500).await.ok {
-                return c.to_string();
-            }
+        if systemd && run_safe_command("systemctl", &["cat", c], 1500).await.ok {
+            return c.to_string();
         }
         if Path::new(&format!("/etc/init.d/{c}")).exists() {
             return c.to_string();
