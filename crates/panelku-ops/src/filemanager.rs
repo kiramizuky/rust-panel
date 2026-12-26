@@ -119,15 +119,24 @@ pub fn resolve_safe_path(root: &std::path::Path, req_path: &str) -> Result<PathB
             }
         }
     } else {
-        // Path does not exist yet: verify nearest existing ancestor stays inside root.
+        // Path does not exist yet: verify nearest existing ancestor within root stays inside root.
         for anc in joined.ancestors() {
-            if anc.exists() {
-                if let Ok(canon_anc) = std::fs::canonicalize(anc) {
-                    if !canon_anc.starts_with(&canon_root) {
+            if !anc.starts_with(root) {
+                break;
+            }
+            if let Ok(smeta) = anc.symlink_metadata() {
+                match std::fs::canonicalize(anc) {
+                    Ok(canon_anc) if !canon_anc.starts_with(&canon_root) => {
                         return Err(AppError::Forbidden(
                             "Symlink escape outside allowed root is not allowed".into(),
                         ));
                     }
+                    Err(_) if smeta.file_type().is_symlink() => {
+                        return Err(AppError::Forbidden(
+                            "Broken symlink outside allowed root is not allowed".into(),
+                        ));
+                    }
+                    _ => {}
                 }
                 break;
             }
