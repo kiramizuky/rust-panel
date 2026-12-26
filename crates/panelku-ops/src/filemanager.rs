@@ -1401,7 +1401,7 @@ pub async fn disk_usage(
     if total_bytes == 0 {
         total_bytes = children.iter().map(|c| c.3).sum();
     }
-    children.sort_by(|a, b| b.3.cmp(&a.3));
+    children.sort_by_key(|a| std::cmp::Reverse(a.3));
     children.truncate(100);
 
     let denom = total_bytes.max(1) as f64;

@@ -72,20 +72,11 @@ struct PluginRuntimeState {
     pub ssl_enabled: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PluginsPolicy {
     pub interval_hours: u32,
     pub last_checked_at: Option<String>,
-}
-
-impl Default for PluginsPolicy {
-    fn default() -> Self {
-        Self {
-            interval_hours: 0,
-            last_checked_at: None,
-        }
-    }
 }
 
 struct PluginMeta {

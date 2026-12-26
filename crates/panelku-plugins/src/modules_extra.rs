@@ -190,7 +190,7 @@ pub async fn mail_dns_helper(
             "records": [
                 { "type": "MX", "name": domain, "value": format!("10 mail.{domain}."), "ttl": 3600 },
                 { "type": "A", "name": format!("mail.{domain}"), "value": hostname, "ttl": 3600 },
-                { "type": "TXT", "name": domain, "value": format!("v=spf1 a mx ip4:auto ~all"), "ttl": 3600 },
+                { "type": "TXT", "name": domain, "value": "v=spf1 a mx ip4:auto ~all", "ttl": 3600 },
                 { "type": "TXT", "name": format!("_dmarc.{domain}"), "value": format!("v=DMARC1; p=quarantine; rua=mailto:postmaster@{domain}"), "ttl": 3600 },
                 { "type": "TXT", "name": format!("default._domainkey.{domain}"), "value": dkim_txt.trim(), "ttl": 3600 }
             ]
