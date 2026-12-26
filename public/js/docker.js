@@ -1801,10 +1801,114 @@ services:
     }
   }
 
+  async function loadNetVolTab() {
+    await Promise.allSettled([loadNetworksTable(), loadVolumesTable()]);
+  }
+
+  async function loadNetworksTable() {
+    const tbody = document.getElementById('dkNetworksTableBody');
+    if (!tbody) return;
+    try {
+      const res = await LP.get('/docker/networks');
+      const nets = LP.asArray(res?.data, 'networks');
+      availableNetworks = nets;
+      populateNetworkSelect('cNetwork');
+      populateNetworkSelect('appNetwork');
+      if (!nets.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3">No networks found</td></tr>';
+        return;
+      }
+      tbody.innerHTML = nets.map(n => {
+        const isDef = ['bridge', 'host', 'none'].includes(n.name);
+        const hDel = LP.registerInlineHandler('click', () => DockerPage.deleteDockerNetwork(n.name));
+        return `<tr>
+          <td class="font-mono" style="font-weight:600;">${LP.escHtml(n.name)}</td>
+          <td class="font-mono small">${LP.escHtml(n.driver || 'bridge')}</td>
+          <td class="small text-muted">${LP.escHtml(n.scope || 'local')}</td>
+          <td style="text-align:right">${isDef ? '<span class="lp-badge lp-badge-ghost" style="font-size:9px;">Default</span>' : `<button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-on-click="${hDel}" title="Delete"><i class="bi bi-trash"></i></button>`}</td>
+        </tr>`;
+      }).join('');
+    } catch {
+      tbody.innerHTML = '<tr><td colspan="4" class="text-center text-danger py-3">Failed to load networks</td></tr>';
+    }
+  }
+
+  async function createDockerNetwork() {
+    const name = document.getElementById('dkNewNetName')?.value?.trim() || '';
+    const driver = document.getElementById('dkNewNetDriver')?.value || 'bridge';
+    const subnet = document.getElementById('dkNewNetSubnet')?.value?.trim() || '';
+    if (!name) { LP.toast('Network name is required', 'warning'); return; }
+    const res = await LP.post('/docker/networks', { name, driver, subnet: subnet || undefined });
+    if (res?.success) {
+      LP.toast(`Network "${name}" created`, 'success');
+      document.getElementById('dkNewNetName').value = '';
+      document.getElementById('dkNewNetSubnet').value = '';
+      loadNetworksTable();
+    } else {
+      LP.toast(res?.message || 'Failed to create network', 'error');
+    }
+  }
+
+  async function deleteDockerNetwork(name) {
+    if (!(await LP.confirm(`Delete Docker network <strong>${LP.escHtml(name)}</strong>?`, 'Delete Network'))) return;
+    const res = await LP.del(`/docker/networks/${encodeURIComponent(name)}`);
+    if (res?.success) { LP.toast('Network removed', 'success'); loadNetworksTable(); }
+    else LP.toast(res?.message || 'Failed to remove network', 'error');
+  }
+
+  async function loadVolumesTable() {
+    const tbody = document.getElementById('dkVolumesTableBody');
+    if (!tbody) return;
+    try {
+      const res = await LP.get('/docker/volumes');
+      const vols = LP.asArray(res?.data, 'volumes');
+      if (!vols.length) {
+        tbody.innerHTML = '<tr><td colspan="3" class="text-center text-muted py-3">No volumes found</td></tr>';
+        return;
+      }
+      tbody.innerHTML = vols.map(v => {
+        const hDel = LP.registerInlineHandler('click', () => DockerPage.deleteDockerVolume(v.name));
+        return `<tr>
+          <td class="font-mono" style="font-weight:600;" title="${LP.escHtml(v.mountpoint || '')}">${LP.escHtml(v.name)}</td>
+          <td class="font-mono small">${LP.escHtml(v.driver || 'local')}</td>
+          <td style="text-align:right"><button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-on-click="${hDel}" title="Delete"><i class="bi bi-trash"></i></button></td>
+        </tr>`;
+      }).join('');
+    } catch {
+      tbody.innerHTML = '<tr><td colspan="3" class="text-center text-danger py-3">Failed to load volumes</td></tr>';
+    }
+  }
+
+  async function createDockerVolume() {
+    const name = document.getElementById('dkNewVolName')?.value?.trim() || '';
+    const driver = document.getElementById('dkNewVolDriver')?.value?.trim() || 'local';
+    if (!name) { LP.toast('Volume name is required', 'warning'); return; }
+    const res = await LP.post('/docker/volumes', { name, driver });
+    if (res?.success) {
+      LP.toast(`Volume "${name}" created`, 'success');
+      document.getElementById('dkNewVolName').value = '';
+      loadVolumesTable();
+    } else {
+      LP.toast(res?.message || 'Failed to create volume', 'error');
+    }
+  }
+
+  async function deleteDockerVolume(name) {
+    if (!(await LP.confirm(`Delete Docker volume <strong>${LP.escHtml(name)}</strong>?<br><small class="text-danger">Data inside this volume will be permanently lost.</small>`, 'Delete Volume'))) return;
+    const res = await LP.del(`/docker/volumes/${encodeURIComponent(name)}`);
+    if (res?.success) { LP.toast('Volume removed', 'success'); loadVolumesTable(); }
+    else LP.toast(res?.message || 'Failed to remove volume', 'error');
+  }
+
   return {
     loadData,
     loadNetworks,
     updateNetworkHint,
+    loadNetVolTab,
+    createDockerNetwork,
+    deleteDockerNetwork,
+    createDockerVolume,
+    deleteDockerVolume,
     action,
     deleteImage,
     pruneImages,

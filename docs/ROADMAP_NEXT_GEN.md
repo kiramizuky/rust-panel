@@ -11,9 +11,9 @@ Dokumen ini merangkum pencapaian terkini dan rencana pengembangan lanjutan **Pan
 | **Fase 1** | `v4.5` | UX Operasional: Command Palette Pro (`Ctrl+K`), Dashboard Pro Widgets, & Polish Dark/Light/Mobile | **Selesai** |
 | **Fase 2** | `v4.6` | GitOps & Zero-Downtime Deployment UI (Webhook HMAC, Live Build Log, Rollback, Encrypted `.env`) | **Selesai** |
 | **Fase 2.5** | `v4.7` | Smart AIOps (Groq & Multi-AI Fallback, Telegram Approval), Docker Network Assignment (`bridge`/`host`/`none`/custom), Plugins Pro UI, Cache-Busting & Optimasi Resource (`sysinfo`/poller) | **Selesai** |
-| **Fase 3** | `v5.0` | SOC & Blue Team Live Experience (Session Replay, Visual Sigma/SOAR Builder, Incident Timeline) | Direncanakan |
-| **Fase 4** | `v5.2` | `panelku-cli` Pro, Multi-Arch ARM64 Release Pipeline, & Full Axum Integration Test Suite | Direncanakan |
-| **Fase 5** | `v6.0` | Multi-Tenant Resource-Scoped RBAC, Optional HA PostgreSQL, & Scheduled Compliance Reports | Direncanakan |
+| **Fase 3** | `v5.0` | SOC & Blue Team Live Experience (Session Replay, Visual Sigma/SOAR Builder, Incident Timeline) | **Selesai** |
+| **Fase 4** | `v5.2` | `panelku-cli` Pro, Multi-Arch ARM64 Release Pipeline, & Full Axum Integration Test Suite | **Selesai** |
+| **Fase 5** | `v6.0` | Multi-Tenant Resource-Scoped RBAC, Docker Network/Volume Manager, & Scheduled Compliance Reports | **Selesai** |
 
 ---
 

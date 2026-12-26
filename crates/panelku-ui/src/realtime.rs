@@ -1,6 +1,7 @@
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
@@ -16,6 +17,105 @@ use panelku_auth::rbac::authenticate_jwt_user;
 use panelku_auth::AuthUser;
 use panelku_core::ProcessRunner;
 
+struct PtyRecorder {
+    started_at: Instant,
+    cast_file: Mutex<Option<std::fs::File>>,
+    event_count: Mutex<i64>,
+    cmd_buf: Mutex<String>,
+    commands: Mutex<Vec<Value>>,
+    suppress_next_line: Mutex<bool>,
+}
+
+impl PtyRecorder {
+    fn open(cast_path: &std::path::Path, cols: u16, rows: u16, username: &str) -> Self {
+        let mut file_opt = None;
+        if let Some(parent) = cast_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(mut f) = std::fs::File::create(cast_path) {
+            let header = json!({
+                "version": 2,
+                "width": cols,
+                "height": rows,
+                "timestamp": chrono::Utc::now().timestamp(),
+                "title": format!("PanelKu PTY - {username}"),
+            });
+            let _ = writeln!(f, "{header}");
+            let _ = f.flush();
+            file_opt = Some(f);
+        }
+        Self {
+            started_at: Instant::now(),
+            cast_file: Mutex::new(file_opt),
+            event_count: Mutex::new(0),
+            cmd_buf: Mutex::new(String::new()),
+            commands: Mutex::new(Vec::new()),
+            suppress_next_line: Mutex::new(false),
+        }
+    }
+
+    fn record_output(&self, text: &str) {
+        let low = text.to_ascii_lowercase();
+        if low.contains("password:") || low.contains("passphrase") {
+            if let Ok(mut s) = self.suppress_next_line.lock() {
+                *s = true;
+            }
+        }
+        let elapsed = self.started_at.elapsed().as_secs_f64();
+        let line = json!([elapsed, "o", text]);
+        if let Ok(mut guard) = self.cast_file.lock() {
+            if let Some(ref mut f) = *guard {
+                let _ = writeln!(f, "{line}");
+                let _ = f.flush();
+            }
+        }
+        if let Ok(mut cnt) = self.event_count.lock() {
+            *cnt += 1;
+        }
+    }
+
+    fn record_input(&self, data: &str) {
+        let elapsed = self.started_at.elapsed().as_secs_f64();
+        let Ok(mut buf) = self.cmd_buf.lock() else {
+            return;
+        };
+        for ch in data.chars() {
+            if ch == '\r' || ch == '\n' {
+                let cmd = buf.trim().to_string();
+                buf.clear();
+                let mut suppress = self.suppress_next_line.lock().unwrap_or_else(|e| e.into_inner());
+                if *suppress {
+                    *suppress = false;
+                    continue;
+                }
+                if !cmd.is_empty() {
+                    if let Ok(mut cmds) = self.commands.lock() {
+                        if cmds.len() < 200 {
+                            let clipped: String = cmd.chars().take(180).collect();
+                            cmds.push(json!({ "t": (elapsed * 100.0).round() / 100.0, "cmd": clipped }));
+                        }
+                    }
+                }
+            } else if ch == '\u{0008}' || ch == '\u{007f}' {
+                buf.pop();
+            } else if !ch.is_control() && buf.len() < 256 {
+                buf.push(ch);
+            }
+        }
+    }
+
+    fn finish_metadata(&self) -> (i64, i64, String) {
+        let dur_ms = self.started_at.elapsed().as_millis() as i64;
+        let evs = self.event_count.lock().map(|g| *g).unwrap_or(0);
+        let cmds = self
+            .commands
+            .lock()
+            .map(|g| serde_json::to_string(&*g).unwrap_or_else(|_| "[]".into()))
+            .unwrap_or_else(|_| "[]".into());
+        (dur_ms, evs, cmds)
+    }
+}
+
 struct PtySessionHandle {
     owner_user_id: String,
     master: Mutex<Box<dyn MasterPty + Send>>,
@@ -24,6 +124,7 @@ struct PtySessionHandle {
     output_buffer: Mutex<Vec<u8>>,
     total_offset: Mutex<usize>,
     exited: Mutex<Option<u32>>,
+    recorder: Arc<PtyRecorder>,
 }
 
 const MAX_TERMINAL_SCROLLBACK_BYTES: usize = 128 * 1024;
@@ -165,6 +266,7 @@ pub fn init_socketio(
     processes: ProcessRunner,
     db: sqlx::SqlitePool,
     app_secret: String,
+    storage_dir: PathBuf,
 ) -> SocketIoLayer {
     let (layer, io) = SocketIo::builder()
         .ping_interval(Duration::from_secs(10))
@@ -237,10 +339,12 @@ pub fn init_socketio(
 
     let secret_term = app_secret.clone();
     let db_term = db.clone();
+    let storage_term = storage_dir;
     let sessions_ns = Arc::clone(&pty_sessions);
     io.ns("/terminal", move |socket: SocketRef, Data(auth): Data<Option<Value>>| {
         let secret = secret_term.clone();
         let db = db_term.clone();
+        let storage_for_ns = storage_term.clone();
         let sessions = Arc::clone(&sessions_ns);
         async move {
             let Some(auth_user) = authenticate_socket(&socket, auth.as_ref(), &db, &secret).await else {
@@ -253,6 +357,7 @@ pub fn init_socketio(
                 return;
             }
             let owner_id = auth_user.id.clone();
+            let owner_username = auth_user.username.clone();
 
             socket.on("terminal:ping", |socket: SocketRef| async move {
                 let _ = socket.emit("terminal:pong", &json!({}));
@@ -260,9 +365,15 @@ pub fn init_socketio(
 
             let sessions_create = Arc::clone(&sessions);
             let owner_create = owner_id.clone();
+            let username_create = owner_username.clone();
+            let db_create = db.clone();
+            let storage_create = storage_for_ns.clone();
             socket.on("terminal:create", move |socket: SocketRef, Data(payload): Data<Option<Value>>| {
                 let sessions = Arc::clone(&sessions_create);
                 let owner_user_id = owner_create.clone();
+                let username = username_create.clone();
+                let db_rec = db_create.clone();
+                let storage_dir = storage_create.clone();
                 async move {
                     let cols = payload
                         .as_ref()
@@ -371,6 +482,24 @@ pub fn init_socketio(
                         .and_then(|v| v.as_str())
                         .map(str::to_string);
                     let session_id = Uuid::new_v4().to_string();
+                    let cast_path = storage_dir.join("recordings").join(format!("{session_id}.cast"));
+                    let recorder = Arc::new(PtyRecorder::open(&cast_path, cols, rows, &username));
+                    let started_at_iso = chrono::Utc::now().to_rfc3339();
+                    let cast_path_str = cast_path.to_string_lossy().into_owned();
+                    let _ = sqlx::query(
+                        "INSERT INTO bastion_sessions (id, user_id, username, session_type, cols, rows, cast_path, command_index, duration_ms, event_count, started_at)
+                         VALUES (?1, ?2, ?3, 'web-pty', ?4, ?5, ?6, '[]', 0, 0, ?7)",
+                    )
+                    .bind(&session_id)
+                    .bind(&owner_user_id)
+                    .bind(&username)
+                    .bind(cols as i64)
+                    .bind(rows as i64)
+                    .bind(&cast_path_str)
+                    .bind(&started_at_iso)
+                    .execute(&db_rec)
+                    .await;
+
                     let handle = Arc::new(PtySessionHandle {
                         owner_user_id,
                         master: Mutex::new(pair.master),
@@ -379,6 +508,7 @@ pub fn init_socketio(
                         output_buffer: Mutex::new(Vec::with_capacity(8192)),
                         total_offset: Mutex::new(0),
                         exited: Mutex::new(None),
+                        recorder: Arc::clone(&recorder),
                     });
                     sessions.insert(session_id.clone(), Arc::clone(&handle));
 
@@ -403,6 +533,7 @@ pub fn init_socketio(
                     let sid_out = session_id.clone();
                     let sessions_exit = Arc::clone(&sessions);
                     let handle_out = Arc::clone(&handle);
+                    let db_exit = db_rec.clone();
                     tokio::spawn(async move {
                         while let Some(bytes) = rx.recv().await {
                             let new_offset = {
@@ -417,13 +548,15 @@ pub fn init_socketio(
                                 *off_guard
                             };
 
+                            let text = String::from_utf8_lossy(&bytes).into_owned();
+                            handle_out.recorder.record_output(&text);
+
                             let target_sock = handle_out
                                 .active_socket
                                 .lock()
                                 .ok()
                                 .and_then(|g| g.clone());
                             if let Some(sock) = target_sock {
-                                let text = String::from_utf8_lossy(&bytes).into_owned();
                                 if sock
                                     .emit(
                                         "terminal:data",
@@ -441,6 +574,18 @@ pub fn init_socketio(
                             }
                         }
                         let exit_code = exit_rx.await.unwrap_or(0);
+                        let (dur_ms, evs, cmds_json) = handle_out.recorder.finish_metadata();
+                        let ended_at = chrono::Utc::now().to_rfc3339();
+                        let _ = sqlx::query(
+                            "UPDATE bastion_sessions SET duration_ms = ?1, event_count = ?2, command_index = ?3, ended_at = ?4 WHERE id = ?5",
+                        )
+                        .bind(dur_ms)
+                        .bind(evs)
+                        .bind(&cmds_json)
+                        .bind(&ended_at)
+                        .bind(&sid_out)
+                        .execute(&db_exit)
+                        .await;
                         if let Ok(mut ex) = handle_out.exited.lock() {
                             *ex = Some(exit_code);
                         }
@@ -539,6 +684,7 @@ pub fn init_socketio(
                     let data = payload.get("data").and_then(|v| v.as_str()).unwrap_or("");
                     if let Some(handle) = sessions.get(sid) {
                         if handle.owner_user_id == owner_id {
+                            handle.recorder.record_input(data);
                             if let Ok(mut w) = handle.writer.lock() {
                                 let _ = w.write_all(data.as_bytes());
                                 let _ = w.flush();

@@ -1031,6 +1031,57 @@ pub fn start_background_jobs(
             }
         }
     });
+
+    // 10. Scheduled Executive & Compliance Report Dispatcher (checked every 6 hours)
+    let db_rep = db.clone();
+    let vault_rep = vault.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(6 * 3600));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            let raw: Option<(Option<String>,)> =
+                sqlx::query_as("SELECT value FROM settings WHERE key = 'soc_report_schedule'")
+                    .fetch_optional(&db_rep)
+                    .await
+                    .ok()
+                    .flatten();
+            let Some(mut cfg) = raw
+                .and_then(|(v,)| v)
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            else {
+                continue;
+            };
+            if cfg["enabled"].as_bool() != Some(true) {
+                continue;
+            }
+            let min_hours = match cfg["frequency"].as_str().unwrap_or("weekly") {
+                "daily" => 24i64,
+                "monthly" => 24 * 30,
+                _ => 24 * 7,
+            };
+            let due = cfg["lastSentAt"]
+                .as_str()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| (Utc::now() - dt.with_timezone(&Utc)).num_hours() >= min_hours)
+                .unwrap_or(true);
+            if !due {
+                continue;
+            }
+            let report =
+                panelku_security::soc_live::build_executive_compliance_markdown(&db_rep).await;
+            dispatch_alerts(&db_rep, &vault_rep, &report).await;
+            let now = Utc::now().to_rfc3339();
+            cfg["lastSentAt"] = json!(now);
+            let _ = sqlx::query(
+                "UPDATE settings SET value = ?1, updated_at = ?2 WHERE key = 'soc_report_schedule'",
+            )
+            .bind(cfg.to_string())
+            .bind(&now)
+            .execute(&db_rep)
+            .await;
+        }
+    });
 }
 
 async fn find_system_ai_user_id(db: &SqlitePool, vault: &SecretVault) -> Option<String> {

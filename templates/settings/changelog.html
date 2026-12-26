@@ -50,14 +50,64 @@
         <h5 class="settings-section-title">
           <i class="bi bi-file-earmark-text text-primary"></i> Version Changelog
         </h5>
-        <span class="lp-badge lp-badge-success" style="font-size: 10px;">v4.7.0 Active</span>
+        <span class="lp-badge lp-badge-success" style="font-size: 10px;">v6.0.0 Active</span>
       </div>
       <div class="settings-section-body" style="display: flex; flex-direction: column; gap: 20px;">
         
-        <!-- Release Version 4.7.0 -->
+        <!-- Release Version 6.0.0 -->
         <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-primary);">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
-            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v4.7.0 <span class="lp-badge lp-badge-success" style="font-size: 9px; padding: 2px 6px;">Latest Release</span></h6>
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v6.0.0 <span class="lp-badge lp-badge-success" style="font-size: 9px; padding: 2px 6px;">Latest Release</span></h6>
+            <span style="font-size: 11px; color: var(--text-muted);">December 26, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            Multi-Tenant Resource-Scoped RBAC, Docker Network &amp; Volume Manager, and Scheduled Executive &amp; Compliance Reports.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>Resource-Scoped RBAC (Multi-Tenant):</strong> Added <code>require_scoped_permission</code> and <code>allowed_resource_ids</code> in <code>panelku-auth</code> supporting granular <code>resource:action:id</code> permissions with unit tests.</li>
+            <li><strong>Docker Network &amp; Volume Manager (<code>/docker</code>):</strong> Added dedicated <strong>Networks &amp; Volumes</strong> tab plus CRUD APIs (<code>POST/DELETE /api/docker/networks</code>, <code>GET/POST/DELETE /api/docker/volumes</code>) alongside network mode assignment (<code>bridge</code>, <code>host</code>, <code>none</code>, custom) on Create Container, App Store 1-Click, and Compose Visual Studio.</li>
+            <li><strong>Scheduled Executive &amp; Compliance Reports:</strong> Added <code>GET/POST /api/soc/reports/schedule</code>, <code>POST /api/soc/reports/send-now</code>, and a 6-hour background dispatcher delivering Markdown security posture summaries across configured alert channels.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 5.2.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-info);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v5.2.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">December 26, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            <code>panelku-cli</code> Pro, Multi-Arch ARM64 Release Pipeline, and Axum Integration Tests for Security Center APIs.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong><code>panelku-cli</code> Pro:</strong> Added <code>login</code>/<code>logout</code> with <code>0600</code> profile persistence, <code>--json</code> / <code>--table</code> output modes, and subcommands for <code>docker</code>, <code>firewall</code>, <code>backup</code>, <code>users</code>, <code>monitor</code>, <code>soc</code>, and <code>logs --follow</code>.</li>
+            <li><strong>Multi-Arch ARM64 Packaging:</strong> Expanded <code>.github/workflows/release.yml</code> with an <code>x86_64</code> + <code>aarch64</code> build matrix and consolidated GitHub Release publishing.</li>
+            <li><strong>HTTP Integration Tests:</strong> Added <code>crates/panelku-security/tests/security_api.rs</code> verifying Custom Sigma CRUD, Dry-Run, SOAR simulation, SARIF 2.1.0 timeline export, recordings, and RBAC <code>403</code> enforcement.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 5.0.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-warning);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v5.0.0</h6>
+            <span style="font-size: 11px; color: var(--text-muted);">December 26, 2026</span>
+          </div>
+          <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">
+            SOC &amp; Blue Team Live Experience, Manage Plugins Pro UI, Cache-Busting, and Resource Efficiency Optimizations.
+          </p>
+          <ul style="font-size: 12px; color: var(--text-secondary); padding-left: 16px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
+            <li><strong>SSH Bastion / Web PTY Session Replay:</strong> Added live asciinema v2 <code>.cast</code> recording with command indexing and interactive playback scrubber/speed controls in <code>/security-center</code>.</li>
+            <li><strong>Visual Sigma Rule &amp; SOAR Playbook Builder:</strong> Added no-code Sigma builder (ANY/ALL, keywords, wildcard patterns, MITRE tags) with Dry-Run YAML preview and SOAR simulation.</li>
+            <li><strong>Unified Incident Correlation Timeline:</strong> Correlated XDR alerts, WAF honeypot hits, EDR incidents, Fleet Mesh bans, and Audit Logs with Markdown, JSON, and SARIF 2.1.0 exports.</li>
+            <li><strong>Plugins Pro &amp; Resource Optimizations:</strong> Upgraded <code>/plugins</code> with KPI strip, Grid/List view, and category pills; paused <code>/monitor</code> telemetry when 0 clients are connected, switched <code>sysinfo</code> to targeted CPU/RAM refreshes, added 60s Telegram poller backoff, and enabled asset cache-busting (<code>?v=assetVersion</code> + <code>no-cache</code> headers).</li>
+            <li><strong>Modal HTML Sanitizer:</strong> Added allowlist-based <code>LP.sanitizeHtml()</code> for <code>LP.confirm</code>, <code>LP.prompt</code>, and <code>LP.alert</code> so rich formatting renders cleanly without XSS risk.</li>
+          </ul>
+        </div>
+
+        <!-- Release Version 4.7.0 -->
+        <div style="position: relative; padding-left: 20px; border-left: 2px solid var(--accent-success);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+            <h6 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">v4.7.0</h6>
             <span style="font-size: 11px; color: var(--text-muted);">December 25, 2026</span>
           </div>
           <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px;">

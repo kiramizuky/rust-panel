@@ -54,7 +54,16 @@ where
             post(docker::container_action),
         )
         .route("/api/docker/images", get(docker::list_images))
-        .route("/api/docker/networks", get(docker::list_networks))
+        .route(
+            "/api/docker/networks",
+            get(docker::list_networks).post(docker::create_network),
+        )
+        .route("/api/docker/networks/{name}", delete(docker::delete_network))
+        .route(
+            "/api/docker/volumes",
+            get(docker::list_volumes).post(docker::create_volume),
+        )
+        .route("/api/docker/volumes/{name}", delete(docker::delete_volume))
         .route("/api/docker/images/search", get(docker::search_images))
         .route("/api/docker/images/prune", post(docker::prune_images))
         .route(

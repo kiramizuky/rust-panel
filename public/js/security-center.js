@@ -41,6 +41,9 @@ const SecurityCenter = {
       btn.classList.toggle('btn-lp-primary', active);
       btn.classList.toggle('btn-lp-ghost', !active);
     });
+    if (target === 'timeline') this.loadTimeline();
+    if (target === 'builder') this.loadCustomSigma();
+    if (target === 'replay') this.loadRecordings();
   },
 
   async collectLogs() {
@@ -1204,6 +1207,375 @@ const SecurityCenter = {
     LP.loading(true);
     try { LP.ReportExporter.exportCSV(await this._buildSecurityCenterReportConfig()); }
     finally { LP.loading(false); }
+  },
+
+  // ── Fase 3: Unified Incident Correlation Timeline ─────────────────────────
+  async loadTimeline() {
+    const box = document.getElementById('tlContainer');
+    const badges = document.getElementById('tlSummaryBadges');
+    if (!box) return;
+    const source = document.getElementById('tlSource')?.value || 'all';
+    const severity = document.getElementById('tlSeverity')?.value || 'all';
+    const hours = document.getElementById('tlHours')?.value || '72';
+    const ip = document.getElementById('tlIpFilter')?.value?.trim() || '';
+    const qs = new URLSearchParams({ source, severity, hours, ip }).toString();
+    box.innerHTML = '<div class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Loading correlated timeline...</div>';
+    try {
+      const res = await this._req('GET', `/api/soc/timeline?${qs}`);
+      const d = res?.data || {};
+      const items = LP.asArray(d.items);
+      const sum = d.summaryBySource || {};
+      if (badges) {
+        badges.innerHTML = Object.entries(sum).map(([k, v]) =>
+          `<span class="badge bg-secondary bg-opacity-50 text-light">${LP.escHtml(k.toUpperCase())}: ${Number(v)}</span>`
+        ).join('') + `<span class="badge bg-primary">Total: ${items.length}</span>`;
+      }
+      if (!items.length) {
+        box.innerHTML = '<div class="text-center text-muted py-4 small">No events matched the selected filters.</div>';
+        return;
+      }
+      box.innerHTML = items.map(it => {
+        const sevColor = it.severity === 'critical' ? '#ef4444' : it.severity === 'high' ? '#f59e0b' : it.severity === 'medium' ? '#38bdf8' : '#94a3b8';
+        return `<div class="d-flex gap-3 p-2 mb-2 rounded" style="background:rgba(0,0,0,0.22); border-left:3px solid ${sevColor};">
+          <div class="font-mono small text-muted" style="min-width:140px; flex-shrink:0;">${LP.escHtml(String(it.timestamp || '').replace('T', ' ').slice(0, 19))}</div>
+          <div class="flex-grow-1" style="min-width:0;">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+              <span class="badge" style="background:${sevColor}; color:#0b1120; font-size:9.5px; text-transform:uppercase;">${LP.escHtml(it.severity || 'info')}</span>
+              <span class="badge bg-dark border border-secondary" style="font-size:9.5px;">${LP.escHtml(String(it.source || '').toUpperCase())}</span>
+              <strong class="small text-light">${LP.escHtml(it.title || '')}</strong>
+              <code class="small ms-auto">${LP.escHtml(it.srcIp || 'host')}</code>
+            </div>
+            <div class="small text-muted text-break mt-1">${LP.escHtml(it.detail || '')}</div>
+          </div>
+        </div>`;
+      }).join('');
+    } catch (err) {
+      box.innerHTML = `<div class="text-center text-danger py-4 small">${LP.escHtml(err.message || err)}</div>`;
+    }
+  },
+
+  exportTimeline(fmt) {
+    const source = document.getElementById('tlSource')?.value || 'all';
+    const severity = document.getElementById('tlSeverity')?.value || 'all';
+    const hours = document.getElementById('tlHours')?.value || '72';
+    const ip = document.getElementById('tlIpFilter')?.value?.trim() || '';
+    const qs = new URLSearchParams({ format: fmt || 'json', source, severity, hours, ip }).toString();
+    const token = localStorage.getItem('lp_token') || '';
+    fetch(`/api/soc/timeline/export?${qs}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    }).then(async res => {
+      if (!res.ok) throw new Error('Export failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const ext = fmt === 'markdown' ? 'md' : fmt === 'sarif' ? 'sarif' : 'json';
+      a.download = `panelku-incident-timeline.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      LP.toast(`Exported timeline as ${ext.toUpperCase()}`, 'success');
+    }).catch(err => LP.toast(err.message || 'Export failed', 'error'));
+  },
+
+  // ── Fase 3: Visual Sigma Rule & SOAR Playbook Builder ─────────────────────
+  _collectSigmaPayload() {
+    const kws = (document.getElementById('sgKeywords')?.value || '')
+      .split(',').map(s => s.trim()).filter(Boolean);
+    return {
+      title: (document.getElementById('sgTitle')?.value || '').trim(),
+      description: (document.getElementById('sgDesc')?.value || '').trim(),
+      severity: document.getElementById('sgSeverity')?.value || 'high',
+      logSource: document.getElementById('sgLogSource')?.value || 'all',
+      matchMode: document.getElementById('sgMatchMode')?.value || 'any',
+      keywords: kws,
+      pattern: (document.getElementById('sgPattern')?.value || '').trim(),
+      mitreTactic: (document.getElementById('sgTactic')?.value || '').trim(),
+      mitreTechnique: (document.getElementById('sgTechnique')?.value || '').trim(),
+    };
+  },
+
+  async loadCustomSigma() {
+    const tbody = document.getElementById('sgRulesBody');
+    if (!tbody) return;
+    try {
+      const res = await this._req('GET', '/api/soc/sigma/custom');
+      const rules = LP.asArray(res?.data, 'rules');
+      if (!rules.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted small py-3">No custom Sigma rules saved yet.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rules.map(r => {
+        const hTog = LP.registerInlineHandler('click', () => SecurityCenter.toggleCustomSigma(r.id));
+        const hDel = LP.registerInlineHandler('click', () => SecurityCenter.deleteCustomSigma(r.id, r.title));
+        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.05); font-size:12px;">
+          <td><strong>${LP.escHtml(r.title)}</strong><div class="text-muted" style="font-size:10.5px;">${LP.escHtml(r.mitreTechnique || '')}</div></td>
+          <td><span class="badge bg-warning text-dark" style="font-size:9px;">${LP.escHtml(r.severity)}</span> <span class="text-muted small">${LP.escHtml(r.logSource)}</span></td>
+          <td><span class="badge ${r.enabled ? 'bg-success' : 'bg-secondary'}" style="font-size:9px;">${r.enabled ? 'ON' : 'OFF'}</span></td>
+          <td class="text-end">
+            <button class="btn btn-sm btn-outline-info py-0 px-1 me-1" data-lp-on-click="${hTog}" title="Toggle"><i class="bi bi-power"></i></button>
+            <button class="btn btn-sm btn-outline-danger py-0 px-1" data-lp-on-click="${hDel}" title="Delete"><i class="bi bi-trash"></i></button>
+          </td>
+        </tr>`;
+      }).join('');
+    } catch (_) {}
+  },
+
+  async dryRunSigma() {
+    const out = document.getElementById('sgDryRunOut');
+    if (!out) return;
+    try {
+      const res = await this._req('POST', '/api/soc/sigma/dry-run', this._collectSigmaPayload());
+      const d = res?.data || {};
+      const matches = LP.asArray(d.matches);
+      out.style.display = 'block';
+      out.innerHTML = `<div class="p-2 rounded" style="background:rgba(0,0,0,0.3); border:1px solid var(--glass-border);">
+        <div class="d-flex justify-content-between small mb-2">
+          <span><strong>Dry-Run Result:</strong> scanned ${Number(d.scanned || 0)} events, <span class="text-warning">${Number(d.matchedCount || 0)} match(es)</span></span>
+        </div>
+        <pre class="small font-mono text-info p-2 rounded mb-2" style="background:#050811; max-height:130px; overflow:auto;">${LP.escHtml(d.generatedYaml || '')}</pre>
+        ${matches.slice(0, 5).map(m => `<div class="small font-mono text-light text-truncate py-1" style="border-top:1px solid rgba(255,255,255,0.06);">[${LP.escHtml(m.source)}] ${LP.escHtml(m.srcIp)} — ${LP.escHtml(m.preview)}</div>`).join('')}
+      </div>`;
+    } catch (err) {
+      LP.toast(err.message || 'Dry-run failed', 'error');
+    }
+  },
+
+  async saveCustomSigma() {
+    try {
+      await this._req('POST', '/api/soc/sigma/custom', this._collectSigmaPayload());
+      LP.toast('Custom Sigma rule saved', 'success');
+      await this.loadCustomSigma();
+    } catch (err) {
+      LP.toast(err.message || 'Failed to save rule', 'error');
+    }
+  },
+
+  async toggleCustomSigma(id) {
+    try {
+      await this._req('POST', `/api/soc/sigma/custom/${encodeURIComponent(id)}/toggle`);
+      await this.loadCustomSigma();
+    } catch (err) { LP.toast(err.message || 'Toggle failed', 'error'); }
+  },
+
+  async deleteCustomSigma(id, title) {
+    if (!(await LP.confirm(`Delete custom Sigma rule <strong>${LP.escHtml(title || id)}</strong>?`, 'Delete Sigma Rule'))) return;
+    try {
+      await this._req('DELETE', `/api/soc/sigma/custom/${encodeURIComponent(id)}`);
+      LP.toast('Sigma rule deleted', 'success');
+      await this.loadCustomSigma();
+    } catch (err) { LP.toast(err.message || 'Delete failed', 'error'); }
+  },
+
+  _collectSoarVisualPayload() {
+    const actions = Array.from(document.querySelectorAll('.sb-action-cb:checked')).map(el => el.value);
+    return {
+      name: (document.getElementById('sbName')?.value || 'Visual Playbook').trim(),
+      triggerType: document.getElementById('sbTrigger')?.value || 'xdr_alert',
+      conditionField: document.getElementById('sbCondField')?.value || 'severity',
+      conditionValue: (document.getElementById('sbCondValue')?.value || 'critical').trim(),
+      sampleIp: (document.getElementById('sbSampleIp')?.value || '203.0.113.42').trim(),
+      actions,
+    };
+  },
+
+  async dryRunSoarVisual() {
+    const out = document.getElementById('sbDryRunOut');
+    if (!out) return;
+    const payload = this._collectSoarVisualPayload();
+    if (!payload.actions.length) {
+      LP.toast('Select at least one action', 'warning');
+      return;
+    }
+    try {
+      const res = await this._req('POST', '/api/soc/soar/dry-run', payload);
+      const d = res?.data || {};
+      const steps = LP.asArray(d.steps);
+      out.innerHTML = `<div class="p-3 rounded" style="background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.3);">
+        <div class="fw-semibold text-success mb-2"><i class="bi bi-check2-circle me-1"></i>Simulated: ${LP.escHtml(d.playbookName)} (${LP.escHtml(d.triggerType)} where ${LP.escHtml(d.conditionSummary)})</div>
+        ${steps.map(s => `<div class="py-1" style="border-top:1px solid rgba(255,255,255,0.06);"><strong>#${Number(s.step)} ${LP.escHtml(s.action)}:</strong> <span class="text-light">${LP.escHtml(s.detail)}</span></div>`).join('')}
+      </div>`;
+    } catch (err) {
+      LP.toast(err.message || 'Simulation failed', 'error');
+    }
+  },
+
+  async saveSoarVisual() {
+    const p = this._collectSoarVisualPayload();
+    if (!p.actions.length) {
+      LP.toast('Select at least one action', 'warning');
+      return;
+    }
+    try {
+      const condition = {};
+      condition[p.conditionField] = p.conditionValue;
+      await this._req('POST', '/api/soar/playbooks', {
+        name: p.name,
+        description: `Visual playbook (${p.conditionField}=${p.conditionValue})`,
+        triggerType: p.triggerType,
+        condition,
+        actions: p.actions,
+      });
+      LP.toast('SOAR playbook saved & enabled', 'success');
+      this.loadSoarAll();
+    } catch (err) {
+      LP.toast(err.message || 'Failed to save playbook', 'error');
+    }
+  },
+
+  // ── Fase 3: SSH Bastion / Web PTY Session Replay Player ───────────────────
+  _replay: { frames: [], duration: 0, timer: null, playing: false, pos: 0, speed: 1, sessionId: null },
+
+  _fmtSecs(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  },
+
+  _stripAnsi(str) {
+    return String(str || '').replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '').replace(/\x1B\][^\x07]*\x07/g, '');
+  },
+
+  async loadRecordings() {
+    const listEl = document.getElementById('rpList');
+    if (!listEl) return;
+    const q = (document.getElementById('rpSearch')?.value || '').trim();
+    try {
+      const res = await this._req('GET', '/api/soc/recordings' + (q ? `?q=${encodeURIComponent(q)}` : ''));
+      const sessions = LP.asArray(res?.data, 'sessions');
+      if (!sessions.length) {
+        listEl.innerHTML = '<div class="text-muted small text-center py-4">No terminal recordings yet. Open <code>/terminal</code> to generate a session recording.</div>';
+        return;
+      }
+      listEl.innerHTML = sessions.map(s => {
+        const hOpen = LP.registerInlineHandler('click', () => SecurityCenter.openRecording(s.id));
+        const hDel = LP.registerInlineHandler('click', (e) => { e.stopPropagation(); SecurityCenter.deleteRecording(s.id, s.username); });
+        return `<div class="p-2 mb-2 rounded" style="background:rgba(0,0,0,0.22); border:1px solid var(--glass-border); cursor:pointer;" data-lp-on-click="${hOpen}">
+          <div class="d-flex justify-content-between align-items-center">
+            <strong class="small text-light"><i class="bi bi-person-circle me-1 text-info"></i>${LP.escHtml(s.username)}</strong>
+            <button class="btn btn-sm btn-outline-danger py-0 px-1" style="font-size:10px;" data-lp-on-click="${hDel}" title="Delete"><i class="bi bi-trash"></i></button>
+          </div>
+          <div class="text-muted" style="font-size:10.5px;">${LP.escHtml(String(s.startedAt || '').replace('T', ' ').slice(0, 19))}</div>
+          <div class="small text-muted mt-1">${this._fmtSecs((s.durationMs || 0) / 1000)} &middot; ${Number(s.eventCount || 0)} frames &middot; ${Number(s.commandCount || 0)} cmds</div>
+        </div>`;
+      }).join('');
+    } catch (err) {
+      listEl.innerHTML = `<div class="text-danger small text-center py-3">${LP.escHtml(err.message || err)}</div>`;
+    }
+  },
+
+  async openRecording(id) {
+    this._stopReplayTimer();
+    try {
+      const res = await this._req('GET', `/api/soc/recordings/${encodeURIComponent(id)}/cast`);
+      const d = res?.data || {};
+      const frames = LP.asArray(d.frames);
+      const lastTs = frames.length ? Number(frames[frames.length - 1][0] || 0) : ((d.session?.durationMs || 0) / 1000);
+      this._replay.frames = frames;
+      this._replay.duration = Math.max(0.1, lastTs);
+      this._replay.pos = 0;
+      this._replay.sessionId = id;
+      const scrub = document.getElementById('rpScrubber');
+      if (scrub) { scrub.max = String(this._replay.duration); scrub.value = '0'; }
+      document.getElementById('rpTitle').innerHTML = `<i class="bi bi-terminal text-success me-1"></i>${LP.escHtml(d.session?.username || 'Session')} (${LP.escHtml(d.session?.sessionType || 'web-pty')})`;
+      document.getElementById('rpMeta').textContent = `${d.session?.cols || 80}x${d.session?.rows || 24} · ${frames.length} frames · ${this._fmtSecs(this._replay.duration)}`;
+
+      const cmdBox = document.getElementById('rpCommands');
+      const cmds = LP.asArray(d.commands);
+      if (cmdBox) {
+        if (!cmds.length) {
+          cmdBox.innerHTML = '<span class="text-muted small">No commands indexed.</span>';
+        } else {
+          cmdBox.innerHTML = cmds.map(c => {
+            const hJump = LP.registerInlineHandler('click', () => SecurityCenter.jumpReplayTo(Number(c.t || 0)));
+            return `<button type="button" class="btn btn-sm btn-outline-info font-mono py-0 px-2" style="font-size:11px;" data-lp-on-click="${hJump}">${this._fmtSecs(Number(c.t || 0))} ${LP.escHtml(c.cmd || '')}</button>`;
+          }).join('');
+        }
+      }
+      this._renderReplayAt(0);
+    } catch (err) {
+      LP.toast(err.message || 'Failed to load recording', 'error');
+    }
+  },
+
+  _renderReplayAt(sec) {
+    const scr = document.getElementById('rpScreen');
+    const lbl = document.getElementById('rpTimeLabel');
+    const scrub = document.getElementById('rpScrubber');
+    let out = '';
+    for (const f of this._replay.frames) {
+      if (Number(f[0] || 0) <= sec && f[1] === 'o') out += String(f[2] || '');
+    }
+    if (scr) {
+      scr.textContent = this._stripAnsi(out) || '(Waiting for terminal output...)';
+      scr.scrollTop = scr.scrollHeight;
+    }
+    if (lbl) lbl.textContent = `${this._fmtSecs(sec)} / ${this._fmtSecs(this._replay.duration)}`;
+    if (scrub) scrub.value = String(Math.min(sec, this._replay.duration));
+  },
+
+  _stopReplayTimer() {
+    if (this._replay.timer) { clearInterval(this._replay.timer); this._replay.timer = null; }
+    this._replay.playing = false;
+    const btn = document.getElementById('rpPlayBtn');
+    if (btn) btn.innerHTML = '<i class="bi bi-play-fill"></i> Play';
+  },
+
+  toggleReplayPlay() {
+    if (!this._replay.frames.length) { LP.toast('Select a session first', 'info'); return; }
+    if (this._replay.playing) { this._stopReplayTimer(); return; }
+    if (this._replay.pos >= this._replay.duration) this._replay.pos = 0;
+    this._replay.playing = true;
+    const btn = document.getElementById('rpPlayBtn');
+    if (btn) btn.innerHTML = '<i class="bi bi-pause-fill"></i> Pause';
+    this._replay.timer = setInterval(() => {
+      this._replay.pos += 0.1 * this._replay.speed;
+      if (this._replay.pos >= this._replay.duration) {
+        this._replay.pos = this._replay.duration;
+        this._renderReplayAt(this._replay.pos);
+        this._stopReplayTimer();
+        return;
+      }
+      this._renderReplayAt(this._replay.pos);
+    }, 100);
+  },
+
+  restartReplay() {
+    this._stopReplayTimer();
+    this._replay.pos = 0;
+    this._renderReplayAt(0);
+  },
+
+  seekReplay(val) {
+    this._replay.pos = Number(val || 0);
+    this._renderReplayAt(this._replay.pos);
+  },
+
+  setReplaySpeed(val) {
+    this._replay.speed = Math.max(0.25, Number(val || 1));
+  },
+
+  jumpReplayTo(sec) {
+    this._replay.pos = Math.min(Math.max(0, Number(sec || 0)), this._replay.duration);
+    this._renderReplayAt(this._replay.pos);
+  },
+
+  async deleteRecording(id, username) {
+    if (!(await LP.confirm(`Delete recorded session for <strong>${LP.escHtml(username || id)}</strong>?`, 'Delete Recording'))) return;
+    try {
+      await this._req('DELETE', `/api/soc/recordings/${encodeURIComponent(id)}`);
+      LP.toast('Recording deleted', 'success');
+      if (this._replay.sessionId === id) {
+        this._stopReplayTimer();
+        this._replay.frames = [];
+        document.getElementById('rpScreen').textContent = 'Select a session to replay terminal output...';
+      }
+      await this.loadRecordings();
+    } catch (err) {
+      LP.toast(err.message || 'Delete failed', 'error');
+    }
   },
 };
 

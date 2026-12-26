@@ -38,6 +38,46 @@ impl AuthUser {
             "Missing required permission: {resource}:{action}"
         )))
     }
+
+    /// Resource-scoped RBAC check (Fase 5 Multi-Tenant).
+    /// Allows access if the user has global `{resource}:{action}` or scoped `{resource}:{action}:{resource_id}` / `{resource}:*:{resource_id}`.
+    pub fn require_scoped_permission(
+        &self,
+        resource: &str,
+        action: &str,
+        resource_id: &str,
+    ) -> Result<(), AppError> {
+        if self.require_permission(resource, action).is_ok() {
+            return Ok(());
+        }
+        let scoped_exact = format!("{resource}:{action}:{resource_id}");
+        let scoped_wild = format!("{resource}:*:{resource_id}");
+        if self.permissions.contains(&scoped_exact) || self.permissions.contains(&scoped_wild) {
+            return Ok(());
+        }
+        Err(AppError::Forbidden(format!(
+            "Missing required scoped permission: {resource}:{action}:{resource_id}"
+        )))
+    }
+
+    /// Returns `None` if user has unrestricted access to `resource:action`,
+    /// or `Some(ids)` when restricted to specific resource IDs.
+    pub fn allowed_resource_ids(&self, resource: &str, action: &str) -> Option<HashSet<String>> {
+        if self.require_permission(resource, action).is_ok() {
+            return None;
+        }
+        let prefix_exact = format!("{resource}:{action}:");
+        let prefix_wild = format!("{resource}:*:");
+        let mut ids = HashSet::new();
+        for p in &self.permissions {
+            if let Some(id) = p.strip_prefix(&prefix_exact).or_else(|| p.strip_prefix(&prefix_wild)) {
+                if !id.is_empty() {
+                    ids.insert(id.to_string());
+                }
+            }
+        }
+        Some(ids)
+    }
 }
 
 pub async fn load_role_permissions(db: &SqlitePool, role_id: &str) -> HashSet<String> {
@@ -381,5 +421,20 @@ mod tests {
         }
         let read_only = make_user(false, &["firewall:read"]);
         assert!(read_only.require_permission("firewall", "manage").is_err());
+    }
+
+    #[test]
+    fn resource_scoped_rbac_restricts_to_specific_ids() {
+        let user = make_user(false, &["websites:read:site-a", "websites:*:site-b"]);
+        assert!(user.require_scoped_permission("websites", "read", "site-a").is_ok());
+        assert!(user.require_scoped_permission("websites", "delete", "site-b").is_ok());
+        assert!(user.require_scoped_permission("websites", "read", "site-c").is_err());
+        let allowed = user.allowed_resource_ids("websites", "read").expect("scoped set");
+        assert!(allowed.contains("site-a"));
+        assert!(allowed.contains("site-b"));
+        assert!(!allowed.contains("site-c"));
+
+        let global = make_user(false, &["websites:read"]);
+        assert!(global.allowed_resource_ids("websites", "read").is_none());
     }
 }

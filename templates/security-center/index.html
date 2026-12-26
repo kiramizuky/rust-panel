@@ -67,6 +67,9 @@
   <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="hijack" data-lp-click="SecurityCenter.switchTab" data-lp-arg="hijack"><i class="bi bi-key-fill me-1"></i> Anti-Hijacking &amp; Zero-Trust</button>
   <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="soar" data-lp-click="SecurityCenter.switchTab" data-lp-arg="soar"><i class="bi bi-diagram-3-fill me-1"></i> SOAR &amp; Cases</button>
   <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="interop" data-lp-click="SecurityCenter.switchTab" data-lp-arg="interop"><i class="bi bi-share-fill me-1"></i> Fleet &amp; Interop</button>
+  <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="timeline" data-lp-click="SecurityCenter.switchTab" data-lp-arg="timeline"><i class="bi bi-clock-history me-1"></i> Incident Timeline</button>
+  <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="builder" data-lp-click="SecurityCenter.switchTab" data-lp-arg="builder"><i class="bi bi-diagram-2-fill me-1"></i> Sigma &amp; SOAR Builder</button>
+  <button class="btn-lp btn-lp-ghost sc-tab-btn" data-tab="replay" data-lp-click="SecurityCenter.switchTab" data-lp-arg="replay"><i class="bi bi-play-btn-fill me-1"></i> Session Replay</button>
 </div>
 
 <!-- Tab 1: XDR Alerts -->
@@ -473,5 +476,262 @@
   </div>
 </div>
 
-<script src="/js/security-center.js"></script>
+<!-- Tab 9: Unified Incident Correlation Timeline (Fase 3) -->
+<div id="scTab-timeline" class="sc-tab-pane" style="display:none;">
+  <div class="lp-glass-card p-4">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+      <div>
+        <h5 class="fw-bold mb-1"><i class="bi bi-clock-history text-info me-2"></i>Unified Incident Correlation Timeline</h5>
+        <div class="text-muted small">Gabungan kronologis XDR Alerts, WAF Honeypot, EDR Ransomware, Fleet Mesh Bans, dan Audit Logs</div>
+      </div>
+      <div class="d-flex gap-2 flex-wrap">
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="SecurityCenter.exportTimeline" data-lp-arg="markdown"><i class="bi bi-markdown me-1"></i> Markdown</button>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="SecurityCenter.exportTimeline" data-lp-arg="json"><i class="bi bi-filetype-json me-1"></i> JSON</button>
+        <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="SecurityCenter.exportTimeline" data-lp-arg="sarif"><i class="bi bi-shield-check me-1"></i> SARIF 2.1.0</button>
+      </div>
+    </div>
+
+    <div class="row g-2 mb-3 align-items-end">
+      <div class="col-6 col-md-2">
+        <label class="lp-label" style="font-size:11px;">Source</label>
+        <select id="tlSource" class="lp-input" style="font-size:12px;">
+          <option value="all">All Sources</option>
+          <option value="xdr">XDR Alerts</option>
+          <option value="waf">WAF Honeypot</option>
+          <option value="edr">EDR Incidents</option>
+          <option value="fleet">Fleet Mesh</option>
+          <option value="audit">Audit Logs</option>
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="lp-label" style="font-size:11px;">Severity</label>
+        <select id="tlSeverity" class="lp-input" style="font-size:12px;">
+          <option value="all">All Severities</option>
+          <option value="critical">Critical</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="lp-label" style="font-size:11px;">Window</label>
+        <select id="tlHours" class="lp-input" style="font-size:12px;">
+          <option value="24">Last 24h</option>
+          <option value="72" selected>Last 72h</option>
+          <option value="168">Last 7d</option>
+          <option value="720">Last 30d</option>
+        </select>
+      </div>
+      <div class="col-6 col-md-4">
+        <label class="lp-label" style="font-size:11px;">Filter IP / Keyword</label>
+        <input type="text" id="tlIpFilter" class="lp-input font-mono" style="font-size:12px;" placeholder="e.g. 203.0.113.10">
+      </div>
+      <div class="col-12 col-md-2">
+        <button class="btn-lp btn-lp-primary w-100" data-lp-click="SecurityCenter.loadTimeline"><i class="bi bi-funnel me-1"></i> Filter</button>
+      </div>
+    </div>
+
+    <div id="tlSummaryBadges" class="d-flex flex-wrap gap-2 mb-3"></div>
+    <div id="tlContainer" style="max-height:540px; overflow-y:auto; padding-right:6px;">
+      <div class="text-muted text-center py-4 small">Click Filter or switch tab to load timeline.</div>
+    </div>
+  </div>
+</div>
+
+<!-- Tab 10: Visual Sigma Rule & SOAR Playbook Builder (Fase 3) -->
+<div id="scTab-builder" class="sc-tab-pane" style="display:none;">
+  <div class="row g-3">
+    <!-- Visual Sigma Rule Builder -->
+    <div class="col-12 col-xl-6">
+      <div class="lp-glass-card p-4 h-100">
+        <h5 class="fw-bold mb-1"><i class="bi bi-file-code-fill text-warning me-2"></i>Visual Sigma Rule Builder</h5>
+        <div class="text-muted small mb-3">Susun aturan korelasi secara visual, uji dengan <strong>Dry-Run</strong> terhadap log historis, lalu simpan.</div>
+
+        <div class="row g-2 mb-2">
+          <div class="col-12 col-md-7">
+            <label class="lp-label" style="font-size:11px;">Rule Title</label>
+            <input type="text" id="sgTitle" class="lp-input" placeholder="e.g. Suspicious curl pipe to shell">
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="lp-label" style="font-size:11px;">Severity</label>
+            <select id="sgSeverity" class="lp-input">
+              <option value="critical">Critical</option>
+              <option value="high" selected>High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+          </div>
+          <div class="col-6 col-md-2">
+            <label class="lp-label" style="font-size:11px;">Match</label>
+            <select id="sgMatchMode" class="lp-input">
+              <option value="any">ANY</option>
+              <option value="all">ALL</option>
+            </select>
+          </div>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-6 col-md-4">
+            <label class="lp-label" style="font-size:11px;">Log Source</label>
+            <select id="sgLogSource" class="lp-input">
+              <option value="all">All Logs</option>
+              <option value="xdr">XDR Events</option>
+              <option value="audit">Audit Logs</option>
+            </select>
+          </div>
+          <div class="col-6 col-md-4">
+            <label class="lp-label" style="font-size:11px;">MITRE Tactic</label>
+            <input type="text" id="sgTactic" class="lp-input" placeholder="execution">
+          </div>
+          <div class="col-12 col-md-4">
+            <label class="lp-label" style="font-size:11px;">MITRE Technique</label>
+            <input type="text" id="sgTechnique" class="lp-input font-mono" placeholder="T1059">
+          </div>
+        </div>
+        <div class="mb-2">
+          <label class="lp-label" style="font-size:11px;">Keywords (pisahkan koma)</label>
+          <input type="text" id="sgKeywords" class="lp-input font-mono" placeholder="curl, wget, chmod +x, nc -e">
+        </div>
+        <div class="mb-2">
+          <label class="lp-label" style="font-size:11px;">Wildcard Pattern (opsional, pakai <code>*</code>)</label>
+          <input type="text" id="sgPattern" class="lp-input font-mono" placeholder="*curl*|*sh*">
+        </div>
+        <div class="mb-3">
+          <label class="lp-label" style="font-size:11px;">Description</label>
+          <input type="text" id="sgDesc" class="lp-input" placeholder="Mendeteksi percobaan download &amp; eksekusi script jarak jauh">
+        </div>
+
+        <div class="d-flex gap-2 mb-3 flex-wrap">
+          <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.dryRunSigma"><i class="bi bi-flask me-1"></i> Dry-Run Test</button>
+          <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.saveCustomSigma"><i class="bi bi-save me-1"></i> Save Sigma Rule</button>
+        </div>
+
+        <div id="sgDryRunOut" class="mb-3" style="display:none;"></div>
+
+        <div class="table-responsive" style="max-height:220px; overflow-y:auto;">
+          <table class="table table-dark table-borderless table-sm m-0" style="background:transparent; --bs-table-bg:transparent;">
+            <thead><tr class="text-muted small"><th>Saved Rule</th><th>Sev / Source</th><th>Status</th><th></th></tr></thead>
+            <tbody id="sgRulesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Visual SOAR Playbook Builder -->
+    <div class="col-12 col-xl-6">
+      <div class="lp-glass-card p-4 h-100">
+        <h5 class="fw-bold mb-1"><i class="bi bi-diagram-3-fill text-primary me-2"></i>Visual SOAR Playbook Builder</h5>
+        <div class="text-muted small mb-3">Rancang alur otomasi <strong>Trigger &rarr; Condition &rarr; Actions</strong> dan simulasikan sebelum diaktifkan.</div>
+
+        <div class="row g-2 mb-2">
+          <div class="col-12 col-md-7">
+            <label class="lp-label" style="font-size:11px;">Playbook Name</label>
+            <input type="text" id="sbName" class="lp-input" placeholder="e.g. Auto-Contain Brute Force">
+          </div>
+          <div class="col-12 col-md-5">
+            <label class="lp-label" style="font-size:11px;">Trigger Event</label>
+            <select id="sbTrigger" class="lp-input">
+              <option value="xdr_alert">XDR Alert</option>
+              <option value="edr_canary">EDR Canary Triggered</option>
+              <option value="honeypot_hit">WAF Honeypot Hit</option>
+              <option value="manual">Manual Invocation</option>
+            </select>
+          </div>
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-4">
+            <label class="lp-label" style="font-size:11px;">Condition Field</label>
+            <select id="sbCondField" class="lp-input">
+              <option value="severity">severity</option>
+              <option value="ruleId">ruleId</option>
+              <option value="action">action</option>
+            </select>
+          </div>
+          <div class="col-4">
+            <label class="lp-label" style="font-size:11px;">Value</label>
+            <input type="text" id="sbCondValue" class="lp-input font-mono" value="critical">
+          </div>
+          <div class="col-4">
+            <label class="lp-label" style="font-size:11px;">Sample IP (Dry-Run)</label>
+            <input type="text" id="sbSampleIp" class="lp-input font-mono" value="203.0.113.42">
+          </div>
+        </div>
+
+        <div class="p-3 rounded mb-3" style="background:rgba(0,0,0,0.22); border:1px solid var(--glass-border);">
+          <div class="small fw-semibold text-muted mb-2">ACTIONS TO EXECUTE</div>
+          <div class="row g-2 small">
+            <div class="col-6"><label class="form-check-label d-flex gap-2"><input type="checkbox" class="form-check-input sb-action-cb" value="block_ip_nftables" checked> Block IP (nftables)</label></div>
+            <div class="col-6"><label class="form-check-label d-flex gap-2"><input type="checkbox" class="form-check-input sb-action-cb" value="fleet_mesh_ban"> Fleet Mesh Ban</label></div>
+            <div class="col-6"><label class="form-check-label d-flex gap-2"><input type="checkbox" class="form-check-input sb-action-cb" value="create_case" checked> Open SOAR Case</label></div>
+            <div class="col-6"><label class="form-check-label d-flex gap-2"><input type="checkbox" class="form-check-input sb-action-cb" value="notify_all" checked> Notify All Channels</label></div>
+            <div class="col-6"><label class="form-check-label d-flex gap-2"><input type="checkbox" class="form-check-input sb-action-cb" value="enable_under_attack"> Under-Attack Mode</label></div>
+          </div>
+        </div>
+
+        <div class="d-flex gap-2 mb-3 flex-wrap">
+          <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.dryRunSoarVisual"><i class="bi bi-play-circle me-1"></i> Dry-Run Simulation</button>
+          <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.saveSoarVisual"><i class="bi bi-save me-1"></i> Save Playbook</button>
+        </div>
+
+        <div id="sbDryRunOut" class="small"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Tab 11: SSH Bastion / Web PTY Session Replay Player (Fase 3) -->
+<div id="scTab-replay" class="sc-tab-pane" style="display:none;">
+  <div class="row g-3">
+    <div class="col-12 col-lg-4">
+      <div class="lp-glass-card p-3 h-100">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h6 class="fw-bold mb-0"><i class="bi bi-collection-play text-info me-1"></i>Recorded Sessions</h6>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="SecurityCenter.loadRecordings"><i class="bi bi-arrow-clockwise"></i></button>
+        </div>
+        <div class="input-group input-group-sm mb-2">
+          <input type="text" id="rpSearch" class="lp-input" style="font-size:12px;" placeholder="Search user or command...">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="SecurityCenter.loadRecordings">Go</button>
+        </div>
+        <div id="rpList" style="max-height:480px; overflow-y:auto;">
+          <div class="text-muted small text-center py-4">No recordings loaded yet.</div>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-lg-8">
+      <div class="lp-glass-card p-3 h-100">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+          <div>
+            <h6 class="fw-bold mb-0" id="rpTitle"><i class="bi bi-terminal text-success me-1"></i>Session Replay Player</h6>
+            <div class="text-muted" id="rpMeta" style="font-size:11px;">Select a recorded session from the left panel (asciinema v2 .cast)</div>
+          </div>
+          <div class="d-flex align-items-center gap-2">
+            <select id="rpSpeed" class="lp-input" style="width:76px; font-size:11.5px; height:30px;" data-lp-change="SecurityCenter.setReplaySpeed" data-lp-pass-value>
+              <option value="0.5">0.5x</option>
+              <option value="1" selected>1x</option>
+              <option value="2">2x</option>
+              <option value="4">4x</option>
+            </select>
+            <button class="btn-lp btn-lp-primary btn-lp-sm" id="rpPlayBtn" data-lp-click="SecurityCenter.toggleReplayPlay"><i class="bi bi-play-fill"></i> Play</button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="SecurityCenter.restartReplay"><i class="bi bi-arrow-counterclockwise"></i></button>
+          </div>
+        </div>
+
+        <pre id="rpScreen" style="background:#050811; color:#e2e8f0; border:1px solid var(--glass-border); border-radius:10px; padding:14px; font-family:'JetBrains Mono', monospace; font-size:12px; min-height:290px; max-height:360px; overflow:auto; white-space:pre-wrap; word-break:break-word; margin-bottom:10px;">Select a session to replay terminal output...</pre>
+
+        <div class="d-flex align-items-center gap-2 mb-3">
+          <span id="rpTimeLabel" class="font-mono small text-muted" style="min-width:92px;">00:00 / 00:00</span>
+          <input type="range" id="rpScrubber" class="form-range flex-grow-1" min="0" max="100" value="0" step="0.1" data-lp-input="SecurityCenter.seekReplay" data-lp-pass-value>
+        </div>
+
+        <div>
+          <div class="small fw-semibold text-muted mb-1">Recorded Commands (click to jump)</div>
+          <div id="rpCommands" class="d-flex flex-wrap gap-1" style="max-height:90px; overflow-y:auto;">
+            <span class="text-muted small">No commands indexed.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/js/security-center.js?v={{ assetVersion }}"></script>
 {% endblock %}

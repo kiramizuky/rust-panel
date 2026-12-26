@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version tag (e.g. v4.0.0-alpha.2)"
+        description: "Release version tag (e.g. v6.0.0)"
         required: false
         type: string
 
@@ -19,8 +19,16 @@ env:
 
 jobs:
   build-and-package:
-    name: Build & Package (.tar.gz, .deb, .rpm)
-    runs-on: ubuntu-latest
+    name: Build & Package (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -62,14 +70,25 @@ jobs:
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: panelku-release-${{ steps.meta.outputs.version }}
+          name: panelku-release-${{ steps.meta.outputs.version }}-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
 
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-and-package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all architecture artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-dist
+          merge-multiple: true
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
+          tag_name: ${{ github.ref_name }}
           generate_release_notes: true
-          files: dist/*
+          files: release-dist/*

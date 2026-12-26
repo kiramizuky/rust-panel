@@ -243,6 +243,7 @@ async fn main() -> anyhow::Result<()> {
         state.processes.clone(),
         state.db.clone(),
         config.app_secret.clone(),
+        config.storage_dir.clone(),
     );
     let sec_mw_state = SecurityMiddlewareState::new(state.db.clone(), config.app_secret.clone());
     start_fim_watcher(state.db.clone());

@@ -60,6 +60,7 @@
   <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#images"><i class="bi bi-disc me-1"></i> Images</a></li>
   <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#create-container"><i class="bi bi-plus-circle me-1"></i> Custom Container</a></li>
   <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#docker-compose" data-docker-click="loadComposeStacks"><i class="bi bi-layers-half me-1 text-primary"></i> Compose Studio</a></li>
+  <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#networks-volumes" data-docker-click="loadNetVolTab"><i class="bi bi-diagram-3 me-1 text-info"></i> Networks &amp; Volumes</a></li>
 </ul>
 
 <!-- Tab Content -->
@@ -151,6 +152,58 @@
         </tbody>
       </table>
       <div id="imagesPagination" style="padding: 0 15px 15px 15px;"></div>
+    </div>
+  </div>
+
+  <!-- Networks & Volumes Manager Tab (Fase 5) -->
+  <div class="tab-pane fade" id="networks-volumes">
+    <div class="row g-4">
+      <div class="col-12 col-lg-6">
+        <div class="lp-glass-card p-3 h-100">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <h5 class="mb-0" style="font-size:15px;font-weight:600;"><i class="bi bi-hdd-network text-info me-2"></i>Docker Networks</h5>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="loadNetVolTab"><i class="bi bi-arrow-clockwise"></i></button>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-5"><input type="text" id="dkNewNetName" class="lp-input font-mono" style="font-size:12px;" placeholder="my-app-net"></div>
+            <div class="col-3">
+              <select id="dkNewNetDriver" class="lp-input" style="font-size:12px;">
+                <option value="bridge">bridge</option>
+                <option value="overlay">overlay</option>
+                <option value="macvlan">macvlan</option>
+              </select>
+            </div>
+            <div class="col-4"><input type="text" id="dkNewNetSubnet" class="lp-input font-mono" style="font-size:12px;" placeholder="172.28.0.0/16 (opt)"></div>
+          </div>
+          <button class="btn-lp btn-lp-primary btn-lp-sm mb-3 w-100" data-docker-click="createDockerNetwork"><i class="bi bi-plus-lg me-1"></i> Create Network</button>
+          <div style="overflow-x:auto;">
+            <table class="lp-table">
+              <thead><tr><th>Name</th><th>Driver</th><th>Scope</th><th style="text-align:right">Action</th></tr></thead>
+              <tbody id="dkNetworksTableBody"><tr><td colspan="4" class="text-center text-muted py-3">Loading...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12 col-lg-6">
+        <div class="lp-glass-card p-3 h-100">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <h5 class="mb-0" style="font-size:15px;font-weight:600;"><i class="bi bi-database text-success me-2"></i>Docker Volumes</h5>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm" data-docker-click="loadNetVolTab"><i class="bi bi-arrow-clockwise"></i></button>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-7"><input type="text" id="dkNewVolName" class="lp-input font-mono" style="font-size:12px;" placeholder="app-data-vol"></div>
+            <div class="col-5"><input type="text" id="dkNewVolDriver" class="lp-input font-mono" style="font-size:12px;" value="local" placeholder="local"></div>
+          </div>
+          <button class="btn-lp btn-lp-primary btn-lp-sm mb-3 w-100" data-docker-click="createDockerVolume"><i class="bi bi-plus-lg me-1"></i> Create Volume</button>
+          <div style="overflow-x:auto;">
+            <table class="lp-table">
+              <thead><tr><th>Name</th><th>Driver</th><th style="text-align:right">Action</th></tr></thead>
+              <tbody id="dkVolumesTableBody"><tr><td colspan="3" class="text-center text-muted py-3">Loading...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 

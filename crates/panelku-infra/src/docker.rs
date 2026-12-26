@@ -487,6 +487,125 @@ pub async fn list_networks(user: AuthUser) -> Result<impl IntoResponse, AppError
     Ok(ok(json!({ "networks": networks }), "Docker networks listed"))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateNetworkBody {
+    pub name: String,
+    pub driver: Option<String>,
+    pub subnet: Option<String>,
+}
+
+pub async fn create_network(
+    user: AuthUser,
+    axum::Json(body): axum::Json<CreateNetworkBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "execute")?;
+    let name = validate_docker_network_name(&body.name)?;
+    let driver = match body.driver.as_deref().unwrap_or("bridge").trim() {
+        "overlay" => "overlay",
+        "macvlan" => "macvlan",
+        _ => "bridge",
+    };
+    let mut args = vec!["network".to_string(), "create".to_string(), "--driver".to_string(), driver.to_string()];
+    if let Some(sub) = body.subnet.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if sub.contains(char::is_whitespace) || sub.starts_with('-') {
+            return Err(AppError::BadRequest("Invalid subnet CIDR".into()));
+        }
+        args.push("--subnet".to_string());
+        args.push(sub.to_string());
+    }
+    args.push(name.clone());
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = run_safe_command("docker", &refs, 10_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "name": name, "driver": driver }), "Docker network created"))
+}
+
+pub async fn delete_network(
+    user: AuthUser,
+    Path(name): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "execute")?;
+    let clean = validate_docker_network_name(&name)?;
+    if matches!(clean.as_str(), "bridge" | "host" | "none") {
+        return Err(AppError::BadRequest("Default Docker networks cannot be removed".into()));
+    }
+    let out = run_safe_command("docker", &["network", "rm", &clean], 10_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "name": clean, "removed": true }), "Docker network removed"))
+}
+
+pub async fn list_volumes(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "read")?;
+    let out = run_safe_command(
+        "docker",
+        &["volume", "ls", "--format", "{{.Name}}|{{.Driver}}|{{.Mountpoint}}"],
+        8_000,
+    )
+    .await;
+    let mut volumes: Vec<serde_json::Value> = Vec::new();
+    if out.ok {
+        for line in out.stdout.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let parts: Vec<&str> = trimmed.split('|').collect();
+            if parts.len() >= 3 {
+                volumes.push(json!({
+                    "name": parts[0].trim(),
+                    "driver": parts[1].trim(),
+                    "mountpoint": parts[2].trim(),
+                }));
+            }
+        }
+    }
+    Ok(ok(json!({ "volumes": volumes }), "Docker volumes listed"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateVolumeBody {
+    pub name: String,
+    pub driver: Option<String>,
+}
+
+pub async fn create_volume(
+    user: AuthUser,
+    axum::Json(body): axum::Json<CreateVolumeBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "execute")?;
+    let name = validate_docker_network_name(&body.name)?;
+    let driver = body
+        .driver
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .unwrap_or("local");
+    let out = run_safe_command("docker", &["volume", "create", "--driver", driver, &name], 10_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "name": name, "driver": driver }), "Docker volume created"))
+}
+
+pub async fn delete_volume(
+    user: AuthUser,
+    Path(name): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "execute")?;
+    let clean = validate_docker_network_name(&name)?;
+    let out = run_safe_command("docker", &["volume", "rm", &clean], 10_000).await;
+    if !out.ok {
+        return Err(AppError::Internal(out.stderr));
+    }
+    Ok(ok(json!({ "name": clean, "removed": true }), "Docker volume removed"))
+}
+
 pub async fn create_container(
     State(ctx): State<InfraCtx>,
     user: AuthUser,

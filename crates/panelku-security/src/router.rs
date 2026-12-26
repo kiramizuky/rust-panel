@@ -9,7 +9,7 @@ use sqlx::SqlitePool;
 
 use panelku_core::{ProcessRunner, ResourceLocks, SecretVault};
 
-use crate::{agent, autoheal, cluster, fim, firewall, gateway, hardening, hijack, interop, ransomware, secops, soar, updater, vulnerabilities, waf, xdr};
+use crate::{agent, autoheal, cluster, fim, firewall, gateway, hardening, hijack, interop, ransomware, secops, soar, soc_live, updater, vulnerabilities, waf, xdr};
 
 #[derive(Clone)]
 pub struct SecurityCtx {
@@ -277,4 +277,38 @@ where
         .route("/api/interop/sinks/{id}", delete(interop::delete_sink))
         .route("/api/interop/sinks/{id}/test", post(interop::test_sink))
         .route("/api/interop/ai-copilot", post(interop::ai_copilot))
+        // Fase 3: SOC Live Experience (Bastion Replay, Visual Sigma/SOAR Builder, Unified Timeline)
+        .route("/api/soc/recordings", get(soc_live::list_recordings))
+        .route(
+            "/api/soc/recordings/{id}/cast",
+            get(soc_live::get_recording_cast),
+        )
+        .route(
+            "/api/soc/recordings/{id}",
+            delete(soc_live::delete_recording),
+        )
+        .route(
+            "/api/soc/sigma/custom",
+            get(soc_live::list_custom_sigma_rules).post(soc_live::create_custom_sigma_rule),
+        )
+        .route(
+            "/api/soc/sigma/custom/{id}",
+            delete(soc_live::delete_custom_sigma_rule),
+        )
+        .route(
+            "/api/soc/sigma/custom/{id}/toggle",
+            post(soc_live::toggle_custom_sigma_rule),
+        )
+        .route("/api/soc/sigma/dry-run", post(soc_live::dry_run_sigma_rule))
+        .route("/api/soc/soar/dry-run", post(soc_live::dry_run_soar_playbook))
+        .route("/api/soc/timeline", get(soc_live::unified_timeline))
+        .route("/api/soc/timeline/export", get(soc_live::export_timeline))
+        .route(
+            "/api/soc/reports/schedule",
+            get(soc_live::get_report_schedule).post(soc_live::save_report_schedule),
+        )
+        .route(
+            "/api/soc/reports/send-now",
+            post(soc_live::generate_compliance_summary),
+        )
 }

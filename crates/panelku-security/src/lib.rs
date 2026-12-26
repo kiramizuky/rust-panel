@@ -12,6 +12,7 @@ pub mod ransomware;
 pub mod router;
 pub mod secops;
 pub mod soar;
+pub mod soc_live;
 pub mod updater;
 pub mod vulnerabilities;
 pub mod waf;
