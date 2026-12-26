@@ -343,21 +343,23 @@ pub fn decode_log_line(source: &str, line: &str) -> DecodedEvent {
     }
 
     // 5. Sudo decoder
-    if low.contains("sudo:") || low.contains("sudo ") {
-        if low.contains("incorrect password") || low.contains("authentication failure") || low.contains("not in sudoers") {
-            return DecodedEvent {
-                decoder: "sudo",
-                event_type: "sudo_failed",
-                rule_id: Some("XDR-1007"),
-                rule_level: 6,
-                mitre_tactic: Some("Privilege Escalation"),
-                mitre_technique: Some("T1548.003"),
-                src_ip: extract_ipv4(line),
-                username: extract_after_keyword(line, "user="),
-                summary: "Sudo authentication failure".into(),
-                fields: json!({ "eventType": "sudo_failed", "service": "sudo" }),
-            };
-        }
+    if (low.contains("sudo:") || low.contains("sudo "))
+        && (low.contains("incorrect password")
+            || low.contains("authentication failure")
+            || low.contains("not in sudoers"))
+    {
+        return DecodedEvent {
+            decoder: "sudo",
+            event_type: "sudo_failed",
+            rule_id: Some("XDR-1007"),
+            rule_level: 6,
+            mitre_tactic: Some("Privilege Escalation"),
+            mitre_technique: Some("T1548.003"),
+            src_ip: extract_ipv4(line),
+            username: extract_after_keyword(line, "user="),
+            summary: "Sudo authentication failure".into(),
+            fields: json!({ "eventType": "sudo_failed", "service": "sudo" }),
+        };
     }
 
     // 6. FIM decoder

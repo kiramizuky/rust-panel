@@ -587,7 +587,7 @@ pub async fn threat_map(
 
     let total = threats.len();
     let mut sorted_countries: Vec<((String, String), usize)> = country_counts.into_iter().collect();
-    sorted_countries.sort_by(|a, b| b.1.cmp(&a.1));
+    sorted_countries.sort_by_key(|a| std::cmp::Reverse(a.1));
     let countries: Vec<Value> = sorted_countries
         .into_iter()
         .take(10)

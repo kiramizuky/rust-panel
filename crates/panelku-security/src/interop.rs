@@ -241,7 +241,7 @@ pub async fn agent_telemetry_sync(
 ) -> Result<impl IntoResponse, AppError> {
     // Allows X-API-Key cluster agent or authorized admin
     if !user.is_super_admin && !user.permissions.contains("*") {
-        let _ = user.require_permission("cluster", "manage")
+        user.require_permission("cluster", "manage")
             .or_else(|_| user.require_permission("vulnerabilities", "manage"))?;
     }
     if body.lines.len() > 500 {

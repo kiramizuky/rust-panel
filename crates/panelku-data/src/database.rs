@@ -1609,7 +1609,7 @@ pub async fn table_info(
             let cnt = run_mysql_cmd(&ctx, Some(&q.database), &["-N"], &cnt_sql, 5000).await;
             let ct_sql_q = format!("SHOW CREATE TABLE {};", mysql_ident(&q.table));
             let ct = run_mysql_cmd(&ctx, Some(&q.database), &["-N"], &ct_sql_q, 5000).await;
-            let ct_sql = ct.stdout.splitn(2, '\t').nth(1).unwrap_or("").trim().to_string();
+            let ct_sql = ct.stdout.split_once('\t').map(|x| x.1).unwrap_or("").trim().to_string();
             (cols, cnt.stdout.trim().parse::<u64>().unwrap_or(0), ct_sql, desc.stdout)
         }
         "postgres" => {

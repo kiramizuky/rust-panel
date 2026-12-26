@@ -1633,11 +1633,11 @@ pub async fn run_incremental_backup(
                 }
                 Ok(out) => {
                     let err = String::from_utf8_lossy(&out.stderr).to_string();
-                    proc_handle.fail(&format!("Borg backup gagal: {err}"));
+                    proc_handle.fail(format!("Borg backup gagal: {err}"));
                     return;
                 }
                 Err(e) => {
-                    proc_handle.fail(&format!("Gagal menjalankan borg: {e}"));
+                    proc_handle.fail(format!("Gagal menjalankan borg: {e}"));
                     return;
                 }
             }
@@ -1689,11 +1689,11 @@ pub async fn run_incremental_backup(
                 }
                 Ok(out) => {
                     let err = String::from_utf8_lossy(&out.stderr).to_string();
-                    proc_handle.fail(&format!("Restic backup gagal: {err}"));
+                    proc_handle.fail(format!("Restic backup gagal: {err}"));
                     return;
                 }
                 Err(e) => {
-                    proc_handle.fail(&format!("Gagal menjalankan restic: {e}"));
+                    proc_handle.fail(format!("Gagal menjalankan restic: {e}"));
                     return;
                 }
             }
