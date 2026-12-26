@@ -186,10 +186,7 @@ pub fn verify_pow_solution(
     }
     let map = consumed_pow_map();
     map.retain(|_, exp| *exp > now - 600);
-    if map.insert(challenge.to_string(), now).is_some() {
-        return false;
-    }
-    true
+    map.insert(challenge.to_string(), now).is_none()
 }
 
 pub fn sign_clearance(secret: &str, client_ip: &str) -> String {

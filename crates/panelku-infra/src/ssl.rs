@@ -455,10 +455,10 @@ pub async fn issue_certificate(
                 Ok(out) => {
                     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
                     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-                    h_task.fail(&format!("{stdout}\n{stderr}").trim().to_string());
+                    h_task.fail(format!("{stdout}\n{stderr}").trim().to_string());
                 }
                 Err(e) => {
-                    h_task.fail(&format!("Failed executing certbot: {e}"));
+                    h_task.fail(format!("Failed executing certbot: {e}"));
                 }
             }
         });
@@ -514,10 +514,10 @@ pub async fn issue_certificate(
                 Ok(out) => {
                     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
                     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-                    h_task.fail(&format!("{stdout}\n{stderr}").trim().to_string());
+                    h_task.fail(format!("{stdout}\n{stderr}").trim().to_string());
                 }
                 Err(e) => {
-                    h_task.fail(&format!("Failed executing certbot: {e}"));
+                    h_task.fail(format!("Failed executing certbot: {e}"));
                 }
             }
         });
@@ -686,10 +686,10 @@ pub async fn renew_certificate(
                 Ok(out) => {
                     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
                     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-                    h_task.fail(&format!("{stdout}\n{stderr}").trim().to_string());
+                    h_task.fail(format!("{stdout}\n{stderr}").trim().to_string());
                 }
                 Err(e) => {
-                    h_task.fail(&format!("Failed executing certbot: {e}"));
+                    h_task.fail(format!("Failed executing certbot: {e}"));
                 }
             }
         });
@@ -730,7 +730,6 @@ fn parse_openssl_not_after(stdout: &str) -> Option<(String, i64)> {
             let normalized = raw
                 .trim()
                 .trim_end_matches("GMT")
-                .trim()
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");

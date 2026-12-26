@@ -479,7 +479,7 @@ pub async fn exec_cluster(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("cluster", "manage")?;
 
-    let mut parts = body.command.trim().split_whitespace();
+    let mut parts = body.command.split_whitespace();
     let program = parts
         .next()
         .ok_or_else(|| AppError::BadRequest("Command cannot be empty".into()))?
@@ -862,7 +862,7 @@ pub async fn rolling_exec(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("cluster", "manage")?;
 
-    let mut parts = body.command.trim().split_whitespace();
+    let mut parts = body.command.split_whitespace();
     let program = parts
         .next()
         .ok_or_else(|| AppError::BadRequest("Command cannot be empty".into()))?
