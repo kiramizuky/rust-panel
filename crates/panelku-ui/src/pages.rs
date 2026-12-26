@@ -43,6 +43,17 @@ fn inject_nonce(html: String, nonce: &str) -> String {
         .replace("<style>", &format!("<style{attr}>"))
 }
 
+fn asset_version() -> &'static str {
+    static VER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    VER.get_or_init(|| {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        format!("{}-{ts}", env!("CARGO_PKG_VERSION"))
+    })
+}
+
 async fn render_page(
     ctx: &UiCtx,
     template: &str,
@@ -59,6 +70,7 @@ async fn render_page(
         .render(context! {
             title => title.unwrap_or(""),
             loadedPlugins => loaded_plugins,
+            assetVersion => asset_version(),
         })
         .map_err(|e| AppError::Internal(format!("Render error ({template}): {e}")))?;
 
@@ -194,6 +206,7 @@ async fn page_plugin_view(
             pluginId => clean,
             plugin => plugin,
             loadedPlugins => loaded_plugins,
+            assetVersion => asset_version(),
         })
         .map_err(|e| AppError::Internal(format!("Render error (plugins/detail.html): {e}")))?;
 

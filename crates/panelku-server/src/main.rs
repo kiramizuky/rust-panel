@@ -167,6 +167,7 @@ async fn security_headers(mut req: Request, next: Next) -> Response {
     let nonce = B64.encode(nonce_bytes);
     req.extensions_mut().insert(CspNonce(nonce.clone()));
 
+    let is_static_asset = req.uri().path().starts_with("/js/") || req.uri().path().starts_with("/css/");
     let is_https = req
         .headers()
         .get("x-forwarded-proto")
@@ -184,6 +185,12 @@ async fn security_headers(mut req: Request, next: Next) -> Response {
         metrics::HTTP_5XX_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     let headers = res.headers_mut();
+    if is_static_asset {
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache, must-revalidate"),
+        );
+    }
     let csp = format!(
         "default-src 'self'; script-src 'self' 'nonce-{nonce}'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none';"
     );

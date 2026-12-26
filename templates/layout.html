@@ -9,7 +9,7 @@
   <link rel="manifest" href="/public/manifest.json">
   <link href="/css/bootstrap.min.css" rel="stylesheet">
   <link href="/css/bootstrap-icons.css" rel="stylesheet">
-  <link href="/css/app.css" rel="stylesheet">
+  <link href="/css/app.css?v={{ assetVersion }}" rel="stylesheet">
   {% block style %}{% endblock %}
 </head>
 <body>
@@ -338,9 +338,9 @@
       }
     })();
   </script>
-  <script src="/js/app.js"></script>
-  <script src="/js/report-export.js"></script>
-  <script src="/js/task-drawer.js"></script>
+  <script src="/js/app.js?v={{ assetVersion }}"></script>
+  <script src="/js/report-export.js?v={{ assetVersion }}"></script>
+  <script src="/js/task-drawer.js?v={{ assetVersion }}"></script>
   {% block script %}{% endblock %}
   
   <script>
