@@ -578,7 +578,6 @@ pub fn start_background_jobs(
                                 let norm = raw
                                     .trim()
                                     .trim_end_matches("GMT")
-                                    .trim()
                                     .split_whitespace()
                                     .collect::<Vec<_>>()
                                     .join(" ");
@@ -1099,10 +1098,13 @@ async fn handle_telegram_approval(db: &SqlitePool, approval_id: &str, decision: 
                 ("approved", "contained", msg)
             } else {
                 let mut actions = Vec::new();
-                if src_ip != "host" && !panelku_security::xdr::is_private_or_loopback_ip(&src_ip) {
-                    if block_ip_gateway(db, &src_ip, &format!("Admin approved via Telegram ({rule_id})")).await.is_ok() {
-                        actions.push(format!("IP {src_ip} diblokir"));
-                    }
+                if src_ip != "host"
+                    && !panelku_security::xdr::is_private_or_loopback_ip(&src_ip)
+                    && block_ip_gateway(db, &src_ip, &format!("Admin approved via Telegram ({rule_id})"))
+                        .await
+                        .is_ok()
+                {
+                    actions.push(format!("IP {src_ip} diblokir"));
                 }
                 let case_id = Uuid::new_v4().to_string();
                 let _ = sqlx::query(
