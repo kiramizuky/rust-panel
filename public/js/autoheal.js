@@ -32,6 +32,10 @@ const AutoHealPage = {
     if (tabId === 'modules') this.loadModulesDiagnosis();
     if (tabId === 'services') this.loadServiceManager();
     if (tabId === 'incidents') this.loadIncidents();
+    if (tabId === 'aiops') {
+      this.runIntegrityCheck(false);
+      this.loadAiDecisions();
+    }
   },
 
   // ══════════════════════════════════════════════════════
@@ -510,6 +514,222 @@ const AutoHealPage = {
     } catch (err) {
       document.getElementById('ahIncidentList').innerHTML =
         `<div style="padding:20px;text-align:center;color:var(--accent-danger);font-size:13px;">Error: ${LP.escHtml(err.message)}</div>`;
+    }
+  },
+
+  // ══════════════════════════════════════════════════════
+  //  SMART AI BRAIN & SYSTEM INTEGRITY
+  // ══════════════════════════════════════════════════════
+
+  async saveAutonomyMode() {
+    const sel = document.getElementById('ahAutonomyMode');
+    if (!sel) return;
+    try {
+      const res = await LP.post('/autoheal/config', { aiAutonomyMode: sel.value });
+      if (res?.success) {
+        LP.toast(`AI Autonomy mode set to ${sel.value}`, 'success');
+      } else {
+        LP.toast(res?.message || 'Failed saving autonomy mode', 'error');
+      }
+    } catch (err) {
+      LP.toast('Error: ' + err.message, 'error');
+    }
+  },
+
+  async repairSafeCorruption() {
+    if (!(await LP.confirm('Jalankan perbaikan aman otomatis (dpkg --configure -a, SQLite WAL checkpoint, bersihkan disk jika >=90%)?', 'Auto-Repair Safe Corruption'))) return;
+    await this.runIntegrityCheck(true);
+  },
+
+  async runIntegrityCheck(autoRepair = false) {
+    const grid = document.getElementById('ahIntegrityGrid');
+    if (grid) {
+      grid.innerHTML = '<div class="col-12 text-center py-3 text-muted"><span class="spinner-border spinner-border-sm me-2"></span>Scanning system integrity...</div>';
+    }
+    try {
+      const res = await LP.post('/autoheal/integrity-check', { autoRepair: autoRepair === true });
+      if (!res?.success) throw new Error(res?.message || 'Integrity check failed');
+      const snap = res.data?.snapshot || {};
+      const repaired = LP.asArray(res.data?.repaired);
+      if (repaired.length > 0) {
+        LP.toast(`Auto-repaired ${repaired.length} item(s)`, 'success');
+      }
+      this._renderIntegrityGrid(snap);
+    } catch (err) {
+      if (grid) {
+        grid.innerHTML = `<div class="col-12 text-danger text-center py-3">${LP.escHtml(err.message)}</div>`;
+      }
+    }
+  },
+
+  _renderIntegrityGrid(snap) {
+    const grid = document.getElementById('ahIntegrityGrid');
+    if (!grid) return;
+    const m = snap.metrics || {};
+    const failed = LP.asArray(snap.failedUnits);
+    const cards = [
+      {
+        title: 'SQLite Panel DB',
+        ok: snap.sqlite?.ok !== false,
+        detail: snap.sqlite?.detail || 'ok',
+        icon: 'bi-database-check',
+      },
+      {
+        title: 'Nginx Config',
+        ok: snap.nginxSyntax?.ok !== false,
+        detail: snap.nginxSyntax?.detail || 'not installed',
+        icon: 'bi-globe',
+      },
+      {
+        title: 'Apache Config',
+        ok: snap.apacheSyntax?.ok !== false,
+        detail: snap.apacheSyntax?.detail || 'not installed',
+        icon: 'bi-hdd-network',
+      },
+      {
+        title: 'Package Manager (dpkg)',
+        ok: snap.dpkgAudit?.ok !== false,
+        detail: snap.dpkgAudit?.detail || 'clean',
+        icon: 'bi-box-seam',
+      },
+      {
+        title: 'Failed Systemd Units',
+        ok: failed.length === 0,
+        detail: failed.length === 0 ? 'All units healthy' : failed.join(', '),
+        icon: 'bi-exclamation-diamond',
+      },
+      {
+        title: 'Disk & Inodes',
+        ok: (m.diskPercent || 0) < 90 && (m.inodePercent || 0) < 90,
+        detail: `Disk ${m.diskPercent ?? 0}% · Inodes ${m.inodePercent ?? 0}% · RAM ${m.ramPercent ?? 0}%`,
+        icon: 'bi-hdd',
+      },
+    ];
+    grid.innerHTML = cards.map(c => `
+      <div class="col-12 col-md-6 col-xl-4">
+        <div class="ah-module-card" style="border-left:3px solid ${c.ok ? '#10b981' : '#ef4444'}; padding:12px 14px;">
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <span style="font-size:12.5px;font-weight:700;"><i class="bi ${c.icon} me-1 ${c.ok ? 'text-success' : 'text-danger'}"></i>${LP.escHtml(c.title)}</span>
+            <span class="badge ${c.ok ? 'bg-success' : 'bg-danger'}" style="font-size:9px;">${c.ok ? 'OK' : 'ISSUE'}</span>
+          </div>
+          <div class="small text-muted font-monospace" style="word-break:break-word;">${LP.escHtml(c.detail)}</div>
+        </div>
+      </div>
+    `).join('');
+  },
+
+  async runAiDecision() {
+    this.switchTab('aiops');
+    const box = document.getElementById('ahAiSummaryBox');
+    if (box) {
+      box.innerHTML = '<div class="py-3 text-info"><span class="spinner-border spinner-border-sm me-2"></span>AI Brain sedang menganalisis integritas &amp; log sistem...</div>';
+    }
+    const mode = document.getElementById('ahAutonomyMode')?.value || 'approval';
+    try {
+      const res = await LP.post('/autoheal/ai-decide', { executeSafe: mode === 'autonomous' });
+      if (!res?.success) throw new Error(res?.message || 'AI decision failed');
+      const d = res.data || {};
+      if (d.snapshot) this._renderIntegrityGrid(d.snapshot);
+      this._renderAiSummary(d);
+      await this.loadAiDecisions();
+      LP.toast(d.aiPowered ? 'AI Decision cycle completed' : 'Heuristic Decision cycle completed (no active AI key)', 'success');
+    } catch (err) {
+      if (box) box.innerHTML = `<div class="text-danger">${LP.escHtml(err.message)}</div>`;
+      LP.toast('AI Brain error: ' + err.message, 'error');
+    }
+  },
+
+  _renderAiSummary(d) {
+    const box = document.getElementById('ahAiSummaryBox');
+    if (!box) return;
+    if (!d) {
+      box.innerHTML = '<div class="text-muted">Belum ada analisis AI yang dijalankan.</div>';
+      return;
+    }
+    const grade = d.healthGrade || '?';
+    const gradeCls = grade === 'A' ? 'bg-success' : grade === 'B' ? 'bg-info' : grade === 'C' ? 'bg-warning text-dark' : 'bg-danger';
+    const executed = LP.asArray(d.executedActions);
+    const execHtml = executed.length > 0
+      ? `<div class="mt-2"><strong class="small text-success">Tindakan Otomatis Dijalankan:</strong><ul class="mb-0 ps-3 small">${executed.map(e => `<li><code>${LP.escHtml(e.action)}</code> ${LP.escHtml(e.target || '')}: ${LP.escHtml(e.summary || '')}</li>`).join('')}</ul></div>`
+      : '';
+    box.innerHTML = `
+      <div class="d-flex align-items-center justify-content-between mb-2">
+        <div class="d-flex align-items-center gap-2">
+          <span class="badge ${gradeCls}" style="font-size:13px;">Grade ${LP.escHtml(grade)}</span>
+          <span class="badge ${d.aiPowered ? 'bg-primary' : 'bg-secondary'}" style="font-size:10px;">${d.aiPowered ? 'AI Powered' : 'Heuristic Fallback'}</span>
+        </div>
+        <span class="small text-muted">${LP.escHtml(d.decidedAt ? new Date(d.decidedAt).toLocaleString('id-ID') : '')}</span>
+      </div>
+      <div style="font-size:12.5px;color:var(--text-primary);">${LP.escHtml(d.summary || '')}</div>
+      ${execHtml}
+    `;
+  },
+
+  async loadAiDecisions() {
+    try {
+      const [decRes, cfgRes] = await Promise.all([
+        LP.get('/autoheal/ai-decisions').catch(() => null),
+        LP.get('/autoheal/config').catch(() => null),
+      ]);
+      const modeSel = document.getElementById('ahAutonomyMode');
+      if (modeSel && cfgRes?.data?.aiAutonomyMode) {
+        modeSel.value = cfgRes.data.aiAutonomyMode;
+      }
+      if (decRes?.data?.lastDecision) {
+        this._renderAiSummary(decRes.data.lastDecision);
+      }
+      const listEl = document.getElementById('ahPendingApprovalsList');
+      if (!listEl) return;
+      const approvals = LP.asArray(decRes?.data, 'approvals');
+      if (!approvals.length) {
+        listEl.innerHTML = '<div class="text-muted">Tidak ada antrean persetujuan saat ini.</div>';
+        return;
+      }
+      listEl.innerHTML = approvals.map(a => {
+        const st = a.status || 'pending';
+        const isPending = st === 'pending';
+        const sevCls = a.severity === 'critical' ? 'bg-danger' : a.severity === 'high' ? 'bg-warning text-dark' : 'bg-info text-dark';
+        const hYes = LP.registerInlineHandler('click', () => AutoHealPage.decideApproval(a.id, 'yes'));
+        const hNo = LP.registerInlineHandler('click', () => AutoHealPage.decideApproval(a.id, 'no'));
+        return `
+          <div class="p-2 rounded mb-2" style="background:rgba(255,255,255,0.03);border:1px solid var(--glass-border);">
+            <div class="d-flex justify-content-between align-items-start gap-2">
+              <div style="min-width:0;">
+                <div class="d-flex align-items-center gap-1 flex-wrap mb-1">
+                  <span class="badge ${sevCls}" style="font-size:9px;">${LP.escHtml(a.severity || 'medium')}</span>
+                  <span class="badge bg-secondary" style="font-size:9px;">${LP.escHtml(st)}</span>
+                  <strong style="font-size:12px;">${LP.escHtml(a.title || a.ruleId || 'Action')}</strong>
+                </div>
+                <div class="small text-muted">Action: <code>${LP.escHtml(a.action || a.ruleId || '-')}</code> ${LP.escHtml(a.target || '')}</div>
+                ${a.reasoning || a.aiAdvice ? `<div class="small text-light mt-1">${LP.escHtml(a.reasoning || a.aiAdvice)}</div>` : ''}
+              </div>
+              ${isPending ? `
+                <div class="d-flex gap-1 flex-shrink-0">
+                  <button type="button" class="btn btn-sm btn-outline-success py-0 px-2" style="font-size:11px;" data-lp-on-click="${hYes}">Approve</button>
+                  <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" style="font-size:11px;" data-lp-on-click="${hNo}">Dismiss</button>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    } catch (err) {
+      const listEl = document.getElementById('ahPendingApprovalsList');
+      if (listEl) listEl.innerHTML = `<div class="text-danger">${LP.escHtml(err.message)}</div>`;
+    }
+  },
+
+  async decideApproval(id, decision) {
+    try {
+      const res = await LP.post(`/autoheal/ai-decisions/${encodeURIComponent(id)}/decide`, { decision });
+      if (res?.success) {
+        LP.toast(res.message || `Decision: ${decision}`, 'success');
+        await this.loadAiDecisions();
+      } else {
+        LP.toast(res?.message || 'Failed processing decision', 'error');
+      }
+    } catch (err) {
+      LP.toast('Error: ' + err.message, 'error');
     }
   },
 };

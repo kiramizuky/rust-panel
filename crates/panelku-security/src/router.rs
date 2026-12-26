@@ -151,6 +151,10 @@ where
         .route("/api/autoheal/heal-all", post(autoheal::heal_all))
         .route("/api/autoheal/heal-module", post(autoheal::heal_module))
         .route("/api/autoheal/emergency-clean", post(autoheal::emergency_clean))
+        .route("/api/autoheal/integrity-check", post(autoheal::integrity_check))
+        .route("/api/autoheal/ai-decide", post(autoheal::ai_decide))
+        .route("/api/autoheal/ai-decisions", get(autoheal::list_ai_decisions))
+        .route("/api/autoheal/ai-decisions/{id}/decide", post(autoheal::resolve_ai_decision))
         .route(
             "/api/autoheal/check",
             get(autoheal::run_health_check).post(autoheal::run_health_check),

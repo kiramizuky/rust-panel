@@ -49,6 +49,7 @@
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
     <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="AutoHealPage.refresh"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
     <button class="btn-lp btn-lp-warning btn-lp-sm" data-lp-click="AutoHealPage.runCheck"><i class="bi bi-play-fill me-1"></i> Run Check Now</button>
+    <button class="btn-lp btn-lp-info btn-lp-sm" data-lp-click="AutoHealPage.runAiDecision"><i class="bi bi-cpu-fill me-1"></i> Smart AI Brain</button>
     <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="AutoHealPage.healAll"><i class="bi bi-magic me-1"></i> Heal All Modules</button>
     <button class="btn-lp btn-lp-danger btn-lp-sm" data-lp-click="AutoHealPage.emergencyClean"><i class="bi bi-trash3 me-1"></i> Disk Clean</button>
   </div>
@@ -99,6 +100,9 @@
     </button>
     <button class="ah-tab" data-tab="incidents" data-lp-click="AutoHealPage.switchTab" data-lp-arg="incidents">
       <i class="bi bi-journal-text me-1"></i> Incidents
+    </button>
+    <button class="ah-tab" data-tab="aiops" data-lp-click="AutoHealPage.switchTab" data-lp-arg="aiops">
+      <i class="bi bi-cpu-fill me-1"></i> AI Brain &amp; Integrity
     </button>
   </div>
 
@@ -225,6 +229,54 @@
     </div>
     <div id="ahIncidentList" style="font-size:13px;">
       <div style="padding:20px;text-align:center;color:var(--text-muted);">Loading...</div>
+    </div>
+  </div>
+
+  <!-- ════════════ Tab: AI Brain & Integrity ════════════ -->
+  <div id="tab-aiops" class="ah-tab-content" style="padding:20px;">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+      <div>
+        <h6 style="font-size:14px;font-weight:700;color:var(--text-primary);margin:0;">
+          <i class="bi bi-cpu-fill text-info me-1"></i> Smart AI Brain &amp; System Corruption Self-Healing
+        </h6>
+        <div style="font-size:11px;color:var(--text-muted);">
+          Deteksi korupsi sistem (SQLite, Nginx/Apache syntax, dpkg, systemd failed units, inode/disk) dan pengambilan keputusan otomatis berbasis Multi-AI Key.
+        </div>
+      </div>
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <select id="ahAutonomyMode" class="lp-input" style="width:auto;height:32px;font-size:12px;" data-lp-change="AutoHealPage.saveAutonomyMode">
+          <option value="observe">Observe Only</option>
+          <option value="approval">Approval Required (UI / Telegram)</option>
+          <option value="autonomous">Autonomous Safe-Heal</option>
+        </select>
+        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="AutoHealPage.runIntegrityCheck"><i class="bi bi-shield-check me-1"></i> Scan Integrity</button>
+        <button class="btn-lp btn-lp-warning btn-lp-sm" data-lp-click="AutoHealPage.repairSafeCorruption"><i class="bi bi-wrench-adjustable me-1"></i> Auto-Repair Safe</button>
+        <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="AutoHealPage.runAiDecision"><i class="bi bi-stars me-1"></i> Run AI Diagnosis</button>
+      </div>
+    </div>
+
+    <div id="ahIntegrityGrid" class="row g-3 mb-4">
+      <div class="col-12 text-center py-3 text-muted" style="font-size:12px;">Klik "Scan Integrity" atau buka tab ini untuk memeriksa integritas sistem.</div>
+    </div>
+
+    <div class="row g-3">
+      <div class="col-12 col-lg-6">
+        <div class="lp-glass-card p-3 h-100" style="background:rgba(0,0,0,0.12);">
+          <h6 style="font-size:13px;font-weight:700;margin-bottom:10px;"><i class="bi bi-robot text-primary me-1"></i> Latest AI Assessment</h6>
+          <div id="ahAiSummaryBox" style="font-size:12px;color:var(--text-muted);">Belum ada analisis AI yang dijalankan.</div>
+        </div>
+      </div>
+      <div class="col-12 col-lg-6">
+        <div class="lp-glass-card p-3 h-100" style="background:rgba(0,0,0,0.12);">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <h6 style="font-size:13px;font-weight:700;margin:0;"><i class="bi bi-check2-square text-warning me-1"></i> Pending Approvals Queue</h6>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="AutoHealPage.loadAiDecisions"><i class="bi bi-arrow-clockwise"></i></button>
+          </div>
+          <div id="ahPendingApprovalsList" style="font-size:12px;max-height:320px;overflow-y:auto;">
+            <div class="text-muted">Memuat antrean persetujuan...</div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </div>

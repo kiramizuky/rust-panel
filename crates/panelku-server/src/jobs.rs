@@ -918,6 +918,111 @@ pub fn start_background_jobs(
             }
         }
     });
+
+    // 9. Smart AIOps Integrity & Autonomous Self-Healing Loop (every 5 minutes)
+    let db_aiops = db.clone();
+    let vault_aiops = vault.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(300));
+        let mut aiops_cooldowns: HashMap<String, Instant> = HashMap::new();
+        // Wait for initial boot cycle
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            let cfg_row: Option<(Option<String>,)> =
+                sqlx::query_as("SELECT value FROM settings WHERE key = 'autoheal_config'")
+                    .fetch_optional(&db_aiops)
+                    .await
+                    .ok()
+                    .flatten();
+            let cfg: Value = cfg_row
+                .and_then(|(v,)| v)
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_else(|| json!({ "enabled": true, "aiAutonomyMode": "approval" }));
+            if cfg["enabled"].as_bool() == Some(false) {
+                continue;
+            }
+            let mode = cfg["aiAutonomyMode"].as_str().unwrap_or("approval");
+            if mode == "observe" {
+                continue;
+            }
+            let snapshot = panelku_security::autoheal::collect_integrity_snapshot(&db_aiops).await;
+            if snapshot["hasIssues"].as_bool() != Some(true) {
+                continue;
+            }
+            if !should_alert(&mut aiops_cooldowns, "aiops:sweep") {
+                continue;
+            }
+            let execute_safe = mode == "autonomous";
+            if let Ok(result) = panelku_security::autoheal::run_ai_decision_cycle(
+                &db_aiops,
+                &vault_aiops,
+                None,
+                execute_safe,
+            )
+            .await
+            {
+                let executed = result["executedActions"].as_array().cloned().unwrap_or_default();
+                if !executed.is_empty() {
+                    let lines: Vec<String> = executed
+                        .iter()
+                        .map(|a| {
+                            format!(
+                                "• {}: {}",
+                                a["action"].as_str().unwrap_or("action"),
+                                a["summary"].as_str().unwrap_or("")
+                            )
+                        })
+                        .collect();
+                    let grade = result["healthGrade"].as_str().unwrap_or("?");
+                    dispatch_alerts(
+                        &db_aiops,
+                        &vault_aiops,
+                        &format!(
+                            "[PanelKu Smart AIOps | Grade {grade}] Auto-healing dijalankan:\n{}",
+                            lines.join("\n")
+                        ),
+                    )
+                    .await;
+                }
+
+                let pending = result["pendingApprovals"].as_array().cloned().unwrap_or_default();
+                if !pending.is_empty() {
+                    if let Some((tg_token, tg_chat)) =
+                        load_telegram_credentials(&db_aiops, &vault_aiops).await
+                    {
+                        let url = format!("https://api.telegram.org/bot{tg_token}/sendMessage");
+                        for item in pending.iter().take(5) {
+                            let aid = item["id"].as_str().unwrap_or("");
+                            let title = item["title"].as_str().unwrap_or("Issue");
+                            let act = item["action"].as_str().unwrap_or("manual_review");
+                            let tgt = item["target"].as_str().unwrap_or("");
+                            let reason = item["reasoning"].as_str().unwrap_or("");
+                            let text = format!(
+                                "[PanelKu AIOps Approval]\nIssue: {title}\nProposed: {act} {tgt}\nAlasan: {reason}"
+                            );
+                            let _ = panelku_core::http::post_json(
+                                &url,
+                                &json!({
+                                    "chat_id": tg_chat,
+                                    "text": text,
+                                    "reply_markup": {
+                                        "inline_keyboard": [[
+                                            { "text": "✅ Approve & Execute", "callback_data": format!("apr:{aid}:yes") },
+                                            { "text": "⏳ Pending", "callback_data": format!("apr:{aid}:pending") },
+                                            { "text": "❌ Dismiss", "callback_data": format!("apr:{aid}:no") }
+                                        ]]
+                                    }
+                                }),
+                                10,
+                            )
+                            .await;
+                        }
+                    }
+                }
+            }
+        }
+    });
 }
 
 async fn find_system_ai_user_id(db: &SqlitePool, vault: &SecretVault) -> Option<String> {
@@ -974,27 +1079,47 @@ async fn handle_telegram_approval(db: &SqlitePool, approval_id: &str, decision: 
 
     let (new_status, alert_status, summary) = match decision {
         "yes" => {
-            let mut actions = Vec::new();
-            if src_ip != "host" && !panelku_security::xdr::is_private_or_loopback_ip(&src_ip) {
-                if block_ip_gateway(db, &src_ip, &format!("Admin approved via Telegram ({rule_id})")).await.is_ok() {
-                    actions.push(format!("IP {src_ip} diblokir"));
+            if val["source"].as_str() == Some("aiops") {
+                let act = val["action"].as_str().unwrap_or("manual_review");
+                let tgt = val["target"].as_str().unwrap_or("");
+                let msg = match panelku_security::autoheal::execute_allowlisted_action(
+                    db,
+                    act,
+                    tgt,
+                    "telegram-admin",
+                )
+                .await
+                {
+                    Ok(res) => format!(
+                        "AIOps disetujui ({act} {tgt}): {}",
+                        res["summary"].as_str().unwrap_or("ok")
+                    ),
+                    Err(e) => format!("AIOps gagal ({act} {tgt}): {e}"),
+                };
+                ("approved", "contained", msg)
+            } else {
+                let mut actions = Vec::new();
+                if src_ip != "host" && !panelku_security::xdr::is_private_or_loopback_ip(&src_ip) {
+                    if block_ip_gateway(db, &src_ip, &format!("Admin approved via Telegram ({rule_id})")).await.is_ok() {
+                        actions.push(format!("IP {src_ip} diblokir"));
+                    }
                 }
+                let case_id = Uuid::new_v4().to_string();
+                let _ = sqlx::query(
+                    "INSERT INTO soar_cases (id, title, severity, status, src_ip, alert_id, notes, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, 'investigating', ?4, ?5, 'Approved via Telegram Bot', ?6, ?6)",
+                )
+                .bind(&case_id)
+                .bind(&title)
+                .bind(val["severity"].as_str().unwrap_or("high"))
+                .bind(&src_ip)
+                .bind(&alert_id)
+                .bind(&now)
+                .execute(db)
+                .await;
+                actions.push("SOAR case dibuat".into());
+                ("approved", "contained", format!("Disetujui ({rule_id}): {}", actions.join(", ")))
             }
-            let case_id = Uuid::new_v4().to_string();
-            let _ = sqlx::query(
-                "INSERT INTO soar_cases (id, title, severity, status, src_ip, alert_id, notes, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, 'investigating', ?4, ?5, 'Approved via Telegram Bot', ?6, ?6)",
-            )
-            .bind(&case_id)
-            .bind(&title)
-            .bind(val["severity"].as_str().unwrap_or("high"))
-            .bind(&src_ip)
-            .bind(&alert_id)
-            .bind(&now)
-            .execute(db)
-            .await;
-            actions.push("SOAR case dibuat".into());
-            ("approved", "contained", format!("Disetujui ({rule_id}): {}", actions.join(", ")))
         }
         "pending" => ("pending", "investigating", format!("Ditandai Pending/Investigating ({rule_id})")),
         _ => ("dismissed", "false_positive", format!("Diabaikan ({rule_id})")),
