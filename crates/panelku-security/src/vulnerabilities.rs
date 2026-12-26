@@ -85,7 +85,7 @@ fn enrich_finding(mut f: Value) -> Value {
         "fail2ban_inactive" => (
             "cis",
             "Repeated failed authentication attempts on SSH and web endpoints are not automatically banned.",
-            "sudo apt-get install -y fail2ban || sudo dnf install -y fail2ban\nsudo systemctl enable --now fail2ban\nsudo fail2ban-client status",
+            "sudo apt install -y fail2ban || sudo dnf install -y fail2ban || sudo pacman -S --noconfirm fail2ban\nsudo systemctl enable --now fail2ban\nsudo fail2ban-client status",
             Some("systemctl enable --now fail2ban"),
             true,
         ),
@@ -127,15 +127,15 @@ fn enrich_finding(mut f: Value) -> Value {
         "auto_updates_disabled" => (
             "os",
             "Critical security patches may remain unapplied until manually triggered.",
-            "sudo apt-get install -y unattended-upgrades\nsudo dpkg-reconfigure -f noninteractive unattended-upgrades",
+            "sudo apt install -y unattended-upgrades && sudo dpkg-reconfigure -f noninteractive unattended-upgrades  # or dnf-automatic",
             Some("printf 'APT::Periodic::Update-Package-Lists \"1\";\\nAPT::Periodic::Unattended-Upgrade \"1\";\\n' > /etc/apt/apt.conf.d/20auto-upgrades"),
             true,
         ),
         "os_packages_outdated" => (
             "os",
             "Outdated system packages may contain known CVEs.",
-            "sudo apt-get update && sudo apt-get upgrade -y  # or dnf upgrade -y / pacman -Syu",
-            Some("DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y"),
+            "sudo apt update && sudo apt upgrade -y  # or dnf upgrade -y / pacman -Syu",
+            Some("apt update && apt upgrade -y"),
             true,
         ),
         other if other.starts_with("exposed_port_") => (
