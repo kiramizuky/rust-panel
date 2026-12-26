@@ -311,7 +311,7 @@ pub fn init_socketio(
             clients.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let clients_disc = Arc::clone(&clients);
             socket.on_disconnect(move || {
-                let _ = clients_disc.fetch_update(
+                let _ = clients_disc.try_update(
                     std::sync::atomic::Ordering::Relaxed,
                     std::sync::atomic::Ordering::Relaxed,
                     |n| Some(n.saturating_sub(1)),
