@@ -1,8 +1,39 @@
 {% extends "layout.html" %}
 {% block body %}
 <style>
+  .pl-kpi-card {
+    padding: 14px 16px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 100%;
+    transition: transform 0.18s ease, border-color 0.18s ease;
+  }
+  .pl-kpi-card:hover { transform: translateY(-1px); border-color: rgba(99,102,241,0.35); }
+  .pl-kpi-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    flex-shrink: 0;
+  }
+  .pl-kpi-val { font-size: 20px; font-weight: 700; line-height: 1.1; color: var(--text-primary); }
+  .pl-kpi-lbl { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+
+  .pl-tab-bar {
+    display: flex;
+    border-bottom: 1px solid var(--glass-border);
+    overflow-x: auto;
+    background: rgba(0,0,0,0.12);
+    scrollbar-width: none;
+  }
+  .pl-tab-bar::-webkit-scrollbar { display: none; }
   .pl-tab {
-    padding: 10px 20px;
+    padding: 12px 18px;
     background: transparent;
     border: none;
     color: var(--text-muted);
@@ -13,12 +44,133 @@
     white-space: nowrap;
     border-bottom: 2px solid transparent;
     margin-bottom: -1px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
   .pl-tab:hover { color: var(--text-primary); background: rgba(255,255,255,0.03); }
   .pl-tab.active { color: var(--accent-primary); background: rgba(99,102,241,0.08); border-bottom-color: var(--accent-primary); }
-  .pl-tab-content { display: none; }
-  .pl-tab-content.active { display: block; animation: fadeIn 0.25s ease-out; }
-  @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+  .pl-tab-badge {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 99px;
+    background: rgba(255,255,255,0.08);
+    color: var(--text-secondary);
+  }
+  .pl-tab.active .pl-tab-badge {
+    background: rgba(99,102,241,0.22);
+    color: var(--accent-primary);
+  }
+  .pl-tab-content { display: none; padding: 18px; }
+  .pl-tab-content.active { display: block; animation: plFadeIn 0.22s ease-out; }
+  @keyframes plFadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+
+  .pl-pill-bar {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+  }
+  .pl-pill-bar::-webkit-scrollbar { display: none; }
+  .pl-pill {
+    padding: 5px 12px;
+    border-radius: 99px;
+    border: 1px solid var(--glass-border);
+    background: rgba(255,255,255,0.03);
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .pl-pill:hover { color: var(--text-primary); border-color: rgba(99,102,241,0.4); }
+  .pl-pill.active {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: #fff;
+  }
+
+  .pl-card {
+    position: relative;
+    padding: 16px;
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+    transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  }
+  .pl-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(99,102,241,0.35);
+    box-shadow: 0 10px 24px rgba(0,0,0,0.22);
+  }
+  .pl-card-accent {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 3px;
+    opacity: 0.85;
+  }
+  .pl-desc {
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.45;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    margin-bottom: 10px;
+    min-height: 34px;
+  }
+  .pl-proxy-pill {
+    font-size: 11px;
+    color: #38bdf8;
+    background: rgba(56,189,248,0.09);
+    border: 1px solid rgba(56,189,248,0.2);
+    padding: 4px 8px;
+    border-radius: 6px;
+    margin-bottom: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pl-list-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 16px;
+    border-radius: 10px;
+    border: 1px solid var(--glass-border);
+    background: rgba(255,255,255,0.02);
+    flex-wrap: wrap;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .pl-list-row:hover { border-color: rgba(99,102,241,0.35); background: rgba(255,255,255,0.04); }
+
+  .pl-dropzone {
+    border: 2px dashed var(--glass-border);
+    border-radius: 12px;
+    padding: 30px 20px;
+    text-align: center;
+    transition: all 0.2s ease;
+    cursor: pointer;
+  }
+  .pl-dropzone.dragover {
+    border-color: var(--accent-primary);
+    background: rgba(99,102,241,0.08);
+  }
+
+  .pl-view-toggle .btn-lp { height: 34px; width: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+  .pl-view-toggle .btn-lp.active { background: var(--accent-primary); color: #fff; border-color: var(--accent-primary); }
+
+  @media (max-width: 576px) {
+    .pl-tab-content { padding: 12px; }
+    .pl-kpi-val { font-size: 17px; }
+    .pl-list-actions { width: 100%; justify-content: flex-end; }
+  }
 </style>
 
 <div class="lp-hero-header">
@@ -26,70 +178,128 @@
     <div class="lp-hero-icon"><i class="bi bi-plugin text-info"></i></div>
     <div>
       <h1 class="lp-page-title">Plugins &amp; Marketplace</h1>
-      <p class="lp-page-subtitle">Extend your panel with plugins and custom themes</p>
+      <p class="lp-page-subtitle">Manage installed extensions, proxy endpoints, auto-updates, and marketplace deployments</p>
+    </div>
+  </div>
+</div>
+
+<!-- KPI Summary Strip -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-xl-3">
+    <div class="lp-glass-card pl-kpi-card">
+      <div class="pl-kpi-icon" style="background:rgba(99,102,241,0.14);color:#818cf8;"><i class="bi bi-box-seam"></i></div>
+      <div>
+        <div class="pl-kpi-val" id="kpiInstalled">0</div>
+        <div class="pl-kpi-lbl">Installed Plugins</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-xl-3">
+    <div class="lp-glass-card pl-kpi-card">
+      <div class="pl-kpi-icon" style="background:rgba(56,189,248,0.14);color:#38bdf8;"><i class="bi bi-link-45deg"></i></div>
+      <div>
+        <div class="pl-kpi-val" id="kpiProxied">0</div>
+        <div class="pl-kpi-lbl">Proxied / External</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-xl-3">
+    <div class="lp-glass-card pl-kpi-card">
+      <div class="pl-kpi-icon" style="background:rgba(245,158,11,0.14);color:#f59e0b;"><i class="bi bi-arrow-up-circle"></i></div>
+      <div>
+        <div class="pl-kpi-val" id="kpiUpdates">0</div>
+        <div class="pl-kpi-lbl">Updates Available</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-xl-3">
+    <div class="lp-glass-card pl-kpi-card">
+      <div class="pl-kpi-icon" style="background:rgba(16,185,129,0.14);color:#10b981;"><i class="bi bi-shop"></i></div>
+      <div>
+        <div class="pl-kpi-val" id="kpiMarketplace">—</div>
+        <div class="pl-kpi-lbl">Marketplace Catalog</div>
+      </div>
     </div>
   </div>
 </div>
 
 <div class="lp-glass-card mb-4" style="padding:0;overflow:hidden;">
-  <div style="display:flex;border-bottom:1px solid var(--glass-border);overflow-x:auto;background:rgba(0,0,0,0.1);">
+  <div class="pl-tab-bar">
     <button class="pl-tab active" data-tab="installed" data-lp-click="PluginsPage.switchTab" data-lp-arg="installed">
-      <i class="bi bi-box-seam me-1"></i> Installed
+      <i class="bi bi-box-seam"></i> Installed <span class="pl-tab-badge" id="tabBadgeInstalled">0</span>
     </button>
     <button class="pl-tab" data-tab="marketplace" data-lp-click="PluginsPage.switchTab" data-lp-arg="marketplace">
-      <i class="bi bi-shop me-1"></i> Marketplace
+      <i class="bi bi-shop"></i> Marketplace <span class="pl-tab-badge" id="tabBadgeMarketplace">—</span>
     </button>
     <button class="pl-tab" data-tab="upload" data-lp-click="PluginsPage.switchTab" data-lp-arg="upload">
-      <i class="bi bi-upload me-1"></i> Upload
+      <i class="bi bi-upload"></i> Upload &amp; SDK
     </button>
   </div>
 
   <!-- Tab: Installed -->
-  <div id="tab-installed" class="pl-tab-content active" style="padding:20px;">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
-      <div>
+  <div id="tab-installed" class="pl-tab-content active">
+    <div class="row g-2 align-items-center mb-3">
+      <div class="col-12 col-lg-4">
         <h5 style="font-size:15px;font-weight:600;margin:0;color:var(--text-primary);">
           <i class="bi bi-box-seam text-primary me-1"></i> Installed Plugins
         </h5>
-        <div id="pluginLastChecked" style="font-size:11px;color:var(--text-muted);margin-top:2px;">Update check: Never</div>
+        <div id="pluginLastChecked" style="font-size:11px;color:var(--text-muted);margin-top:2px;">Update check: Not run yet</div>
       </div>
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <select id="pluginCheckInterval" class="lp-input" style="width:145px;font-size:12px;" data-lp-change="PluginsPage.saveInterval" data-lp-pass-value title="Periodic Update Check Interval">
-          <option value="0">Auto-Check: Off</option>
-          <option value="1">Every 1 hour</option>
-          <option value="6">Every 6 hours</option>
-          <option value="12">Every 12 hours</option>
-          <option value="24">Every 24 hours</option>
-        </select>
-        <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="PluginsPage.checkUpdates"><i class="bi bi-arrow-repeat me-1"></i>Check Updates</button>
-        <button class="btn-lp btn-lp-primary btn-lp-sm d-none" id="btnUpdateAllPlugins" data-lp-click="PluginsPage.updateAll"><i class="bi bi-cloud-arrow-down me-1"></i>Update All</button>
-        <input type="text" id="installedFilter" class="lp-input" style="width:180px;font-size:12px;" placeholder="Filter plugins..." data-lp-input="PluginsPage.filterInstalled">
+      <div class="col-12 col-lg-8">
+        <div class="d-flex flex-wrap align-items-center justify-content-lg-end gap-2">
+          <input type="text" id="installedFilter" class="lp-input" style="min-width:160px;flex:1 1 160px;max-width:240px;font-size:12px;" placeholder="Search installed plugins..." data-lp-input="PluginsPage.filterInstalled">
+          <select id="pluginCheckInterval" class="lp-input" style="width:auto;min-width:140px;font-size:12px;" data-lp-change="PluginsPage.saveInterval" data-lp-pass-value title="Periodic Update Check Interval">
+            <option value="0">Auto-Check: Off</option>
+            <option value="1">Every 1 hour</option>
+            <option value="6">Every 6 hours</option>
+            <option value="12">Every 12 hours</option>
+            <option value="24">Every 24 hours</option>
+          </select>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="PluginsPage.checkUpdates"><i class="bi bi-arrow-repeat me-1"></i>Check Updates</button>
+          <button class="btn-lp btn-lp-primary btn-lp-sm d-none" id="btnUpdateAllPlugins" data-lp-click="PluginsPage.updateAll"><i class="bi bi-cloud-arrow-down me-1"></i>Update All</button>
+          <div class="btn-group pl-view-toggle" role="group" aria-label="View mode">
+            <button type="button" id="btnViewGrid" class="btn-lp btn-lp-ghost active" title="Grid View" data-lp-click="PluginsPage.setView" data-lp-arg="grid"><i class="bi bi-grid-3x3-gap"></i></button>
+            <button type="button" id="btnViewList" class="btn-lp btn-lp-ghost" title="List View" data-lp-click="PluginsPage.setView" data-lp-arg="list"><i class="bi bi-list-ul"></i></button>
+          </div>
+        </div>
       </div>
     </div>
-    <div class="row g-3" id="pluginsContainer"></div>
+    <div id="pluginsContainer" class="row g-3"></div>
   </div>
 
   <!-- Tab: Marketplace -->
-  <div id="tab-marketplace" class="pl-tab-content" style="padding:20px;">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
-      <h5 style="font-size:15px;font-weight:600;margin:0;color:var(--text-primary);">
-        <i class="bi bi-shop text-warning me-1"></i> Plugin Marketplace
-      </h5>
-      <div style="display:flex;gap:8px;">
-        <select id="mkCategory" class="lp-input" style="width:140px;font-size:12px;" data-lp-change="PluginsPage.filterMarketplace">
-          <option value="all">All Categories</option>
-          <option value="runtime">Runtime</option>
-          <option value="security">Security</option>
-          <option value="storage">Storage</option>
-          <option value="monitoring">Monitoring</option>
-          <option value="database">Database</option>
-          <option value="network">Network</option>
-          <option value="backup">Backup</option>
-          <option value="smarthome">Smart Home</option>
-        </select>
-        <input type="text" id="mkSearch" class="lp-input" style="width:180px;font-size:12px;" placeholder="Search marketplace..." data-lp-input="PluginsPage.filterMarketplace">
+  <div id="tab-marketplace" class="pl-tab-content">
+    <div class="row g-2 align-items-center mb-3">
+      <div class="col-12 col-md-5">
+        <h5 style="font-size:15px;font-weight:600;margin:0;color:var(--text-primary);">
+          <i class="bi bi-shop text-warning me-1"></i> Plugin Marketplace
+        </h5>
+        <div class="text-muted" style="font-size:11px;margin-top:2px;">One-click deploy curated plugins &amp; services</div>
+      </div>
+      <div class="col-12 col-md-7">
+        <div class="d-flex flex-wrap justify-content-md-end gap-2">
+          <select id="mkStatus" class="lp-input" style="width:auto;min-width:130px;font-size:12px;" data-lp-change="PluginsPage.filterMarketplace">
+            <option value="all">All Status</option>
+            <option value="available">Available</option>
+            <option value="installed">Installed</option>
+          </select>
+          <input type="text" id="mkSearch" class="lp-input" style="min-width:180px;flex:1 1 180px;max-width:260px;font-size:12px;" placeholder="Search marketplace..." data-lp-input="PluginsPage.filterMarketplace">
+        </div>
       </div>
     </div>
+
+    <div class="pl-pill-bar mb-3" id="mkCategoryPills">
+      <button type="button" class="pl-pill active" data-cat="all" data-lp-click="PluginsPage.selectCategory" data-lp-arg="all">All</button>
+      <button type="button" class="pl-pill" data-cat="runtime" data-lp-click="PluginsPage.selectCategory" data-lp-arg="runtime">Runtime</button>
+      <button type="button" class="pl-pill" data-cat="security" data-lp-click="PluginsPage.selectCategory" data-lp-arg="security">Security</button>
+      <button type="button" class="pl-pill" data-cat="storage" data-lp-click="PluginsPage.selectCategory" data-lp-arg="storage">Storage</button>
+      <button type="button" class="pl-pill" data-cat="monitoring" data-lp-click="PluginsPage.selectCategory" data-lp-arg="monitoring">Monitoring</button>
+      <button type="button" class="pl-pill" data-cat="database" data-lp-click="PluginsPage.selectCategory" data-lp-arg="database">Database</button>
+      <button type="button" class="pl-pill" data-cat="network" data-lp-click="PluginsPage.selectCategory" data-lp-arg="network">Network</button>
+      <button type="button" class="pl-pill" data-cat="backup" data-lp-click="PluginsPage.selectCategory" data-lp-arg="backup">Backup</button>
+      <button type="button" class="pl-pill" data-cat="smarthome" data-lp-click="PluginsPage.selectCategory" data-lp-arg="smarthome">Smart Home</button>
+    </div>
+
     <div class="row g-3" id="marketplaceContainer">
       <div class="col-12" style="text-align:center;padding:30px;color:var(--text-muted);">
         <i class="bi bi-arrow-clockwise spin me-2"></i>Loading marketplace...
@@ -98,43 +308,44 @@
   </div>
 
   <!-- Tab: Upload -->
-  <div id="tab-upload" class="pl-tab-content" style="padding:20px;">
+  <div id="tab-upload" class="pl-tab-content">
     <div class="row g-3">
-      <div class="col-12 col-md-6">
-        <div class="lp-glass-card" style="background:rgba(0,0,0,0.08);">
-          <h5 style="font-size:14px;font-weight:600;margin-bottom:12px;">
-            <i class="bi bi-upload text-success me-1"></i> Upload Plugin
+      <div class="col-12 col-lg-6">
+        <div class="lp-glass-card h-100" style="background:rgba(0,0,0,0.08);padding:20px;">
+          <h5 style="font-size:14px;font-weight:600;margin-bottom:10px;">
+            <i class="bi bi-upload text-success me-1"></i> Upload Plugin Package
           </h5>
           <p style="font-size:12px;color:var(--text-muted);margin-bottom:14px;">
-            Upload a plugin zip file. It must contain a valid <code>plugin.json</code> manifest.
+            Upload a plugin archive (<code>.zip</code>) containing a valid <code>plugin.json</code> manifest.
           </p>
-          <div style="border:2px dashed var(--glass-border);border-radius:10px;padding:24px;text-align:center;">
-            <i class="bi bi-file-zip" style="font-size:32px;color:var(--text-muted);display:block;margin-bottom:8px;"></i>
-            <p style="font-size:12px;color:var(--text-secondary);margin-bottom:10px;">Select a .zip plugin file</p>
-            <button class="btn-lp btn-lp-primary" data-lp-click="PluginsPage.triggerUpload">
-              <i class="bi bi-folder2-open me-1"></i> Browse
+          <div class="pl-dropzone" id="pluginDropzone" data-lp-click="PluginsPage.triggerUpload">
+            <i class="bi bi-file-earmark-zip" style="font-size:36px;color:var(--accent-primary);display:block;margin-bottom:8px;"></i>
+            <div style="font-size:13px;font-weight:600;color:var(--text-primary);margin-bottom:4px;">Drop .zip file here or click to browse</div>
+            <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:12px;">Max archive size follows panel upload policy</div>
+            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm">
+              <i class="bi bi-folder2-open me-1"></i> Select Archive
             </button>
           </div>
           <input type="file" id="pluginUploadInput" accept=".zip" style="display:none;" data-lp-change="PluginsPage.uploadPlugin" data-lp-pass-self>
         </div>
       </div>
-      <div class="col-12 col-md-6">
-        <div class="lp-glass-card" style="background:rgba(0,0,0,0.08);">
-          <h5 style="font-size:14px;font-weight:600;margin-bottom:12px;">
-            <i class="bi bi-info-circle text-info me-1"></i> Plugin SDK
+      <div class="col-12 col-lg-6">
+        <div class="lp-glass-card h-100" style="background:rgba(0,0,0,0.08);padding:20px;">
+          <h5 style="font-size:14px;font-weight:600;margin-bottom:10px;">
+            <i class="bi bi-code-square text-info me-1"></i> Plugin Manifest SDK
           </h5>
           <p style="font-size:12px;color:var(--text-secondary);line-height:1.6;">
-            Each plugin must have this structure:
+            Recommended package directory layout:
           </p>
-          <pre style="background:rgba(0,0,0,0.15);padding:10px;border-radius:6px;font-family:monospace;font-size:11px;line-height:1.5;color:var(--text-secondary);">
+          <pre style="background:rgba(0,0,0,0.22);padding:12px;border-radius:8px;font-family:monospace;font-size:11.5px;line-height:1.55;color:var(--text-secondary);overflow-x:auto;border:1px solid var(--glass-border);">
 plugin-name/
   plugin.json      # Manifest (required)
   index.js         # Entry point (required)
   package.json     # Dependencies (optional)
   public/          # Static assets (optional)
-  views/           # EJS templates (optional)</pre>
-          <p style="font-size:12px;color:var(--text-secondary);margin-top:8px;">
-            The <code>plugin.json</code> must include: <code>name</code>, <code>version</code>, <code>description</code>, <code>icon</code>
+  templates/       # UI templates (optional)</pre>
+          <p style="font-size:12px;color:var(--text-secondary);margin-top:8px;margin-bottom:0;">
+            Required keys in <code>plugin.json</code>: <code>name</code>, <code>version</code>, <code>description</code>, <code>icon</code>.
           </p>
         </div>
       </div>
@@ -145,8 +356,8 @@ plugin-name/
 <!-- Plugin Config Modal -->
 <div class="modal fade" id="pluginConfigModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content lp-glass-card" style="border:1px solid rgba(255,255,255,0.1);background:rgba(20,20,25,0.95);backdrop-filter:blur(10px);border-radius:12px;">
-      <div class="modal-header" style="border-bottom:1px solid rgba(255,255,255,0.1);padding:15px 20px;">
+    <div class="modal-content lp-glass-card" style="border:1px solid var(--glass-border);background:var(--bg-secondary, rgba(20,20,25,0.98));border-radius:14px;">
+      <div class="modal-header" style="border-bottom:1px solid var(--glass-border);padding:15px 20px;">
         <h5 class="modal-title font-mono" id="modalTitle" style="font-size:15px;font-weight:600;color:var(--text-primary);">Configure Plugin</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
@@ -157,13 +368,13 @@ plugin-name/
           <label class="lp-label">Plugin Name</label>
           <input type="text" id="configPluginName" class="form-control lp-input w-100" readonly style="background:rgba(0,0,0,0.2);color:var(--text-muted);border-radius:8px;height:38px;padding:0 12px;font-size:13px;">
         </div>
-        <div class="mb-3">
+        <div class="mb-2">
           <label class="lp-label">Proxy Target URL (Optional)</label>
-          <input type="url" id="configProxyUrl" class="form-control lp-input w-100" placeholder="e.g. http://192.168.1.100:8080">
-          <small style="color:var(--text-muted);font-size:11px;margin-top:6px;display:block;">Leave blank for local plugin. If configured, requests proxy to the target URL.</small>
+          <input type="url" id="configProxyUrl" class="form-control lp-input w-100 font-mono" placeholder="e.g. http://192.168.1.100:8080">
+          <small style="color:var(--text-muted);font-size:11px;margin-top:6px;display:block;">Leave blank for local plugin. If set, requests proxy directly to the target URL.</small>
         </div>
       </div>
-      <div class="modal-footer" style="border-top:1px solid rgba(255,255,255,0.1);padding:15px 20px;">
+      <div class="modal-footer" style="border-top:1px solid var(--glass-border);padding:14px 20px;">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
         <button type="button" class="btn-lp btn-lp-primary" data-lp-click="PluginsPage.submitConfig">Save</button>
       </div>
@@ -174,9 +385,13 @@ plugin-name/
 <script>
   const PluginsPage = (() => {
     let bsModal = null;
+    let installedData = [];
     let marketplaceData = [];
+    let currentCategory = 'all';
+    let currentView = localStorage.getItem('lp_plugins_view') || 'grid';
 
-    // ── Tab Switching ────────────────────────────────────
+    function esc(v) { return LP.escHtml(String(v ?? '')); }
+
     function switchTab(tabId) {
       document.querySelectorAll('.pl-tab').forEach(t => t.classList.remove('active'));
       document.querySelectorAll('.pl-tab-content').forEach(t => t.classList.remove('active'));
@@ -184,21 +399,47 @@ plugin-name/
       if (btn) btn.classList.add('active');
       const content = document.getElementById(`tab-${tabId}`);
       if (content) content.classList.add('active');
-      if (tabId === 'marketplace') loadMarketplace();
+      if (tabId === 'marketplace' && marketplaceData.length === 0) loadMarketplace();
     }
 
-    // ── Installed Plugins ────────────────────────────────
+    function setView(view) {
+      currentView = view === 'list' ? 'list' : 'grid';
+      localStorage.setItem('lp_plugins_view', currentView);
+      document.getElementById('btnViewGrid')?.classList.toggle('active', currentView === 'grid');
+      document.getElementById('btnViewList')?.classList.toggle('active', currentView === 'list');
+      renderInstalled(installedData);
+    }
+
+    function updateKpis() {
+      const installed = installedData.filter(p => p.installed);
+      const proxied = installed.filter(p => !!p.proxyUrl).length;
+      const updates = installed.filter(p => !!p.updateAvailable).length;
+
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+      setTxt('kpiInstalled', installed.length);
+      setTxt('kpiProxied', proxied);
+      setTxt('kpiUpdates', updates);
+      setTxt('tabBadgeInstalled', installed.length);
+      if (marketplaceData.length > 0) {
+        setTxt('kpiMarketplace', marketplaceData.length);
+        setTxt('tabBadgeMarketplace', marketplaceData.length);
+      }
+    }
+
     async function loadInstalled() {
       try {
         const res = await LP.get('/plugins');
         if (res?.success) {
           const payload = res.data;
-          const plugins = LP.asArray(payload, 'plugins');
+          installedData = LP.asArray(payload, 'plugins');
           const policy = payload?.policy || null;
-          renderPolicyBar(plugins, policy);
-          renderInstalled(plugins);
+          renderPolicyBar(installedData, policy);
+          updateKpis();
+          renderInstalled(installedData);
         }
-      } catch { LP.toast('Failed to load plugins', 'error'); }
+      } catch {
+        LP.toast('Failed to load plugins', 'error');
+      }
     }
 
     function renderPolicyBar(plugins, policy) {
@@ -221,132 +462,205 @@ plugin-name/
     }
 
     function renderInstalled(plugins) {
-      plugins = LP.asArray(plugins).filter(p => p.installed);
-      
+      const q = (document.getElementById('installedFilter')?.value || '').trim().toLowerCase();
+      const list = LP.asArray(plugins).filter(p => p.installed && (
+        !q ||
+        String(p.name || '').toLowerCase().includes(q) ||
+        String(p.description || '').toLowerCase().includes(q) ||
+        String(p.id || '').toLowerCase().includes(q)
+      ));
+
       const container = document.getElementById('pluginsContainer');
-      if (!plugins || plugins.length === 0) {
-        container.innerHTML = '<div class="col-12"><div style="text-align:center;padding:40px;color:var(--text-muted);"><i class="bi bi-inbox" style="font-size:40px;display:block;margin-bottom:10px;"></i>No plugins installed yet.<br>Check the Marketplace tab to install available plugins.</div></div>';
+      if (!container) return;
+      document.getElementById('btnViewGrid')?.classList.toggle('active', currentView === 'grid');
+      document.getElementById('btnViewList')?.classList.toggle('active', currentView === 'list');
+
+      if (list.length === 0) {
+        container.className = 'row g-3';
+        container.innerHTML = '<div class="col-12"><div style="text-align:center;padding:44px 20px;color:var(--text-muted);"><i class="bi bi-inbox" style="font-size:40px;display:block;margin-bottom:10px;opacity:0.7;"></i>No matching plugins installed.<br><small>Switch to the <strong>Marketplace</strong> tab to deploy plugins.</small></div></div>';
         return;
       }
-      container.innerHTML = plugins.map(p => `
-        <div class="col-md-6 col-lg-4">
-          <div class="lp-glass-card h-100 d-flex flex-column" style="padding:18px;">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px;">
-              <div style="display:flex;align-items:center;gap:10px;">
-                <div style="width:40px;height:40px;border-radius:10px;background:rgba(0,0,0,0.15);display:flex;align-items:center;justify-content:center;">
-                  <i class="bi ${p.icon || 'bi-plugin'}" style="color:${p.color || '#38bdf8'};font-size:20px;"></i>
+
+      if (currentView === 'list') {
+        container.className = 'd-flex flex-column gap-2';
+        container.innerHTML = list.map(p => {
+          const accent = esc(p.color || '#38bdf8');
+          const name = esc(p.name || p.id);
+          const id = esc(p.id || '');
+          const openHref = esc(p.path || '/plugins/' + (p.id || p.name));
+          return `
+            <div class="pl-list-row">
+              <div style="width:38px;height:38px;border-radius:10px;background:rgba(0,0,0,0.2);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                <i class="bi ${esc(p.icon || 'bi-plugin')}" style="color:${accent};font-size:18px;"></i>
+              </div>
+              <div style="flex:1 1 220px;min-width:0;">
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                  <strong style="font-size:13.5px;color:var(--text-primary);">${name}</strong>
+                  <span style="font-size:11px;color:var(--text-muted);">v${esc(p.version || '0.0.0')}</span>
+                  ${p.updateAvailable ? `<span class="lp-badge lp-badge-warning" style="font-size:9px;">Update v${esc(p.latestVersion)}</span>` : '<span class="lp-badge lp-badge-success" style="font-size:9px;">Active</span>'}
+                  ${p.proxyUrl ? `<span class="lp-badge lp-badge-info" style="font-size:9px;"><i class="bi bi-link-45deg me-1"></i>Proxied</span>` : ''}
                 </div>
-                <div>
-                  <div style="font-weight:600;font-size:14px;color:var(--text-primary);">${p.name}</div>
-                  <div style="font-size:11px;color:var(--text-muted);">v${p.version}${p.updateAvailable ? ` → <span class="text-warning">v${p.latestVersion}</span>` : ''}</div>
+                <div style="font-size:11.5px;color:var(--text-secondary);" class="text-truncate">${esc(p.description || '')}</div>
+              </div>
+              <div class="d-flex align-items-center gap-2 pl-list-actions">
+                <div class="form-check form-switch mb-0 me-1" title="Auto-Update">
+                  <input class="form-check-input" type="checkbox" ${p.autoUpdate ? 'checked' : ''} data-lp-on-change="${LP.registerInlineHandler('change', function () { PluginsPage.toggleAutoUpdate(p.id, this.checked); })}">
+                </div>
+                ${p.updateAvailable ? `<button class="btn-lp btn-lp-sm" style="background:var(--accent-warning);color:#fff;border:none;" data-lp-on-click="${LP.registerInlineHandler('click', function () { PluginsPage.update(p.id, this); })}"><i class="bi bi-arrow-up-circle-fill me-1"></i>Update</button>` : ''}
+                <a href="${openHref}" target="${p.proxyUrl ? '_blank' : '_self'}" class="btn-lp btn-lp-primary btn-lp-sm" style="text-decoration:none;">Open</a>
+                <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-on-click="${LP.registerInlineHandler('click', function () { PluginsPage.showConfigModal(p.id, p.name || p.id, p.proxyUrl || '', 'update'); })}" title="Configure Proxy"><i class="bi bi-gear"></i></button>
+                <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-on-click="${LP.registerInlineHandler('click', function () { PluginsPage.uninstall(p.id, p.name || p.id); })}" title="Uninstall"><i class="bi bi-trash"></i></button>
+              </div>
+            </div>
+          `;
+        }).join('');
+        return;
+      }
+
+      container.className = 'row g-3';
+      container.innerHTML = list.map(p => {
+        const accent = esc(p.color || '#38bdf8');
+        const name = esc(p.name || p.id);
+        const openHref = esc(p.path || '/plugins/' + (p.id || p.name));
+        return `
+          <div class="col-12 col-sm-6 col-xl-4">
+            <div class="lp-glass-card pl-card">
+              <div class="pl-card-accent" style="background:${accent};"></div>
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;">
+                <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                  <div style="width:42px;height:42px;border-radius:11px;background:rgba(0,0,0,0.2);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                    <i class="bi ${esc(p.icon || 'bi-plugin')}" style="color:${accent};font-size:20px;"></i>
+                  </div>
+                  <div style="min-width:0;">
+                    <div class="text-truncate" style="font-weight:600;font-size:14px;color:var(--text-primary);">${name}</div>
+                    <div style="font-size:11px;color:var(--text-muted);">v${esc(p.version || '0.0.0')}${p.updateAvailable ? ` &rarr; <span class="text-warning">v${esc(p.latestVersion)}</span>` : ''}</div>
+                  </div>
+                </div>
+                <div class="d-flex flex-column align-items-end gap-1 flex-shrink-0">
+                  ${p.updateAvailable ? '<span class="lp-badge lp-badge-warning" style="font-size:9px;">Update</span>' : '<span class="lp-badge lp-badge-success" style="font-size:9px;">Active</span>'}
+                  ${p.proxyUrl ? '<span class="lp-badge lp-badge-info" style="font-size:9px;">Proxied</span>' : ''}
                 </div>
               </div>
-              ${p.updateAvailable ? '<span class="lp-badge lp-badge-warning" style="font-size:9px;">Update</span>' : ''}
-            </div>
-            <p style="font-size:12px;color:var(--text-secondary);flex-grow:1;margin-bottom:10px;">${p.description || ''}</p>
-            ${p.proxyUrl ? `<div style="font-size:11px;color:#38bdf8;background:rgba(56,189,248,0.08);padding:5px 8px;border-radius:6px;margin-bottom:8px;"><i class="bi bi-link-45deg"></i> ${p.proxyUrl}</div>` : ''}
-            <div class="form-check form-switch mb-2" style="font-size:11.5px;color:var(--text-muted);">
-              <input class="form-check-input" type="checkbox" ${p.autoUpdate ? 'checked' : ''} data-lp-on-change="${LP.registerInlineHandler('change', function () { PluginsPage.toggleAutoUpdate(p.id, this.checked); })}">
-              <label class="form-check-label">Auto-Update</label>
-            </div>
-            <div style="display:flex;gap:6px;align-items:center;margin-top:auto;flex-wrap:wrap;">
-              ${p.updateAvailable ? `<button class="btn-lp flex-grow-1 text-center" style="background:var(--accent-warning);color:#fff;font-size:12px;font-weight:600;border-radius:8px;height:34px;padding:0 8px;border:none;display:inline-flex;align-items:center;justify-content:center;" data-lp-on-click="${LP.registerInlineHandler('click', function () { PluginsPage.update(p.id, this); })}"><i class="bi bi-arrow-up-circle-fill me-1"></i>Update</button>` : ''}
-              <a href="${p.path || '/plugins/' + (p.id || p.name)}" target="${p.proxyUrl ? '_blank' : '_self'}" class="btn-lp btn-lp-primary flex-grow-1 text-center" style="text-decoration:none;height:34px;padding:0 12px;font-size:13px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;">Open</a>
-              <button class="btn-lp btn-lp-ghost" style="width:34px;height:34px;padding:0;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;" data-lp-on-click="${LP.registerInlineHandler('click', function () { PluginsPage.showConfigModal(p.id, p.name.replace(/'/g, "\\'"), p.proxyUrl || '', 'update'); })}" title="Config"><i class="bi bi-gear" style="font-size:15px;line-height:1;"></i></button>
-              <button class="btn-lp btn-lp-ghost text-danger" style="width:34px;height:34px;padding:0;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;" data-lp-on-click="${LP.registerInlineHandler('click', function () { PluginsPage.uninstall(p.id); })}" title="Uninstall"><i class="bi bi-trash" style="font-size:15px;line-height:1;"></i></button>
+              <p class="pl-desc">${esc(p.description || '')}</p>
+              ${p.proxyUrl ? `<div class="pl-proxy-pill" title="${esc(p.proxyUrl)}"><i class="bi bi-link-45deg me-1"></i>${esc(p.proxyUrl)}</div>` : ''}
+              <div class="d-flex align-items-center justify-content-between mb-2" style="font-size:11.5px;color:var(--text-muted);">
+                <div class="form-check form-switch mb-0">
+                  <input class="form-check-input" type="checkbox" ${p.autoUpdate ? 'checked' : ''} data-lp-on-change="${LP.registerInlineHandler('change', function () { PluginsPage.toggleAutoUpdate(p.id, this.checked); })}">
+                  <label class="form-check-label">Auto-Update</label>
+                </div>
+                <span class="font-mono" style="font-size:10px;opacity:0.7;">${esc(p.id)}</span>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;margin-top:auto;flex-wrap:wrap;">
+                ${p.updateAvailable ? `<button class="btn-lp flex-grow-1 text-center" style="background:var(--accent-warning);color:#fff;font-size:12px;font-weight:600;border-radius:8px;height:34px;padding:0 10px;border:none;display:inline-flex;align-items:center;justify-content:center;" data-lp-on-click="${LP.registerInlineHandler('click', function () { PluginsPage.update(p.id, this); })}"><i class="bi bi-arrow-up-circle-fill me-1"></i>Update</button>` : ''}
+                <a href="${openHref}" target="${p.proxyUrl ? '_blank' : '_self'}" class="btn-lp btn-lp-primary flex-grow-1 text-center" style="text-decoration:none;height:34px;padding:0 12px;font-size:12.5px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;">Open</a>
+                <button class="btn-lp btn-lp-ghost" style="width:34px;height:34px;padding:0;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;" data-lp-on-click="${LP.registerInlineHandler('click', function () { PluginsPage.showConfigModal(p.id, p.name || p.id, p.proxyUrl || '', 'update'); })}" title="Configure Proxy"><i class="bi bi-gear" style="font-size:14px;"></i></button>
+                <button class="btn-lp btn-lp-ghost text-danger" style="width:34px;height:34px;padding:0;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;" data-lp-on-click="${LP.registerInlineHandler('click', function () { PluginsPage.uninstall(p.id, p.name || p.id); })}" title="Uninstall"><i class="bi bi-trash" style="font-size:14px;"></i></button>
+              </div>
             </div>
           </div>
-        </div>
-      `).join('');
+        `;
+      }).join('');
     }
 
     function filterInstalled() {
-      const q = document.getElementById('installedFilter').value.toLowerCase();
-      document.querySelectorAll('#pluginsContainer > div').forEach(el => {
-        el.style.display = el.textContent.toLowerCase().includes(q) ? '' : 'none';
-      });
+      renderInstalled(installedData);
     }
 
-    // ── Marketplace ──────────────────────────────────────
+    function selectCategory(cat) {
+      currentCategory = cat || 'all';
+      document.querySelectorAll('#mkCategoryPills .pl-pill').forEach(el => {
+        el.classList.toggle('active', el.dataset.cat === currentCategory);
+      });
+      filterMarketplace();
+    }
+
     async function loadMarketplace() {
       const container = document.getElementById('marketplaceContainer');
-      container.innerHTML = '<div class="col-12" style="text-align:center;padding:30px;color:var(--text-muted);"><div class="spinner-border spinner-border-sm me-2"></div>Loading marketplace...</div>';
+      if (container) container.innerHTML = '<div class="col-12" style="text-align:center;padding:30px;color:var(--text-muted);"><div class="spinner-border spinner-border-sm me-2"></div>Loading marketplace...</div>';
       try {
         const res = await LP.get('/plugins/marketplace');
         if (res?.success) {
           marketplaceData = LP.asArray(res.data, 'plugins', 'marketplace');
+          updateKpis();
           filterMarketplace();
-        } else {
+        } else if (container) {
           container.innerHTML = '<div class="col-12" style="text-align:center;padding:30px;color:var(--accent-danger);">Failed to load marketplace</div>';
         }
       } catch {
-        container.innerHTML = '<div class="col-12" style="text-align:center;padding:30px;color:var(--accent-danger);">Error loading marketplace</div>';
+        if (container) container.innerHTML = '<div class="col-12" style="text-align:center;padding:30px;color:var(--accent-danger);">Error loading marketplace</div>';
       }
     }
 
     function filterMarketplace() {
-      const cat = document.getElementById('mkCategory').value;
-      const q = document.getElementById('mkSearch').value.toLowerCase();
+      const status = document.getElementById('mkStatus')?.value || 'all';
+      const q = (document.getElementById('mkSearch')?.value || '').trim().toLowerCase();
       const filtered = LP.asArray(marketplaceData).filter(p => {
-        if (cat !== 'all' && p.category !== cat) return false;
-        if (q && !(p.name || '').toLowerCase().includes(q) && !(p.description || '').toLowerCase().includes(q)) return false;
+        if (currentCategory !== 'all' && p.category !== currentCategory) return false;
+        if (status === 'installed' && !p.installed) return false;
+        if (status === 'available' && p.installed) return false;
+        if (q && !(p.name || '').toLowerCase().includes(q) && !(p.description || '').toLowerCase().includes(q) && !(p.category || '').toLowerCase().includes(q)) return false;
         return true;
       });
 
       const container = document.getElementById('marketplaceContainer');
+      if (!container) return;
       if (filtered.length === 0) {
-        container.innerHTML = '<div class="col-12" style="text-align:center;padding:30px;color:var(--text-muted);">No matching plugins found</div>';
+        container.innerHTML = '<div class="col-12" style="text-align:center;padding:36px;color:var(--text-muted);"><i class="bi bi-search" style="font-size:28px;display:block;margin-bottom:8px;opacity:0.6;"></i>No matching plugins found</div>';
         return;
       }
-      container.innerHTML = filtered.map(p => `
-        <div class="col-md-6 col-lg-4">
-          <div class="lp-glass-card h-100 d-flex flex-column" style="padding:18px;">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px;">
-              <div style="display:flex;align-items:center;gap:10px;">
-                <div style="width:40px;height:40px;border-radius:10px;background:rgba(0,0,0,0.15);display:flex;align-items:center;justify-content:center;">
-                  <i class="bi ${p.icon || 'bi-plugin'}" style="color:${p.color || '#38bdf8'};font-size:20px;"></i>
+      container.innerHTML = filtered.map(p => {
+        const accent = esc(p.color || '#38bdf8');
+        const openHref = esc(p.path || '/plugins/' + p.id);
+        return `
+          <div class="col-12 col-sm-6 col-xl-4">
+            <div class="lp-glass-card pl-card">
+              <div class="pl-card-accent" style="background:${accent};"></div>
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;">
+                <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                  <div style="width:42px;height:42px;border-radius:11px;background:rgba(0,0,0,0.2);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                    <i class="bi ${esc(p.icon || 'bi-plugin')}" style="color:${accent};font-size:20px;"></i>
+                  </div>
+                  <div style="min-width:0;">
+                    <div class="text-truncate" style="font-weight:600;font-size:14px;color:var(--text-primary);">${esc(p.name)}</div>
+                    <div style="font-size:11px;color:var(--text-muted);">v${esc(p.version)} &middot; ${esc(p.author || 'PanelKu')}</div>
+                  </div>
                 </div>
-                <div>
-                  <div style="font-weight:600;font-size:14px;color:var(--text-primary);">${p.name}</div>
-                  <div style="font-size:11px;color:var(--text-muted);">v${p.version} · ${p.author}</div>
-                </div>
+                <span class="lp-badge lp-badge-ghost flex-shrink-0" style="font-size:9px;text-transform:uppercase;">${esc(p.category || 'general')}</span>
               </div>
-              <span class="lp-badge lp-badge-ghost" style="font-size:9px;text-transform:uppercase;">${p.category}</span>
-            </div>
-            <p style="font-size:12px;color:var(--text-secondary);flex-grow:1;margin-bottom:8px;">${p.description}</p>
-            <div style="font-size:11px;color:var(--text-muted);margin-bottom:10px;">
-              <i class="bi bi-download me-1"></i> ${p.downloads || 0} downloads
-            </div>
-            <div>
-              ${p.installed
-                ? `<a href="${p.path || '/plugins/' + p.id}" target="${p.proxyUrl ? '_blank' : '_self'}" class="btn-lp btn-lp-primary w-100 text-center" style="padding:8px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;"><i class="bi bi-box-arrow-up-right me-1"></i> Open</a>`
-                : `<button class="btn-lp btn-lp-primary w-100" data-lp-on-click="${LP.registerInlineHandler('click', function () { PluginsPage.showConfigModal(p.id, p.name.replace(/'/g, "\\'"), '', 'install'); })}"><i class="bi bi-rocket-takeoff me-1"></i> Deploy</button>`
-              }
+              <p class="pl-desc">${esc(p.description || '')}</p>
+              <div class="d-flex justify-content-between align-items-center mb-2" style="font-size:11px;color:var(--text-muted);">
+                <span><i class="bi bi-download me-1"></i>${esc(p.downloads || 0)} downloads</span>
+                ${p.installed ? '<span class="text-success"><i class="bi bi-check-circle-fill me-1"></i>Installed</span>' : ''}
+              </div>
+              <div style="margin-top:auto;">
+                ${p.installed
+                  ? `<a href="${openHref}" target="${p.proxyUrl ? '_blank' : '_self'}" class="btn-lp btn-lp-ghost w-100 text-center" style="height:36px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;"><i class="bi bi-box-arrow-up-right me-1"></i> Open</a>`
+                  : `<button class="btn-lp btn-lp-primary w-100" style="height:36px;" data-lp-on-click="${LP.registerInlineHandler('click', function () { PluginsPage.showConfigModal(p.id, p.name || p.id, '', 'install'); })}"><i class="bi bi-rocket-takeoff me-1"></i> Deploy</button>`
+                }
+              </div>
             </div>
           </div>
-        </div>
-      `).join('');
+        `;
+      }).join('');
     }
 
-    // ── Plugin Upload ────────────────────────────────────
     function triggerUpload() {
-      document.getElementById('pluginUploadInput').click();
+      document.getElementById('pluginUploadInput')?.click();
     }
 
     async function uploadPlugin(input) {
       const file = input.files[0];
       if (!file) return;
-      LP.toast('Plugin upload feature requires server-side processing. For now, extract the zip to /opt/panelku/plugins/ and refresh.', 'info');
+      LP.toast('Plugin upload requires server-side archive extraction. Extract the zip to /opt/panelku/plugins/ and refresh.', 'info');
       input.value = '';
     }
 
-    // ── Config Modal ─────────────────────────────────────
     function showConfigModal(id, name, proxyUrl, mode) {
       document.getElementById('configPluginId').value = id;
       document.getElementById('configMode').value = mode;
       document.getElementById('configPluginName').value = name;
       document.getElementById('configProxyUrl').value = proxyUrl || '';
-      document.getElementById('modalTitle').textContent = mode === 'install' ? `Install ${name}` : `Configure ${name}`;
+      document.getElementById('modalTitle').textContent = mode === 'install' ? `Deploy ${name}` : `Configure ${name}`;
       if (!bsModal) bsModal = new bootstrap.Modal(document.getElementById('pluginConfigModal'));
       bsModal.show();
     }
@@ -362,30 +676,38 @@ plugin-name/
         if (res?.success) {
           LP.toast(res.message, 'success');
           if (bsModal) bsModal.hide();
-          loadInstalled();
+          await loadInstalled();
           if (marketplaceData.length > 0) loadMarketplace();
         } else {
           const errMsg = res?.message || 'Action failed';
           LP.toast(errMsg, 'error');
-          if (mode === 'install') {
-            LP.showManualInstallModal(pluginName, errMsg);
-          }
+          if (mode === 'install') LP.showManualInstallModal(pluginName, errMsg);
         }
       } catch (err) {
         const errMsg = err?.message || 'Error submitting configuration';
         LP.toast(errMsg, 'error');
-        if (mode === 'install') {
-          LP.showManualInstallModal(pluginName, errMsg);
-        }
+        if (mode === 'install') LP.showManualInstallModal(pluginName, errMsg);
       }
     }
 
-    async function uninstall(id) {
+    async function uninstall(id, name) {
+      const confirmed = await LP.confirm(
+        `Uninstall plugin <strong>${esc(name || id)}</strong>?<br><small class="text-muted">Plugin files and proxy configuration will be removed.</small>`,
+        'Uninstall Plugin'
+      );
+      if (!confirmed) return;
       try {
         const res = await LP.post('/plugins/uninstall', { id });
-        if (res?.success) { LP.toast(res.message, 'success'); loadInstalled(); }
-        else LP.toast(res?.message || 'Failed to uninstall', 'error');
-      } catch { LP.toast('Uninstallation error', 'error'); }
+        if (res?.success) {
+          LP.toast(res.message, 'success');
+          await loadInstalled();
+          if (marketplaceData.length > 0) loadMarketplace();
+        } else {
+          LP.toast(res?.message || 'Failed to uninstall', 'error');
+        }
+      } catch {
+        LP.toast('Uninstallation error', 'error');
+      }
     }
 
     async function update(id, btn) {
@@ -395,10 +717,7 @@ plugin-name/
       try {
         const res = await LP.post('/plugins/update', { id });
         if (res?.success && res.data?.processId) {
-          LP.ProcessModal.open(res.data.processId, {
-            title: `Updating ${id}`,
-            onComplete: () => loadInstalled()
-          });
+          LP.ProcessModal.open(res.data.processId, { title: `Updating ${id}`, onComplete: () => loadInstalled() });
         } else if (res?.success) {
           LP.toast(res.message, 'success');
           loadInstalled();
@@ -411,18 +730,17 @@ plugin-name/
         const errMsg = err?.message || 'Update error';
         LP.toast(errMsg, 'error');
         LP.showManualInstallModal(id, errMsg);
+      } finally {
+        btn.innerHTML = orig;
+        btn.disabled = false;
       }
-      finally { btn.innerHTML = orig; btn.disabled = false; }
     }
 
     async function checkUpdates() {
       try {
         const res = await LP.post('/plugins/check-updates', {});
         if (res?.success && res.data?.processId) {
-          LP.ProcessModal.open(res.data.processId, {
-            title: 'Checking Plugin Updates',
-            onComplete: () => loadInstalled()
-          });
+          LP.ProcessModal.open(res.data.processId, { title: 'Checking Plugin Updates', onComplete: () => loadInstalled() });
         } else if (res?.success) {
           LP.toast('Plugin update check completed', 'success');
           loadInstalled();
@@ -436,10 +754,7 @@ plugin-name/
       try {
         const res = await LP.post('/plugins/update-all', {});
         if (res?.success && res.data?.processId) {
-          LP.ProcessModal.open(res.data.processId, {
-            title: 'Updating All Plugins',
-            onComplete: () => loadInstalled()
-          });
+          LP.ProcessModal.open(res.data.processId, { title: 'Updating All Plugins', onComplete: () => loadInstalled() });
         } else if (res?.success) {
           LP.toast(res.message || 'All plugins are up to date', 'info');
           loadInstalled();
@@ -467,9 +782,41 @@ plugin-name/
       }
     }
 
-    document.addEventListener('DOMContentLoaded', loadInstalled);
+    function bindDropzone() {
+      const dz = document.getElementById('pluginDropzone');
+      if (!dz) return;
+      ['dragenter', 'dragover'].forEach(evt => dz.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dz.classList.add('dragover');
+      }));
+      ['dragleave', 'drop'].forEach(evt => dz.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dz.classList.remove('dragover');
+      }));
+      dz.addEventListener('drop', (e) => {
+        const files = e.dataTransfer?.files;
+        if (files && files.length > 0) {
+          const inp = document.getElementById('pluginUploadInput');
+          if (inp) {
+            inp.files = files;
+            uploadPlugin(inp);
+          }
+        }
+      });
+    }
 
-    return { switchTab, loadMarketplace, filterMarketplace, filterInstalled, triggerUpload, uploadPlugin, showConfigModal, submitConfig, uninstall, update, checkUpdates, updateAll, toggleAutoUpdate, saveInterval };
+    document.addEventListener('DOMContentLoaded', () => {
+      bindDropzone();
+      loadInstalled();
+    });
+
+    return {
+      switchTab, setView, selectCategory,
+      loadMarketplace, filterMarketplace, filterInstalled,
+      triggerUpload, uploadPlugin,
+      showConfigModal, submitConfig, uninstall, update,
+      checkUpdates, updateAll, toggleAutoUpdate, saveInterval,
+    };
   })();
   window.PluginsPage = PluginsPage;
 </script>

@@ -209,7 +209,11 @@ pub fn start_background_jobs(
         loop {
             interval.tick().await;
             let metrics = tokio::task::spawn_blocking(|| {
-                let mut sys = System::new_all();
+                let mut sys = System::new_with_specifics(
+                    sysinfo::RefreshKind::nothing()
+                        .with_cpu(sysinfo::CpuRefreshKind::everything())
+                        .with_memory(sysinfo::MemoryRefreshKind::everything()),
+                );
                 let mut nets = sysinfo::Networks::new_with_refreshed_list();
                 std::thread::sleep(std::time::Duration::from_millis(250));
                 sys.refresh_cpu_all();
@@ -394,7 +398,11 @@ pub fn start_background_jobs(
             let disk_th = th["diskPercent"].as_f64().unwrap_or(90.0);
 
             let (cpu, ram, disk) = tokio::task::spawn_blocking(|| {
-                let mut sys = System::new_all();
+                let mut sys = System::new_with_specifics(
+                    sysinfo::RefreshKind::nothing()
+                        .with_cpu(sysinfo::CpuRefreshKind::everything())
+                        .with_memory(sysinfo::MemoryRefreshKind::everything()),
+                );
                 std::thread::sleep(std::time::Duration::from_millis(120));
                 sys.refresh_cpu_all();
                 sys.refresh_memory();
@@ -858,6 +866,7 @@ pub fn start_background_jobs(
         loop {
             interval.tick().await;
             let Some((tg_token, tg_chat)) = load_telegram_credentials(&db_tg, &vault_tg).await else {
+                tokio::time::sleep(Duration::from_secs(60)).await;
                 continue;
             };
             let poll_url = format!(

@@ -696,8 +696,10 @@ pub async fn evaluate_sigma(
 
     // SIGMA-005: Cryptominer process check
     let miner_hits = tokio::task::spawn_blocking(|| {
-        let mut sys = System::new_all();
-        sys.refresh_all();
+        let sys = System::new_with_specifics(
+            sysinfo::RefreshKind::nothing()
+                .with_processes(sysinfo::ProcessRefreshKind::everything()),
+        );
         let sigs = [
             "xmrig",
             "minerd",

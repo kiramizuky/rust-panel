@@ -54,6 +54,7 @@ where
             post(docker::container_action),
         )
         .route("/api/docker/images", get(docker::list_images))
+        .route("/api/docker/networks", get(docker::list_networks))
         .route("/api/docker/images/search", get(docker::search_images))
         .route("/api/docker/images/prune", post(docker::prune_images))
         .route(

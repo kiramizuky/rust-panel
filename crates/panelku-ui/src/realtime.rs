@@ -59,6 +59,8 @@ async fn authenticate_socket(
 fn sample_realtime_payload(
     sys: &mut System,
     nets: &mut sysinfo::Networks,
+    disks_info: &mut sysinfo::Disks,
+    refresh_disks: bool,
     dt: f64,
 ) -> Value {
     sys.refresh_cpu_all();
@@ -75,7 +77,9 @@ fn sample_realtime_payload(
     };
     let load = System::load_average();
 
-    let disks_info = sysinfo::Disks::new_with_refreshed_list();
+    if refresh_disks {
+        disks_info.refresh(true);
+    }
     let disks: Vec<Value> = disks_info
         .list()
         .iter()
@@ -186,11 +190,14 @@ pub fn init_socketio(
         }
     });
 
+    let mon_clients = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mon_clients_ns = Arc::clone(&mon_clients);
     let secret_mon = app_secret.clone();
     let db_mon = db.clone();
     io.ns("/monitor", move |socket: SocketRef, Data(auth): Data<Option<Value>>| {
         let secret = secret_mon.clone();
         let db = db_mon.clone();
+        let clients = Arc::clone(&mon_clients_ns);
         async move {
             if authenticate_socket(&socket, auth.as_ref(), &db, &secret)
                 .await
@@ -199,12 +206,26 @@ pub fn init_socketio(
                 let _ = socket.disconnect();
                 return;
             }
+            clients.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let clients_disc = Arc::clone(&clients);
+            socket.on_disconnect(move || {
+                let _ = clients_disc.fetch_update(
+                    std::sync::atomic::Ordering::Relaxed,
+                    std::sync::atomic::Ordering::Relaxed,
+                    |n| Some(n.saturating_sub(1)),
+                );
+            });
             socket.on("request:metrics", |socket: SocketRef| async move {
                 let payload = tokio::task::spawn_blocking(|| {
-                    let mut sys = System::new_all();
+                    let mut sys = System::new_with_specifics(
+                        sysinfo::RefreshKind::nothing()
+                            .with_cpu(sysinfo::CpuRefreshKind::everything())
+                            .with_memory(sysinfo::MemoryRefreshKind::everything()),
+                    );
                     let mut nets = sysinfo::Networks::new_with_refreshed_list();
+                    let mut disks = sysinfo::Disks::new_with_refreshed_list();
                     std::thread::sleep(Duration::from_millis(200));
-                    sample_realtime_payload(&mut sys, &mut nets, 0.2)
+                    sample_realtime_payload(&mut sys, &mut nets, &mut disks, false, 0.2)
                 })
                 .await;
                 if let Ok(p) = payload {
@@ -613,18 +634,31 @@ pub fn init_socketio(
         }
     });
 
-    // Periodic live system telemetry -> '/monitor' namespace
+    // Periodic live system telemetry -> '/monitor' namespace (paused when 0 clients connected)
     let io_mon = io;
+    let mon_clients_loop = Arc::clone(&mon_clients);
     tokio::spawn(async move {
-        let mut sys = System::new_all();
+        let mut sys = System::new_with_specifics(
+            sysinfo::RefreshKind::nothing()
+                .with_cpu(sysinfo::CpuRefreshKind::everything())
+                .with_memory(sysinfo::MemoryRefreshKind::everything()),
+        );
         let mut nets = sysinfo::Networks::new_with_refreshed_list();
+        let mut disks = sysinfo::Disks::new_with_refreshed_list();
         let mut last_tick = std::time::Instant::now();
+        let mut tick_count: u64 = 0;
         let mut interval = tokio::time::interval(Duration::from_secs(2));
         loop {
             interval.tick().await;
+            if mon_clients_loop.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+                last_tick = std::time::Instant::now();
+                continue;
+            }
             let dt = last_tick.elapsed().as_secs_f64().max(0.2);
             last_tick = std::time::Instant::now();
-            let payload = sample_realtime_payload(&mut sys, &mut nets, dt);
+            let refresh_disks = tick_count.is_multiple_of(5);
+            tick_count = tick_count.wrapping_add(1);
+            let payload = sample_realtime_payload(&mut sys, &mut nets, &mut disks, refresh_disks, dt);
             if let Some(ns) = io_mon.of("/monitor") {
                 let _ = ns.emit("metrics", &payload).await;
             }

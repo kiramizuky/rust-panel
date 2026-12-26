@@ -434,6 +434,57 @@ pub struct CreateContainerBody {
     pub env: Option<Vec<String>>,
     pub volumes: Option<Vec<String>>,
     pub restart_policy: Option<String>,
+    pub network: Option<String>,
+}
+
+fn validate_docker_network_name(raw: &str) -> Result<String, AppError> {
+    let net = raw.trim();
+    if net.is_empty()
+        || net.len() > 64
+        || net.starts_with('-')
+        || !net
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        return Err(AppError::BadRequest("Invalid Docker network name".into()));
+    }
+    Ok(net.to_string())
+}
+
+pub async fn list_networks(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "read")?;
+    let out = run_safe_command(
+        "docker",
+        &["network", "ls", "--format", "{{.ID}}|{{.Name}}|{{.Driver}}|{{.Scope}}"],
+        8_000,
+    )
+    .await;
+    let mut networks: Vec<serde_json::Value> = Vec::new();
+    if out.ok {
+        for line in out.stdout.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let parts: Vec<&str> = trimmed.split('|').collect();
+            if parts.len() >= 4 {
+                networks.push(json!({
+                    "id": parts[0].trim(),
+                    "name": parts[1].trim(),
+                    "driver": parts[2].trim(),
+                    "scope": parts[3].trim(),
+                }));
+            }
+        }
+    }
+    if networks.is_empty() {
+        networks = vec![
+            json!({ "id": "default-bridge", "name": "bridge", "driver": "bridge", "scope": "local" }),
+            json!({ "id": "default-host", "name": "host", "driver": "host", "scope": "local" }),
+            json!({ "id": "default-none", "name": "none", "driver": "null", "scope": "local" }),
+        ];
+    }
+    Ok(ok(json!({ "networks": networks }), "Docker networks listed"))
 }
 
 pub async fn create_container(
@@ -446,6 +497,12 @@ pub async fn create_container(
     if img.is_empty() || img.contains(char::is_whitespace) {
         return Err(AppError::BadRequest("Invalid Docker image".into()));
     }
+    let validated_network = match body.network.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(n) => Some(validate_docker_network_name(n)?),
+        None => None,
+    };
+    let is_host_or_none = matches!(validated_network.as_deref(), Some("host") | Some("none"));
+
     let mut args: Vec<String> = vec!["run".into(), "-d".into()];
     if let Some(ref name) = body.name {
         let n = name.trim();
@@ -454,16 +511,22 @@ pub async fn create_container(
             args.push(n.to_string());
         }
     }
+    if let Some(ref net) = validated_network {
+        args.push("--network".into());
+        args.push(net.clone());
+    }
     if let Some(ref restart) = body.restart_policy {
         if !restart.trim().is_empty() {
             args.push("--restart".into());
             args.push(restart.trim().to_string());
         }
     }
-    for p in body.ports.unwrap_or_default() {
-        if !p.trim().is_empty() {
-            args.push("-p".into());
-            args.push(p.trim().to_string());
+    if !is_host_or_none {
+        for p in body.ports.unwrap_or_default() {
+            if !p.trim().is_empty() {
+                args.push("-p".into());
+                args.push(p.trim().to_string());
+            }
         }
     }
     for e in body.env.unwrap_or_default() {
@@ -569,6 +632,7 @@ pub struct AppStoreInstallBody {
     pub project_name: Option<String>,
     pub custom_image: Option<String>,
     pub custom_values: Option<serde_json::Value>,
+    pub network: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1259,6 +1323,15 @@ pub async fn install_appstore(
             .unwrap_or(default_p)
     };
 
+    let net = match body.network.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(n) => Some(validate_docker_network_name(n)?),
+        None => None,
+    };
+    let is_host_or_none = matches!(net.as_deref(), Some("host") | Some("none"));
+    let custom_net = net
+        .as_deref()
+        .filter(|n| !matches!(*n, "bridge" | "host" | "none"));
+
     // Custom Docker Hub image deploy path
     if let Some(raw_img) = body.custom_image.as_deref().filter(|s| !s.trim().is_empty()) {
         let image = validate_docker_image_ref(raw_img)?;
@@ -1275,10 +1348,25 @@ pub async fn install_appstore(
             body.project_name.as_deref().unwrap_or(fallback_name),
             "dockerhub-app",
         );
-        let yaml = format!(
-            "services:\n  {project}:\n    image: {}\n    restart: unless-stopped\n    ports:\n      - \"{host_port}:{container_port}\"\n",
+        let mut yaml = format!(
+            "services:\n  {project}:\n    image: {}\n    restart: unless-stopped\n",
             yaml_quote(&image)
         );
+        if is_host_or_none {
+            if let Some(mode) = net.as_deref() {
+                yaml.push_str(&format!("    network_mode: {mode}\n"));
+            }
+        } else {
+            yaml.push_str(&format!(
+                "    ports:\n      - \"{host_port}:{container_port}\"\n"
+            ));
+            if let Some(cn) = custom_net {
+                yaml.push_str(&format!("    networks:\n      - {cn}\n"));
+            }
+        }
+        if let Some(cn) = custom_net {
+            yaml.push_str(&format!("\nnetworks:\n  {cn}:\n    external: true\n"));
+        }
         return deploy_compose(
             State(ctx),
             user,
@@ -1308,9 +1396,21 @@ pub async fn install_appstore(
     );
 
     let mut yaml = format!(
-        "services:\n  {project}:\n    image: {}\n    restart: unless-stopped\n    ports:\n      - \"{host_port}:{container_port}\"\n",
+        "services:\n  {project}:\n    image: {}\n    restart: unless-stopped\n",
         yaml_quote(image)
     );
+    if is_host_or_none {
+        if let Some(mode) = net.as_deref() {
+            yaml.push_str(&format!("    network_mode: {mode}\n"));
+        }
+    } else {
+        yaml.push_str(&format!(
+            "    ports:\n      - \"{host_port}:{container_port}\"\n"
+        ));
+        if let Some(cn) = custom_net {
+            yaml.push_str(&format!("    networks:\n      - {cn}\n"));
+        }
+    }
 
     if let Some(cmd) = entry.get("command").and_then(|v| v.as_str()) {
         yaml.push_str(&format!("    command: {cmd}\n"));
@@ -1348,6 +1448,10 @@ pub async fn install_appstore(
         yaml.push_str("    environment:\n");
         yaml.push_str(&env_lines.join("\n"));
         yaml.push('\n');
+    }
+
+    if let Some(cn) = custom_net {
+        yaml.push_str(&format!("\nnetworks:\n  {cn}:\n    external: true\n"));
     }
 
     deploy_compose(
@@ -1625,5 +1729,15 @@ mod tests {
         assert!(validate_docker_image_ref("a").is_err());
         assert!(validate_docker_image_ref("-bad").is_err());
         assert!(validate_docker_image_ref("nginx; rm -rf /").is_err());
+    }
+
+    #[test]
+    fn validate_docker_network_name_checks_format() {
+        assert!(validate_docker_network_name("bridge").is_ok());
+        assert!(validate_docker_network_name("host").is_ok());
+        assert!(validate_docker_network_name("my_app-net.1").is_ok());
+        assert!(validate_docker_network_name("").is_err());
+        assert!(validate_docker_network_name("-invalid").is_err());
+        assert!(validate_docker_network_name("net;rm -rf /").is_err());
     }
 }

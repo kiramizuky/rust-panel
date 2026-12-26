@@ -7,6 +7,73 @@ const DockerPage = (() => {
   let socket = null;
   let term = null;
   let fitAddon = null;
+  let availableNetworks = [];
+
+  function buildNetworkOptionsHtml(selectedVal, includeDefaultLabel) {
+    const sel = String(selectedVal || '').trim();
+    const defLabel = includeDefaultLabel || 'bridge — Isolated Default Network';
+    const customNets = availableNetworks.filter(n => n?.name && !['bridge', 'host', 'none'].includes(n.name));
+    let html = `
+      <option value="${includeDefaultLabel ? '' : 'bridge'}" ${(!sel || sel === 'bridge') ? 'selected' : ''}>${LP.escHtml(defLabel)}</option>
+      <option value="host" ${sel === 'host' ? 'selected' : ''}>host — Shared Host Network (same IP/ports as host)</option>
+      <option value="none" ${sel === 'none' ? 'selected' : ''}>none — No Network</option>
+    `;
+    if (customNets.length > 0) {
+      html += `<optgroup label="Custom Docker Networks">`;
+      for (const n of customNets) {
+        html += `<option value="${LP.escHtml(n.name)}" ${sel === n.name ? 'selected' : ''}>${LP.escHtml(n.name)} (${LP.escHtml(n.driver || 'bridge')})</option>`;
+      }
+      html += `</optgroup>`;
+    }
+    return html;
+  }
+
+  function populateNetworkSelect(selectId, selectedVal) {
+    const el = document.getElementById(selectId);
+    if (!el) return;
+    const prev = selectedVal !== undefined ? selectedVal : el.value;
+    el.innerHTML = buildNetworkOptionsHtml(prev || 'bridge', null);
+    updateNetworkHint(selectId);
+  }
+
+  function updateNetworkHint(selectId) {
+    const el = document.getElementById(selectId);
+    if (!el) return;
+    const val = el.value;
+    const hintEl = document.getElementById(selectId === 'cNetwork' ? 'cNetworkHint' : 'appNetworkHint');
+    if (hintEl) {
+      if (val === 'host') {
+        hintEl.innerHTML = '<span class="text-warning"><i class="bi bi-exclamation-triangle me-1"></i>Mode <strong>host</strong> aktif: container berbagi IP &amp; port langsung dengan host. Port mapping (<code>-p</code> / <code>ports:</code>) otomatis dilewati.</span>';
+      } else if (val === 'none') {
+        hintEl.innerHTML = '<span class="text-info"><i class="bi bi-shield-lock me-1"></i>Mode <strong>none</strong> aktif: container terisolasi total tanpa akses jaringan. Port mapping dilewati.</span>';
+      } else if (val && val !== 'bridge') {
+        hintEl.innerHTML = `Menggunakan custom Docker network <code>${LP.escHtml(val)}</code> (external). Port mapping tetap berlaku.`;
+      } else {
+        hintEl.innerHTML = 'Mode <code>bridge</code> terisolasi dengan port mapping normal.';
+      }
+    }
+    if (selectId === 'cNetwork') {
+      const portsWrap = document.getElementById('portsContainer');
+      if (portsWrap) {
+        const disabled = val === 'host' || val === 'none';
+        portsWrap.style.opacity = disabled ? '0.45' : '1';
+        portsWrap.querySelectorAll('input, button').forEach(inp => { inp.disabled = disabled; });
+      }
+    }
+  }
+
+  async function loadNetworks() {
+    try {
+      const res = await LP.get('/docker/networks');
+      if (res?.success) {
+        availableNetworks = LP.asArray(res.data, 'networks');
+      }
+    } catch {
+      availableNetworks = [];
+    }
+    populateNetworkSelect('cNetwork');
+    populateNetworkSelect('appNetwork');
+  }
 
   async function loadSummary() {
     const res = await LP.get('/docker/summary');
@@ -235,24 +302,24 @@ const DockerPage = (() => {
 
     const name = document.getElementById('cName')?.value?.trim() || '';
     const image = document.getElementById('cImage')?.value?.trim() || '';
+    const network = document.getElementById('cNetwork')?.value?.trim() || 'bridge';
     const restart = document.getElementById('cRestart')?.value || 'unless-stopped';
-    const cStartEl = document.getElementById('cStart');
-    const startAfterCreate = cStartEl ? cStartEl.checked : true;
+    const isHostOrNone = network === 'host' || network === 'none';
 
-    // Fetch port mappings
+    // Fetch port mappings as ["host:container"]
     const ports = [];
     const portsContainer = document.getElementById('portsContainer') || document.getElementById('portMappingsContainer');
-    if (portsContainer) {
+    if (portsContainer && !isHostOrNone) {
       portsContainer.querySelectorAll('.dynamic-row').forEach(row => {
-        const hostVal = row.querySelector('[data-type="host"]')?.value;
-        const containerVal = row.querySelector('[data-type="container"]')?.value;
+        const hostVal = row.querySelector('[data-type="host"]')?.value?.trim();
+        const containerVal = row.querySelector('[data-type="container"]')?.value?.trim();
         if (hostVal && containerVal) {
-          ports.push({ hostPort: parseInt(hostVal, 10), containerPort: parseInt(containerVal, 10) });
+          ports.push(`${hostVal}:${containerVal}`);
         }
       });
     }
 
-    // Fetch volume mappings
+    // Fetch volume mappings as ["host:container"]
     const volumes = [];
     const volumesContainer = document.getElementById('volumesContainer') || document.getElementById('volumeMappingsContainer');
     if (volumesContainer) {
@@ -260,12 +327,12 @@ const DockerPage = (() => {
         const hostPath = row.querySelector('[data-type="host-path"]')?.value?.trim();
         const containerPath = row.querySelector('[data-type="container-path"]')?.value?.trim();
         if (hostPath && containerPath) {
-          volumes.push({ hostPath, containerPath });
+          volumes.push(`${hostPath}:${containerPath}`);
         }
       });
     }
 
-    // Fetch envs
+    // Fetch envs as ["KEY=VALUE"]
     const env = [];
     const envContainer = document.getElementById('envContainer');
     if (envContainer) {
@@ -273,7 +340,7 @@ const DockerPage = (() => {
         const key = row.querySelector('[data-type="env-key"]')?.value?.trim();
         const value = row.querySelector('[data-type="env-value"]')?.value?.trim();
         if (key && value) {
-          env.push({ key, value });
+          env.push(`${key}=${value}`);
         }
       });
     }
@@ -281,12 +348,14 @@ const DockerPage = (() => {
     LP.toast('Creating container...', 'info');
 
     const res = await LP.post('/docker/containers', {
-      name, image, restart, startAfterCreate, ports, volumes, env
+      name, image, network, restartPolicy: restart, ports, volumes, env
     });
 
     if (res?.success) {
-      LP.toast('Container deployed successfully!', 'success');
+      if (res.data?.processId) LP.ProcessModal.open(res.data.processId, { title: `Create Container: ${name || image}`, onComplete: () => loadData() });
+      LP.toast('Container deployment started!', 'success');
       document.getElementById('createContainerForm')?.reset();
+      populateNetworkSelect('cNetwork', 'bridge');
       if (portsContainer) portsContainer.innerHTML = '';
       if (volumesContainer) volumesContainer.innerHTML = '';
       if (envContainer) envContainer.innerHTML = '';
@@ -475,6 +544,7 @@ services:
           containerName: '',
           restart: 'unless-stopped',
           command: '',
+          network: '',
           ports: [],
           environment: [],
           volumes: [],
@@ -498,6 +568,8 @@ services:
         } else if (currentArrayKey === 'volumes') {
           const parts = itemVal.split(':');
           currentService.volumes.push({ host: parts[0] || '', container: parts[1] || '' });
+        } else if (currentArrayKey === 'networks' && !currentService.network) {
+          currentService.network = itemVal;
         }
         continue;
       }
@@ -522,6 +594,8 @@ services:
         else if (key === 'container_name') currentService.containerName = val;
         else if (key === 'restart') currentService.restart = val;
         else if (key === 'command') currentService.command = val;
+        else if (key === 'network_mode') currentService.network = val;
+        else if (key === 'networks') currentArrayKey = 'networks';
         else if (key === 'ports') currentArrayKey = 'ports';
         else if (key === 'environment') currentArrayKey = 'environment';
         else if (key === 'volumes') currentArrayKey = 'volumes';
@@ -535,6 +609,7 @@ services:
 
   function generateYamlFromServices(services) {
     let yaml = "version: '3.8'\n\nservices:\n";
+    const externalNets = new Set();
     for (const s of services) {
       yaml += `  ${s.name || 'app'}:\n`;
       if (s.image) yaml += `    image: ${s.image}\n`;
@@ -542,7 +617,16 @@ services:
       if (s.restart) yaml += `    restart: ${s.restart}\n`;
       if (s.command) yaml += `    command: ${s.command}\n`;
 
-      if (Array.isArray(s.ports) && s.ports.length > 0) {
+      const net = String(s.network || '').trim();
+      const isHostOrNone = net === 'host' || net === 'none';
+      if (isHostOrNone) {
+        yaml += `    network_mode: ${net}\n`;
+      } else if (net && net !== 'bridge') {
+        yaml += `    networks:\n      - ${net}\n`;
+        externalNets.add(net);
+      }
+
+      if (!isHostOrNone && Array.isArray(s.ports) && s.ports.length > 0) {
         const validPorts = s.ports.filter(p => p.host || p.container);
         if (validPorts.length > 0) {
           yaml += `    ports:\n`;
@@ -572,6 +656,12 @@ services:
         }
       }
       yaml += `\n`;
+    }
+    if (externalNets.size > 0) {
+      yaml += `networks:\n`;
+      for (const n of externalNets) {
+        yaml += `  ${n}:\n    external: true\n`;
+      }
     }
     return yaml.trimEnd() + '\n';
   }
@@ -816,6 +906,7 @@ services:
       const image = (card.querySelector('.svc-image')?.value || '').trim();
       const containerName = (card.querySelector('.svc-container-name')?.value || '').trim();
       const restart = card.querySelector('.svc-restart')?.value || 'unless-stopped';
+      const network = (card.querySelector('.svc-network')?.value || '').trim();
       const command = (card.querySelector('.svc-command')?.value || '').trim();
 
       const ports = [];
@@ -844,6 +935,7 @@ services:
         image,
         containerName,
         restart,
+        network,
         command,
         ports,
         environment,
@@ -881,21 +973,27 @@ services:
         </div>
 
         <div class="row g-2 mb-3">
-          <div class="col-md-4">
+          <div class="col-md-3">
             <label class="lp-label" style="font-size:10px; font-weight:600;">Service Name</label>
             <input type="text" class="lp-input font-mono svc-name" value="${LP.escHtml(svc.name || '')}" placeholder="e.g. web, api, db" required>
           </div>
-          <div class="col-md-5">
+          <div class="col-md-4">
             <label class="lp-label" style="font-size:10px; font-weight:600;">Docker Image</label>
             <input type="text" class="lp-input font-mono svc-image" value="${LP.escHtml(svc.image || '')}" placeholder="e.g. nginx:alpine, redis:7" required>
           </div>
-          <div class="col-md-3">
+          <div class="col-md-2">
             <label class="lp-label" style="font-size:10px; font-weight:600;">Restart Policy</label>
             <select class="lp-input svc-restart">
               <option value="unless-stopped" ${svc.restart === 'unless-stopped' ? 'selected' : ''}>Unless Stopped</option>
               <option value="always" ${svc.restart === 'always' ? 'selected' : ''}>Always</option>
               <option value="on-failure" ${svc.restart === 'on-failure' ? 'selected' : ''}>On Failure</option>
               <option value="no" ${svc.restart === 'no' ? 'selected' : ''}>No</option>
+            </select>
+          </div>
+          <div class="col-md-3">
+            <label class="lp-label" style="font-size:10px; font-weight:600;">Network</label>
+            <select class="lp-input font-mono svc-network">
+              ${buildNetworkOptionsHtml(svc.network || '', 'Default (Stack Bridge)')}
             </select>
           </div>
         </div>
@@ -1317,6 +1415,7 @@ services:
       loadSummary();
       loadContainers(statuses.docker);
       loadImages(statuses.docker);
+      loadNetworks();
     } catch (e) {
       LP.toast('Failed to load docker summary', 'error');
     }
@@ -1612,6 +1711,7 @@ services:
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Deploying App...';
 
     const projectName = document.getElementById('appProjectName').value.trim();
+    const network = document.getElementById('appNetwork')?.value?.trim() || 'bridge';
     const customValues = {};
     for (const f of activeTemplate.fields) {
       const input = document.getElementById(`app_field_${f.key}`);
@@ -1622,6 +1722,7 @@ services:
       const res = await LP.post('/docker/appstore/install', {
         templateId: activeTemplate.id,
         projectName,
+        network,
         customImage: activeTemplate.customImage || undefined,
         customValues,
       });
@@ -1702,6 +1803,8 @@ services:
 
   return {
     loadData,
+    loadNetworks,
+    updateNetworkHint,
     action,
     deleteImage,
     pruneImages,
@@ -1762,6 +1865,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.querySelectorAll('[data-docker-click]').forEach(el => { el.addEventListener('click', (e) => { const fn = el.dataset.dockerClick; const arg = el.dataset.dockerArg; if (typeof DockerPage[fn] === 'function') { if (fn === 'filterAppStore') DockerPage.filterAppStore(arg, el); else if (arg !== undefined) DockerPage[fn](arg); else DockerPage[fn](e); } }); });
   document.querySelectorAll('[data-docker-change]').forEach(el => { el.addEventListener('change', () => { const fn = el.dataset.dockerChange; if (typeof DockerPage[fn] === 'function') DockerPage[fn](el.value); }); });
   document.querySelectorAll('[data-docker-submit]').forEach(el => { el.addEventListener('submit', (e) => { const fn = el.dataset.dockerSubmit; if (typeof DockerPage[fn] === 'function') DockerPage[fn](e); }); });
+  document.getElementById('cNetwork')?.addEventListener('change', () => DockerPage.updateNetworkHint('cNetwork'));
+  document.getElementById('appNetwork')?.addEventListener('change', () => DockerPage.updateNetworkHint('appNetwork'));
   DockerPage.loadData();
 });
 
