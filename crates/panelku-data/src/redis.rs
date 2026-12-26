@@ -188,7 +188,7 @@ pub async fn get_info(
             "role": get_s("role"),
             "connectedSlaves": get_s("connected_slaves"),
             "persistence": {
-                "rdbEnabled": get_s("rdb_bgsave_in_progress") != "",
+                "rdbEnabled": !get_s("rdb_bgsave_in_progress").is_empty(),
                 "loading": get_s("loading") == "1",
                 "rdbLastSave": get_s("rdb_last_save_time").parse::<u64>().unwrap_or(0),
                 "rdbLastBgsaveStatus": get_s("rdb_last_bgsave_status"),
