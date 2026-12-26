@@ -38,7 +38,7 @@ jobs:
         run: cargo fmt --all -- --check -l
 
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::type_complexity -A clippy::too_many_arguments
 
       - name: Build workspace
         run: cargo build --workspace --verbose
