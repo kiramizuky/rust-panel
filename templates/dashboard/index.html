@@ -1,539 +1,605 @@
 {% extends "layout.html" %}
 {% block body %}
-<!-- Dashboard EJS -->
-<div class="row g-4">
-  <!-- Left Column -->
-  <div class="col-12 col-lg-4">
-    <!-- Time Widget -->
-    <div class="lp-glass-card lp-kpi-card mb-2 text-center" style="background: linear-gradient(135deg, rgba(30,41,59,0.72), rgba(15,23,42,0.78)); padding: 14px 16px; min-height: 100px; display:flex; flex-direction:column; justify-content:center;">
-      <div class="d-flex justify-content-center align-items-center gap-2 mb-1">
-        <span class="lp-status-dot lp-status-dot--live"></span>
-        <span style="font-size:10px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; color:#10b981;">Host Online</span>
-      </div>
-      <h1 id="currentTime" style="font-size: 2rem; font-weight: 700; margin-bottom: 0; font-family: var(--font-mono); line-height: 1.05;">--:--</h1>
-      <p id="currentDate" style="color: var(--text-muted); font-size: 0.85rem; margin: 4px 0 0 0; letter-spacing: 0.02em;">Loading date...</p>
-    </div>
+<style>
+  .pk-cockpit-strip {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 16px 20px;
+    margin-bottom: 16px;
+    border-radius: var(--pk-radius-lg);
+    background: linear-gradient(135deg, var(--pk-surface-1), var(--pk-surface-2));
+    border: 1px solid var(--pk-border);
+    box-shadow: var(--pk-shadow-sm);
+  }
+  .pk-host-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 4px;
+  }
+  .pk-host-meta i { opacity: 0.8; margin-right: 4px; }
+  .pk-clock-pill {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-end;
+    padding: 6px 12px;
+    border-radius: 10px;
+    background: var(--pk-surface-1);
+    border: 1px solid var(--pk-border);
+    font-family: var(--font-mono);
+    line-height: 1.15;
+  }
+  .pk-bar-track {
+    width: 100%;
+    height: 6px;
+    border-radius: 99px;
+    background: rgba(148, 163, 184, 0.16);
+    overflow: hidden;
+    margin-top: 6px;
+  }
+  .pk-bar-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 99px;
+    transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.3s ease;
+  }
+  .pk-sec-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin: 14px 0;
+  }
+  .pk-sec-tile {
+    background: var(--pk-surface-2);
+    border: 1px solid var(--pk-border);
+    border-radius: 10px;
+    padding: 10px 8px;
+    text-align: center;
+  }
+  .pk-sec-tile .val {
+    font-family: var(--font-mono);
+    font-size: 1.25rem;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+  .pk-sec-tile .lbl {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    margin-top: 3px;
+  }
+  .pk-service-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--pk-surface-2);
+    border: 1px solid var(--pk-border);
+    margin-bottom: 8px;
+  }
+  .pk-service-row:last-child { margin-bottom: 0; }
+  .pk-chart-chip {
+    padding: 3px 10px;
+    border-radius: 99px;
+    font-size: 11px;
+    font-weight: 600;
+    border: 1px solid var(--pk-border);
+    background: var(--pk-surface-2);
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .pk-chart-chip.active {
+    background: rgba(59, 130, 246, 0.16);
+    border-color: rgba(59, 130, 246, 0.45);
+    color: var(--text-primary);
+  }
+  .pk-app-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+    gap: 10px;
+  }
+  .pk-app-grid .lp-app-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 14px 8px;
+    border-radius: 12px;
+    background: var(--pk-surface-2);
+    border: 1px solid var(--pk-border);
+    color: var(--text-primary);
+    text-decoration: none;
+    transition: transform 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+  }
+  .pk-app-grid .lp-app-item:hover {
+    transform: translateY(-2px);
+    border-color: var(--accent-primary);
+    background: var(--pk-surface-3);
+  }
+  .pk-app-grid .lp-app-item.drag-over {
+    border: 1px dashed var(--accent-primary);
+    background: rgba(59, 130, 246, 0.1);
+  }
+  .pk-app-grid .lp-app-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+  }
+  @media (max-width: 767.98px) {
+    .pk-cockpit-strip { padding: 14px; }
+    .pk-clock-pill { display: none; }
+    .pk-app-grid { grid-template-columns: repeat(3, 1fr); }
+  }
+</style>
 
-    <!-- System Status Widget -->
-    <div class="lp-glass-card lp-kpi-card mb-2" style="padding: 12px 15px; min-height: 150px;">
-      <div class="lp-card-title" style="margin-bottom: 5px; font-size: 13px;">System status <i class="bi bi-chevron-right float-end" style="font-size: 12px; color: var(--text-muted); cursor: pointer;" data-lp-href="/monitor"></i></div>
-      
-      <div class="d-flex justify-content-around align-items-center mt-1">
-        <!-- CPU Gauge -->
-        <div class="text-center" style="width: 100px;">
-          <svg viewBox="0 0 36 36" class="circular-chart">
-            <path class="circle-bg"
-              d="M18 2.0845
-                a 15.9155 15.9155 0 0 1 0 31.831
-                a 15.9155 15.9155 0 0 1 0 -31.831"
-            />
-            <path class="circle circle-cpu" id="cpuCircle"
-              stroke-dasharray="0, 100"
-              d="M18 2.0845
-                a 15.9155 15.9155 0 0 1 0 31.831
-                a 15.9155 15.9155 0 0 1 0 -31.831"
-            />
-            <text x="18" y="19" class="percentage" id="cpuText" style="font-size: 8px;">0%</text>
-            <text x="18" y="24" class="percentage" style="font-size: 3.5px; fill: var(--text-muted);">CPU</text>
-          </svg>
-        </div>
-        
-        <!-- RAM Gauge -->
-        <div class="text-center" style="width: 100px;">
-          <svg viewBox="0 0 36 36" class="circular-chart">
-            <path class="circle-bg"
-              d="M18 2.0845
-                a 15.9155 15.9155 0 0 1 0 31.831
-                a 15.9155 15.9155 0 0 1 0 -31.831"
-            />
-            <path class="circle circle-ram" id="ramCircle"
-              stroke-dasharray="0, 100"
-              d="M18 2.0845
-                a 15.9155 15.9155 0 0 1 0 31.831
-                a 15.9155 15.9155 0 0 1 0 -31.831"
-            />
-            <text x="18" y="19" class="percentage" id="ramText" style="font-size: 8px;">0%</text>
-            <text x="18" y="24" class="percentage" style="font-size: 3.5px; fill: var(--text-muted);">RAM</text>
-          </svg>
-        </div>
-      </div>
+<!-- 1. Host Command Strip -->
+<section class="pk-cockpit-strip" aria-label="Host Overview">
+  <div style="min-width: 0;">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+      <span class="lp-status-dot lp-status-dot--live"></span>
+      <h1 style="font-size: 1.25rem; font-weight: 700; margin: 0; color: var(--text-primary);" id="dashHostname">Server Cockpit</h1>
+      <span class="lp-badge lp-badge-success" style="font-size: 10px;">Online</span>
     </div>
+    <div class="pk-host-meta">
+      <span><i class="bi bi-hdd-rack"></i><span id="dashOsInfo">Linux Host</span></span>
+      <span class="font-mono"><i class="bi bi-clock"></i>Uptime: <strong id="dashUptime" style="color:var(--text-secondary);">--</strong></span>
+      <span class="font-mono"><i class="bi bi-cpu"></i>Load: <strong id="dashLoadAvg" style="color:var(--text-secondary);">--</strong></span>
+    </div>
+  </div>
 
-    <!-- Storage Widget -->
-    <div class="lp-glass-card mb-2" style="padding: 10px 15px; height: 150px;">
-      <div class="lp-card-title" style="margin-bottom: 5px; font-size: 13px;">Storage <i class="bi bi-gear float-end" style="font-size: 12px; color: var(--text-muted);"></i></div>
-      <div class="d-flex align-items-center mt-1">
-        <i class="bi bi-hdd-network" style="font-size: 1.4rem; color: var(--accent-primary); margin-right: 12px;"></i>
-        <div style="flex: 1;">
-          <div class="d-flex justify-content-between" style="font-size: 11px; margin-bottom: 4px;">
-            <span class="lp-badge lp-badge-success" style="font-size: 9px; padding: 2px 6px;">Healthy</span>
-            <span style="color: var(--text-muted);" class="font-mono" id="storageText">Loading...</span>
-          </div>
-          <div style="width: 100%; height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; overflow: hidden;">
-            <div id="storageBar" style="width: 0%; height: 100%; background: var(--accent-primary); transition: width 0.5s ease;"></div>
-          </div>
-        </div>
-      </div>
+  <div class="d-flex align-items-center gap-2 flex-wrap">
+    <a href="/terminal" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-terminal me-1"></i>Terminal</a>
+    <a href="/monitor?action=cleaner" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-stars text-info me-1"></i>Clean RAM</a>
+    <a href="/vulnerabilities" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-shield-exclamation text-danger me-1"></i>Scan</a>
+    <a href="/backup" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-cloud-arrow-up text-success me-1"></i>Backup</a>
+    <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="LPCommandPalette.open"><i class="bi bi-search me-1"></i>Ctrl+K</button>
+    <div class="pk-clock-pill d-none d-xl-inline-flex">
+      <span id="currentTime" style="font-size: 14px; font-weight: 700; color: var(--text-primary);">--:--</span>
+      <span id="currentDate" style="font-size: 10px; color: var(--text-muted);">--</span>
     </div>
+  </div>
+</section>
 
-    <!-- Webserver Widget -->
-    <div class="lp-glass-card mb-2" style="padding: 10px 15px; height: 180px;">
-      <div class="lp-card-title" style="margin-bottom: 10px; font-size: 13px;">Webserver</div>
-      <div class="d-flex flex-column justify-content-center">
-        <div class="d-flex align-items-center mb-3">
-          <i class="bi bi-globe2" style="font-size: 1.6rem; color: var(--accent-info); margin-right: 15px;"></i>
-          <div style="flex: 1;">
-            <div style="font-size: 14px; font-weight: 600;" id="wsName">Checking...</div>
-            <div style="font-size: 11px; margin-top: 2px;" id="wsStatusSpan">
-              <span class="lp-badge lp-badge-warning">Loading</span>
-            </div>
-          </div>
+<!-- 2. KPI Telemetry Row (4 Cards) -->
+<section class="pk-kpi-grid" aria-label="Key Telemetry">
+  <div class="pk-stat-card">
+    <div class="d-flex justify-content-between align-items-center">
+      <span class="pk-stat-label"><i class="bi bi-cpu text-primary me-1"></i>CPU Usage</span>
+      <a href="/monitor" style="font-size:11px;color:var(--text-muted);text-decoration:none;">Details <i class="bi bi-chevron-right"></i></a>
+    </div>
+    <div class="pk-stat-value" id="cpuText">0%</div>
+    <div class="pk-bar-track"><div class="pk-bar-fill" id="cpuBar" style="background: var(--accent-primary);"></div></div>
+    <div style="font-size:11px;color:var(--text-muted);" id="dashCpuSub">Measuring processor load...</div>
+  </div>
+
+  <div class="pk-stat-card">
+    <div class="d-flex justify-content-between align-items-center">
+      <span class="pk-stat-label"><i class="bi bi-memory text-success me-1"></i>Memory (RAM)</span>
+      <a href="/monitor?action=cleaner" style="font-size:11px;color:var(--accent-info);text-decoration:none;">Clean</a>
+    </div>
+    <div class="pk-stat-value" id="ramText">0%</div>
+    <div class="pk-bar-track"><div class="pk-bar-fill" id="ramBar" style="background: var(--accent-success);"></div></div>
+    <div class="font-mono" style="font-size:11px;color:var(--text-muted);" id="ramSub">Loading...</div>
+  </div>
+
+  <div class="pk-stat-card">
+    <div class="d-flex justify-content-between align-items-center">
+      <span class="pk-stat-label"><i class="bi bi-hdd-network text-warning me-1"></i>Primary Storage</span>
+      <a href="/filemanager" style="font-size:11px;color:var(--text-muted);text-decoration:none;">Browse</a>
+    </div>
+    <div class="pk-stat-value" id="storagePct">0%</div>
+    <div class="pk-bar-track"><div class="pk-bar-fill" id="storageBar" style="background: var(--accent-warning);"></div></div>
+    <div class="font-mono" style="font-size:11px;color:var(--text-muted);" id="storageText">Loading...</div>
+  </div>
+
+  <div class="pk-stat-card">
+    <div class="d-flex justify-content-between align-items-center">
+      <span class="pk-stat-label"><i class="bi bi-box-seam text-info me-1"></i>Containers &amp; Net</span>
+      <a href="/docker" style="font-size:11px;color:var(--text-muted);text-decoration:none;">Manage</a>
+    </div>
+    <div class="pk-stat-value" id="dashDockerPill">--</div>
+    <div class="d-flex justify-content-between align-items-center mt-1" style="font-size:11px;color:var(--text-muted);">
+      <span id="dashDockerSub">Checking Docker...</span>
+      <span class="font-mono" id="dashNetRate">--</span>
+    </div>
+  </div>
+</section>
+
+<!-- 3. Telemetry Chart + Security Posture -->
+<div class="row g-3 mb-3">
+  <div class="col-12 col-lg-8">
+    <div class="lp-glass-card h-100" style="padding: 18px;">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <div>
+          <div style="font-weight: 600; font-size: 14px; color: var(--text-primary);"><i class="bi bi-graph-up text-primary me-2"></i>Real-time Performance</div>
+          <div style="font-size: 11px; color: var(--text-muted);">CPU &amp; Memory utilization sampled every 5s (auto-paused when tab is hidden)</div>
         </div>
-        <div class="d-flex justify-content-between mt-2">
-          <button class="btn-lp btn-lp-ghost text-success flex-fill me-1" style="font-size: 12px; padding: 6px 0; display:flex; align-items:center; justify-content:center; gap:4px;" data-lp-click="controlWebserver" data-lp-arg="start"><i class="bi bi-play-fill"></i> Start</button>
-          <button class="btn-lp btn-lp-ghost text-danger flex-fill mx-1" style="font-size: 12px; padding: 6px 0; display:flex; align-items:center; justify-content:center; gap:4px;" data-lp-click="controlWebserver" data-lp-arg="stop"><i class="bi bi-stop-fill"></i> Stop</button>
-          <button class="btn-lp btn-lp-ghost text-warning flex-fill ms-1" style="font-size: 12px; padding: 6px 0; display:flex; align-items:center; justify-content:center; gap:4px;" data-lp-click="controlWebserver" data-lp-arg="restart"><i class="bi bi-arrow-clockwise"></i> Restart</button>
+        <div class="d-flex align-items-center gap-1 flex-wrap">
+          <button type="button" class="pk-chart-chip active" id="chipCpu" data-lp-click="toggleDashDataset" data-lp-arg="0">CPU</button>
+          <button type="button" class="pk-chart-chip active" id="chipRam" data-lp-click="toggleDashDataset" data-lp-arg="1">RAM</button>
+          <button type="button" class="pk-chart-chip active" id="chipLive" data-lp-click="toggleDashLive"><i class="bi bi-broadcast me-1"></i>Live</button>
         </div>
       </div>
-    </div>
-    
-    <!-- Real-time Chart Widget -->
-    <div class="lp-glass-card mb-2" style="padding: 15px; height: 240px; background: rgba(20,25,40,0.6);">
-      <div class="lp-card-title" style="margin-bottom: 10px; font-size: 13px;">Real-time Performance</div>
-      <div style="height: 170px; width: 100%;">
+      <div style="height: 220px; width: 100%; position: relative;">
         <canvas id="performanceChart"></canvas>
       </div>
     </div>
-    
   </div>
 
-  <!-- Right Column (Banners & Apps) -->
-  <div class="col-12 col-lg-8">
-    
-    <!-- Top Banners -->
-    <div class="row g-4 mb-4">
-      <div class="col-12 col-md-6">
-        <div class="lp-glass-card" style="background: linear-gradient(135deg, rgba(14,165,233,0.3), rgba(37,99,235,0.2));">
-          <div style="font-weight: 600; font-size: 1.1rem; margin-bottom: 10px;">Sync your data</div>
-          <div class="d-flex justify-content-between align-items-center">
-            <p style="font-size: 12px; color: var(--text-secondary); margin: 0; max-width: 60%;">Use Syncthing to sync your files between multiple devices</p>
-            <i class="bi bi-arrow-repeat" style="font-size: 2.5rem; color: #fff; opacity: 0.8;"></i>
-          </div>
-          <div class="mt-3 text-end">
-            <button class="btn-lp btn-lp-primary btn-lp-sm" style="border-radius: 20px; font-size: 11px;" id="syncthingBtn" data-lp-click="handleSyncthingAction">Install</button>
-          </div>
-        </div>
-      </div>
-      <div class="col-12 col-md-6">
-        <div class="lp-glass-card lp-dash-sec-card h-100" id="dashSecurityCard" style="background: linear-gradient(135deg, rgba(16,185,129,0.22), rgba(14,165,233,0.16));">
-          <div class="d-flex justify-content-between align-items-center mb-2">
-            <div style="font-weight: 600; font-size: 1.05rem;"><i class="bi bi-shield-check me-2 text-success"></i>Security Posture</div>
-            <span class="lp-badge lp-badge-secondary" id="dashFwStatus" style="font-size:10px;">Checking...</span>
-          </div>
-          <div class="d-flex gap-3 mt-2 mb-3 flex-wrap">
-            <div>
-              <div style="font-size: 1.25rem; font-weight: 700; font-family: var(--font-mono); line-height: 1.1;" id="dashVulnScore">--</div>
-              <div style="font-size: 11px; color: var(--text-muted);" id="dashVulnCount">Vuln Score</div>
-            </div>
-            <div style="border-left: 1px solid var(--glass-border); padding-left: 12px;">
-              <div style="font-size: 1.25rem; font-weight: 700; font-family: var(--font-mono); line-height: 1.1;" id="dashThreatCount">--</div>
-              <div style="font-size: 11px; color: var(--text-muted);">WAF / Honeypot Hits</div>
-            </div>
-          </div>
-          <div class="d-flex justify-content-end gap-2 flex-wrap">
-            <a href="/vulnerabilities" class="btn-lp btn-lp-ghost btn-lp-sm" style="border-radius: 20px; font-size: 11px; text-decoration:none;"><i class="bi bi-bug me-1"></i>Scan CVEs</a>
-            <a href="/security-center" class="btn-lp btn-lp-primary btn-lp-sm" style="background: var(--accent-info); border-radius: 20px; font-size: 11px; text-decoration:none;"><i class="bi bi-shield-lock me-1"></i>Security Center</a>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Quick Maintenance & Operations Bar -->
-    <div class="lp-glass-card lp-dash-quick-bar mb-4">
-      <div class="lp-dash-quick-title"><i class="bi bi-lightning-charge-fill text-warning me-1"></i>Quick Actions</div>
-      <div class="d-flex flex-wrap gap-2">
-        <a href="/monitor?action=cleaner" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-stars text-info me-1"></i>RAM Cleaner</a>
-        <a href="/monitor?action=processes" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-cpu text-warning me-1"></i>Process Killer</a>
-        <a href="/vulnerabilities" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-shield-exclamation text-danger me-1"></i>Security Scan</a>
-        <a href="/backup" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-cloud-arrow-down text-success me-1"></i>Backup Now</a>
-        <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="LPCommandPalette.open"><i class="bi bi-search me-1"></i>Quick Jump (Ctrl+K)</button>
-      </div>
-    </div>
-
-    <!-- Apps Header -->
-    <div class="d-flex justify-content-between align-items-center mb-3">
-      <div class="d-flex align-items-center gap-2">
-        <h3 style="font-size: 1.2rem; margin: 0; font-weight: 600;">App</h3>
-        <span style="background: rgba(0,0,0,0.4); padding: 4px 10px; border-radius: 6px; font-size: 11px; color: var(--text-muted);">Drag icons to sort.</span>
-      </div>
-      <button style="background: none; border: none; color: #fff; font-size: 1.5rem;"><i class="bi bi-plus"></i></button>
-    </div>
-
-    <!-- App Grid -->
-    <div class="lp-app-grid" id="appGridContainer">
-      <a href="/filemanager" class="lp-app-item" draggable="true" data-id="filemanager">
-        <div class="lp-app-icon" style="color: #60a5fa;"><i class="bi bi-folder-fill"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">Files</div>
-      </a>
-      <a href="/docker" class="lp-app-item" draggable="true" data-id="docker">
-        <div class="lp-app-icon" style="color: #38bdf8;"><i class="bi bi-box-seam-fill"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">Docker</div>
-      </a>
-      <a href="/terminal" class="lp-app-item" draggable="true" data-id="terminal">
-        <div class="lp-app-icon" style="color: #a78bfa;"><i class="bi bi-terminal-fill"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">Terminal</div>
-      </a>
-      <a href="/websites" class="lp-app-item" draggable="true" data-id="websites">
-        <div class="lp-app-icon" style="color: #34d399;"><i class="bi bi-globe"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">Websites</div>
-      </a>
-      <a href="/database" class="lp-app-item" draggable="true" data-id="database">
-        <div class="lp-app-icon" style="color: #f472b6;"><i class="bi bi-database-fill"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">Databases</div>
-      </a>
-      <a href="/backup" class="lp-app-item" draggable="true" data-id="backup">
-        <div class="lp-app-icon" style="color: #60a5fa;"><i class="bi bi-cloud-arrow-down-fill"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">Backups</div>
-      </a>
-      <a href="/cron" class="lp-app-item" draggable="true" data-id="cron">
-        <div class="lp-app-icon" style="color: #fca5a5;"><i class="bi bi-clock-history"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">Cron</div>
-      </a>
-      <a href="/monitor" class="lp-app-item" draggable="true" data-id="monitor">
-        <div class="lp-app-icon" style="color: #fbbf24;"><i class="bi bi-activity"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">Monitoring</div>
-      </a>
-      <a href="/firewall" class="lp-app-item" draggable="true" data-id="firewall">
-        <div class="lp-app-icon" style="color: #ef4444;"><i class="bi bi-shield-lock-fill"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">Firewall</div>
-      </a>
-      <a href="/system" class="lp-app-item" draggable="true" data-id="system">
-        <div class="lp-app-icon" style="color: #6366f1;"><i class="bi bi-cpu-fill"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">System</div>
-      </a>
-      <a href="/ssl" class="lp-app-item" draggable="true" data-id="ssl">
-        <div class="lp-app-icon" style="color: #10b981;"><i class="bi bi-shield-check"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">SSL</div>
-      </a>
-      <a href="/waf" class="lp-app-item" draggable="true" data-id="waf">
-        <div class="lp-app-icon" style="color: #f43f5e;"><i class="bi bi-shield-slash-fill"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">WAF</div>
-      </a>
-      <a href="/cloudflare" class="lp-app-item" draggable="true" data-id="cloudflare">
-        <div class="lp-app-icon" style="color: #f38020;"><i class="bi bi-cloud-fill"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">Cloudflare</div>
-      </a>
-      <a href="/n8n" class="lp-app-item" draggable="true" data-id="n8n">
-        <div class="lp-app-icon" style="color: #ff6c37;"><i class="bi bi-diagram-3-fill"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">n8n</div>
-      </a>
-      <a href="/whatsapp" class="lp-app-item" draggable="true" data-id="whatsapp">
-        <div class="lp-app-icon" style="color: #25d366;"><i class="bi bi-whatsapp"></i></div>
-        <div style="font-size: 13px; font-weight: 500;">WhatsApp</div>
-      </a>
-
-      <!-- Dynamically loaded plugins -->
-      {% if loadedPlugins and loadedPlugins|length > 0 %}
-        {% for plugin in loadedPlugins %}
-          <a href="{{ plugin.path | default('/plugins/' ~ plugin.name) }}" class="lp-app-item" draggable="true" data-id="plugin-{{ plugin.name }}">
-            <div class="lp-app-icon" style="color: {{ plugin.color | default('#38bdf8') }};"><i class="bi {{ plugin.icon | default('bi-plugin') }}"></i></div>
-            <div style="font-size: 13px; font-weight: 500;">{{ plugin.name }}</div>
-          </a>
-        {% endfor %}
-      {% endif %}
-    </div>
-
-    <!-- Recent Audit & Activity Feed -->
-    <div class="lp-glass-card mt-4" style="padding: 16px;">
+  <div class="col-12 col-lg-4">
+    <div class="lp-glass-card h-100 d-flex flex-column" id="dashSecurityCard" style="padding: 18px;">
       <div class="d-flex justify-content-between align-items-center mb-2">
-        <div class="lp-card-title m-0" style="font-size: 13px;"><i class="bi bi-clock-history me-1 text-primary"></i>Recent Activity</div>
-        <a href="/settings/audit" style="font-size: 11.5px; color: var(--accent-primary); text-decoration: none;">View All <i class="bi bi-chevron-right"></i></a>
+        <div style="font-weight: 600; font-size: 14px; color: var(--text-primary);"><i class="bi bi-shield-check text-success me-2"></i>Security Posture</div>
+        <span class="lp-badge lp-badge-secondary" id="dashFwStatus" style="font-size: 10px;">Checking...</span>
       </div>
-      <div id="dashActivityFeed" class="lp-dash-feed">
-        <div class="text-muted" style="font-size: 12px; padding: 8px 0;">Loading recent activity...</div>
+      <div style="font-size: 11.5px; color: var(--text-muted);">
+        Threat Level: <strong id="dashThreatLevel" style="color: var(--accent-success);">NORMAL</strong>
+      </div>
+      <div class="pk-sec-metrics">
+        <div class="pk-sec-tile">
+          <div class="val" id="dashVulnScore">--</div>
+          <div class="lbl" id="dashVulnCount">Vuln Score</div>
+        </div>
+        <div class="pk-sec-tile">
+          <div class="val text-warning" id="dashXdrAlerts">--</div>
+          <div class="lbl">Open XDR</div>
+        </div>
+        <div class="pk-sec-tile">
+          <div class="val text-info" id="dashThreatCount">--</div>
+          <div class="lbl">WAF / Trap</div>
+        </div>
+      </div>
+      <div class="d-flex gap-2 mt-auto flex-wrap">
+        <a href="/vulnerabilities" class="btn-lp btn-lp-ghost btn-lp-sm flex-fill text-center" style="text-decoration:none;"><i class="bi bi-bug me-1"></i>Scan CVEs</a>
+        <a href="/security-center" class="btn-lp btn-lp-primary btn-lp-sm flex-fill text-center" style="text-decoration:none;"><i class="bi bi-shield-lock me-1"></i>Security Center</a>
       </div>
     </div>
-
   </div>
 </div>
 
+<!-- 4. Core Services & Recent Activity -->
+<div class="row g-3 mb-3">
+  <div class="col-12 col-lg-5">
+    <div class="lp-glass-card h-100" style="padding: 18px;">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <div style="font-weight: 600; font-size: 14px; color: var(--text-primary);"><i class="bi bi-hdd-stack text-info me-2"></i>Core Services</div>
+        <a href="/autoheal" style="font-size: 11.5px; color: var(--accent-primary); text-decoration: none;">Auto-Heal <i class="bi bi-chevron-right"></i></a>
+      </div>
+
+      <div class="pk-service-row">
+        <div class="d-flex align-items-center gap-2 min-width-0">
+          <i class="bi bi-globe2 text-info" style="font-size: 1.25rem;"></i>
+          <div>
+            <div style="font-size: 13px; font-weight: 600;" id="wsName">Checking...</div>
+            <div id="wsStatusSpan" style="font-size: 11px;"><span class="lp-badge lp-badge-warning">Loading</span></div>
+          </div>
+        </div>
+        <div class="d-flex gap-1">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm text-success" title="Start" data-lp-click="controlWebserver" data-lp-arg="start"><i class="bi bi-play-fill"></i></button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" title="Stop" data-lp-click="controlWebserver" data-lp-arg="stop"><i class="bi bi-stop-fill"></i></button>
+          <button class="btn-lp btn-lp-ghost btn-lp-sm text-warning" title="Restart" data-lp-click="controlWebserver" data-lp-arg="restart"><i class="bi bi-arrow-clockwise"></i></button>
+        </div>
+      </div>
+
+      <div class="pk-service-row">
+        <div class="d-flex align-items-center gap-2">
+          <i class="bi bi-box-seam text-primary" style="font-size: 1.2rem;"></i>
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">Docker Engine</div>
+            <div id="dashSvcDocker" style="font-size: 11px; color: var(--text-muted);">Checking...</div>
+          </div>
+        </div>
+        <a href="/docker" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;">Open</a>
+      </div>
+
+      <div class="pk-service-row">
+        <div class="d-flex align-items-center gap-2">
+          <i class="bi bi-shield-lock text-success" style="font-size: 1.2rem;"></i>
+          <div>
+            <div style="font-size: 13px; font-weight: 600;">Firewall &amp; Shield</div>
+            <div id="dashSvcFw" style="font-size: 11px; color: var(--text-muted);">Checking...</div>
+          </div>
+        </div>
+        <a href="/firewall" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;">Rules</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-lg-7">
+    <div class="lp-glass-card h-100" style="padding: 18px;">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <div style="font-weight: 600; font-size: 14px; color: var(--text-primary);"><i class="bi bi-clock-history text-primary me-2"></i>Recent Audit Activity</div>
+        <a href="/settings/audit" style="font-size: 11.5px; color: var(--accent-primary); text-decoration: none;">View All <i class="bi bi-chevron-right"></i></a>
+      </div>
+      <div id="dashActivityFeed" class="lp-dash-feed">
+        <div class="text-muted" style="font-size: 12px; padding: 10px 0;">Loading recent activity...</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 5. Searchable & Sortable Quick Launch Apps -->
+<section class="lp-glass-card" style="padding: 18px;" aria-label="Quick Launch Applications">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+      <h2 style="font-size: 14px; margin: 0; font-weight: 600; color: var(--text-primary);"><i class="bi bi-grid-fill text-primary me-2"></i>Quick Launch</h2>
+      <span class="lp-badge lp-badge-ghost" style="font-size: 10px;">Drag to reorder</span>
+    </div>
+    <input type="text" id="dashAppSearch" class="lp-input" style="max-width: 220px; height: 34px; font-size: 12px;" placeholder="Filter modules...">
+  </div>
+
+  <div class="pk-app-grid lp-app-grid" id="appGridContainer">
+    <a href="/filemanager" class="lp-app-item" draggable="true" data-id="filemanager"><div class="lp-app-icon" style="color:#60a5fa;"><i class="bi bi-folder-fill"></i></div><div style="font-size:12px;font-weight:500;">Files</div></a>
+    <a href="/docker" class="lp-app-item" draggable="true" data-id="docker"><div class="lp-app-icon" style="color:#38bdf8;"><i class="bi bi-box-seam-fill"></i></div><div style="font-size:12px;font-weight:500;">Docker</div></a>
+    <a href="/terminal" class="lp-app-item" draggable="true" data-id="terminal"><div class="lp-app-icon" style="color:#a78bfa;"><i class="bi bi-terminal-fill"></i></div><div style="font-size:12px;font-weight:500;">Terminal</div></a>
+    <a href="/websites" class="lp-app-item" draggable="true" data-id="websites"><div class="lp-app-icon" style="color:#34d399;"><i class="bi bi-globe"></i></div><div style="font-size:12px;font-weight:500;">Websites</div></a>
+    <a href="/deploy" class="lp-app-item" draggable="true" data-id="deploy"><div class="lp-app-icon" style="color:#22d3ee;"><i class="bi bi-rocket-takeoff-fill"></i></div><div style="font-size:12px;font-weight:500;">GitOps</div></a>
+    <a href="/database" class="lp-app-item" draggable="true" data-id="database"><div class="lp-app-icon" style="color:#f472b6;"><i class="bi bi-database-fill"></i></div><div style="font-size:12px;font-weight:500;">Databases</div></a>
+    <a href="/backup" class="lp-app-item" draggable="true" data-id="backup"><div class="lp-app-icon" style="color:#60a5fa;"><i class="bi bi-cloud-arrow-up-fill"></i></div><div style="font-size:12px;font-weight:500;">Backups</div></a>
+    <a href="/cron" class="lp-app-item" draggable="true" data-id="cron"><div class="lp-app-icon" style="color:#fca5a5;"><i class="bi bi-clock-history"></i></div><div style="font-size:12px;font-weight:500;">Cron</div></a>
+    <a href="/monitor" class="lp-app-item" draggable="true" data-id="monitor"><div class="lp-app-icon" style="color:#fbbf24;"><i class="bi bi-activity"></i></div><div style="font-size:12px;font-weight:500;">Monitor</div></a>
+    <a href="/security-center" class="lp-app-item" draggable="true" data-id="security-center"><div class="lp-app-icon" style="color:#10b981;"><i class="bi bi-shield-fill-check"></i></div><div style="font-size:12px;font-weight:500;">SOC / XDR</div></a>
+    <a href="/firewall" class="lp-app-item" draggable="true" data-id="firewall"><div class="lp-app-icon" style="color:#ef4444;"><i class="bi bi-shield-lock-fill"></i></div><div style="font-size:12px;font-weight:500;">Firewall</div></a>
+    <a href="/waf" class="lp-app-item" draggable="true" data-id="waf"><div class="lp-app-icon" style="color:#f43f5e;"><i class="bi bi-shield-slash-fill"></i></div><div style="font-size:12px;font-weight:500;">WAF</div></a>
+    <a href="/ssl" class="lp-app-item" draggable="true" data-id="ssl"><div class="lp-app-icon" style="color:#10b981;"><i class="bi bi-shield-check"></i></div><div style="font-size:12px;font-weight:500;">SSL</div></a>
+    <a href="/cloudflare" class="lp-app-item" draggable="true" data-id="cloudflare"><div class="lp-app-icon" style="color:#f38020;"><i class="bi bi-cloud-fill"></i></div><div style="font-size:12px;font-weight:500;">Cloudflare</div></a>
+    <a href="/system" class="lp-app-item" draggable="true" data-id="system"><div class="lp-app-icon" style="color:#6366f1;"><i class="bi bi-cpu-fill"></i></div><div style="font-size:12px;font-weight:500;">System</div></a>
+    <a href="/plugins" class="lp-app-item" draggable="true" data-id="plugins"><div class="lp-app-icon" style="color:#38bdf8;"><i class="bi bi-plugin"></i></div><div style="font-size:12px;font-weight:500;">Plugins</div></a>
+    {% if loadedPlugins and loadedPlugins|length > 0 %}
+      {% for plugin in loadedPlugins %}
+        <a href="{{ plugin.path | default('/plugins/' ~ plugin.name) }}" class="lp-app-item" draggable="true" data-id="plugin-{{ plugin.name }}">
+          <div class="lp-app-icon" style="color: {{ plugin.color | default('#38bdf8') }};"><i class="bi {{ plugin.icon | default('bi-plugin') }}"></i></div>
+          <div style="font-size:12px;font-weight:500;">{{ plugin.name }}</div>
+        </a>
+      {% endfor %}
+    {% endif %}
+  </div>
+</section>
+
 <script src="/js/chart-4.4.1.min.js"></script>
 <script>
-  let isSyncthingInstalled = false;
   let performanceChart = null;
+  let dashLiveEnabled = true;
+
+  function formatUptimeShort(sec) {
+    const s = Math.max(0, Number(sec || 0));
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m`;
+  }
+
+  function barColorForPct(pct) {
+    if (pct >= 90) return 'var(--accent-danger)';
+    if (pct >= 75) return 'var(--accent-warning)';
+    return 'var(--accent-success)';
+  }
 
   function initPerformanceChart() {
-    const ctx = document.getElementById('performanceChart').getContext('2d');
-    const maxDataPoints = 15;
-    const labels = Array(maxDataPoints).fill('');
-    const cpuData = Array(maxDataPoints).fill(0);
-    const ramData = Array(maxDataPoints).fill(0);
-
-    performanceChart = new Chart(ctx, {
+    const canvas = document.getElementById('performanceChart');
+    if (!canvas || !window.Chart) return;
+    const isLight = document.documentElement.classList.contains('light-mode');
+    const maxDataPoints = 20;
+    performanceChart = new Chart(canvas.getContext('2d'), {
       type: 'line',
       data: {
-        labels: labels,
+        labels: Array(maxDataPoints).fill(''),
         datasets: [
           {
             label: 'CPU (%)',
-            data: cpuData,
+            data: Array(maxDataPoints).fill(0),
             borderColor: '#3b82f6',
-            backgroundColor: 'rgba(59, 130, 246, 0.1)',
+            backgroundColor: 'rgba(59, 130, 246, 0.14)',
             borderWidth: 2,
             fill: true,
-            tension: 0.4,
-            pointRadius: 0
+            tension: 0.35,
+            pointRadius: 0,
+            pointHoverRadius: 4,
           },
           {
             label: 'RAM (%)',
-            data: ramData,
+            data: Array(maxDataPoints).fill(0),
             borderColor: '#10b981',
-            backgroundColor: 'rgba(16, 185, 129, 0.1)',
+            backgroundColor: 'rgba(16, 185, 129, 0.12)',
             borderWidth: 2,
             fill: true,
-            tension: 0.4,
-            pointRadius: 0
-          }
-        ]
+            tension: 0.35,
+            pointRadius: 0,
+            pointHoverRadius: 4,
+          },
+        ],
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
         plugins: {
           legend: {
-            display: true,
-            labels: {
-              color: 'rgba(255, 255, 255, 0.7)',
-              font: { size: 10 }
-            }
-          }
+            display: false,
+          },
         },
         scales: {
           x: {
-            display: false
+            grid: { display: false },
+            ticks: { color: isLight ? '#64748b' : 'rgba(148,163,184,0.65)', font: { size: 10 }, maxTicksLimit: 6 },
           },
           y: {
             min: 0,
             max: 100,
-            grid: {
-              color: 'rgba(255, 255, 255, 0.05)'
-            },
-            ticks: {
-              color: 'rgba(255, 255, 255, 0.5)',
-              font: { size: 9 }
-            }
-          }
-        }
-      }
+            grid: { color: isLight ? 'rgba(15,23,42,0.06)' : 'rgba(148,163,184,0.08)' },
+            ticks: { color: isLight ? '#64748b' : 'rgba(148,163,184,0.75)', font: { size: 10 }, callback: (v) => `${v}%` },
+          },
+        },
+      },
     });
   }
 
-  function updateChart(cpuVal, ramVal) {
+  window.toggleDashDataset = function (idxArg) {
     if (!performanceChart) return;
+    const idx = Number(idxArg);
+    const meta = performanceChart.getDatasetMeta(idx);
+    meta.hidden = !meta.hidden;
+    const chip = document.getElementById(idx === 0 ? 'chipCpu' : 'chipRam');
+    if (chip) chip.classList.toggle('active', !meta.hidden);
+    performanceChart.update();
+  };
+
+  window.toggleDashLive = function () {
+    dashLiveEnabled = !dashLiveEnabled;
+    const chip = document.getElementById('chipLive');
+    if (chip) {
+      chip.classList.toggle('active', dashLiveEnabled);
+      chip.innerHTML = dashLiveEnabled
+        ? '<i class="bi bi-broadcast me-1"></i>Live'
+        : '<i class="bi bi-pause-circle me-1"></i>Paused';
+    }
+  };
+
+  function updateChart(cpuVal, ramVal) {
+    if (!performanceChart || !dashLiveEnabled) return;
+    const t = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    performanceChart.data.labels.shift();
+    performanceChart.data.labels.push(t);
     performanceChart.data.datasets[0].data.shift();
     performanceChart.data.datasets[0].data.push(cpuVal);
-
     performanceChart.data.datasets[1].data.shift();
     performanceChart.data.datasets[1].data.push(ramVal);
-
     performanceChart.update('none');
   }
 
   function updateTime() {
     const now = new Date();
-    document.getElementById('currentTime').textContent = now.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
-    document.getElementById('currentDate').textContent = now.toLocaleDateString('en-US', {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'});
+    const tEl = document.getElementById('currentTime');
+    const dEl = document.getElementById('currentDate');
+    if (tEl) tEl.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    if (dEl) dEl.textContent = now.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
   }
 
-  setInterval(updateTime, 1000);
-  updateTime();
-
-  async function checkSyncthingStatus() {
+  async function loadHostInfo() {
     try {
-      const res = await LP.get('/system/check-install');
-      if (res?.success) {
-        isSyncthingInstalled = res.data.syncthing || false;
-        const btn = document.getElementById('syncthingBtn');
-        if (isSyncthingInstalled) {
-          btn.textContent = 'Open';
-          btn.style.background = 'var(--accent-success)';
-          btn.style.borderColor = 'var(--accent-success)';
-        } else {
-          btn.textContent = 'Install';
-          btn.style.background = '';
-          btn.style.borderColor = '';
-        }
-      }
-    } catch (err) {
-      console.error('Failed to check Syncthing status', err);
-    }
-  }
-
-  window.handleSyncthingAction = handleSyncthingAction;
-async function handleSyncthingAction() {
-    const btn = document.getElementById('syncthingBtn');
-    if (isSyncthingInstalled) {
-      // Open in a new tab on port 8384
-      window.open(`http://${window.location.hostname}:8384`, '_blank');
-    } else {
-      if (!(await LP.confirm('Do you want to install Syncthing on the server?', 'Install Syncthing'))) return;
-      btn.disabled = true;
-      btn.innerHTML = '<i class="bi bi-arrow-repeat spin"></i> Installing...';
-      try {
-        const res = await LP.post('/system/install', { package: 'syncthing' });
-        if (res?.success) {
-          LP.toast('Syncthing installed and started successfully!', 'success');
-          await checkSyncthingStatus();
-        } else {
-          LP.toast(res?.message || 'Installation failed', 'error');
-          btn.disabled = false;
-          btn.textContent = 'Install';
-        }
-      } catch (err) {
-        LP.toast('Failed to install Syncthing', 'error');
-        btn.disabled = false;
-        btn.textContent = 'Install';
-      }
-    }
-  }
-
-  // Drag and Drop Sorting for App Items
-  function initAppSorting() {
-    const grid = document.querySelector('.lp-app-grid');
-    const items = grid.querySelectorAll('.lp-app-item');
-    let draggedItem = null;
-
-    // Load saved order from localStorage
-    const savedOrder = localStorage.getItem('lp_dashboard_apps_order');
-    if (savedOrder) {
-      try {
-        const orderIds = JSON.parse(savedOrder);
-        const itemsArray = Array.from(items);
-        orderIds.forEach(href => {
-          const item = itemsArray.find(el => el.getAttribute('href') === href);
-          if (item) {
-            grid.appendChild(item);
-          }
-        });
-      } catch (e) {
-        console.error('Failed to parse saved order', e);
-      }
-    }
-
-    grid.querySelectorAll('.lp-app-item').forEach(item => {
-      item.setAttribute('draggable', 'true');
-
-      item.addEventListener('dragstart', (e) => {
-        draggedItem = item;
-        item.classList.add('dragging');
-        e.dataTransfer.effectAllowed = 'move';
-        setTimeout(() => item.style.opacity = '0.4', 0);
-      });
-
-      item.addEventListener('dragend', () => {
-        item.classList.remove('dragging');
-        item.style.opacity = '';
-        draggedItem = null;
-        
-        // Save new order to localStorage
-        const newOrder = Array.from(grid.querySelectorAll('.lp-app-item')).map(el => el.getAttribute('href'));
-        localStorage.setItem('lp_dashboard_apps_order', JSON.stringify(newOrder));
-      });
-
-      item.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-      });
-
-      item.addEventListener('dragenter', (e) => {
-        e.preventDefault();
-        if (item !== draggedItem) {
-          item.classList.add('drag-over');
-        }
-      });
-
-      item.addEventListener('dragleave', () => {
-        item.classList.remove('drag-over');
-      });
-
-      item.addEventListener('drop', (e) => {
-        e.preventDefault();
-        item.classList.remove('drag-over');
-        if (item !== draggedItem) {
-          const rect = item.getBoundingClientRect();
-          const next = (e.clientX - rect.left) > (rect.width / 2);
-          grid.insertBefore(draggedItem, next ? item.nextSibling : item);
-        }
-      });
-    });
+      const res = await LP.get('/dashboard/info');
+      if (!res?.success) return;
+      const d = res.data || {};
+      const host = d.hostname || d.host || '';
+      if (host) document.getElementById('dashHostname').textContent = host;
+      const os = [d.distro || d.os || 'Linux', d.arch || ''].filter(Boolean).join(' · ');
+      document.getElementById('dashOsInfo').textContent = os;
+      if (d.uptime !== undefined) document.getElementById('dashUptime').textContent = formatUptimeShort(d.uptime);
+    } catch (_) {}
   }
 
   async function loadDashboardData() {
     try {
       const res = await LP.get('/dashboard/metrics');
-      if(res?.success) {
-        // CPU Gauge
-        const cpu = Math.round(res.data.cpu.usage);
-        document.getElementById('cpuCircle').style.strokeDasharray = `${cpu}, 100`;
-        document.getElementById('cpuText').textContent = `${cpu}%`;
-        
-        // RAM Gauge
-        const ram = Math.round((res.data.memory.used / res.data.memory.total) * 100);
-        document.getElementById('ramCircle').style.strokeDasharray = `${ram}, 100`;
-        document.getElementById('ramText').textContent = `${ram}%`;
-        
-        // Storage
-        const diskList = LP.asArray(res.data.disk);
-        const disk = diskList.find(d => d.mount === '/' || d.mount === 'C:')
-          || diskList.filter(d => !d.fs?.startsWith('/dev/loop') && d.mount !== '/boot/efi').sort((a, b) => (b.total || 0) - (a.total || 0))[0]
-          || diskList[0];
-        if (disk) {
-          const usedPct = disk.usedPercent !== undefined ? Math.round(disk.usedPercent) : Math.round(((disk.used / disk.total) * 100));
-          document.getElementById('storageBar').style.width = `${usedPct}%`;
-          document.getElementById('storageText').textContent = `${LP.formatBytes(disk.used)} / ${LP.formatBytes(disk.total)}`;
-        }
-        
-        // Update Chart
-        updateChart(cpu, ram);
+      if (!res?.success) return;
+      const d = res.data || {};
+      const cpu = Math.round(Number(d.cpu?.usage ?? d.cpu ?? 0));
+      document.getElementById('cpuText').textContent = `${cpu}%`;
+      const cpuBar = document.getElementById('cpuBar');
+      if (cpuBar) { cpuBar.style.width = `${cpu}%`; cpuBar.style.backgroundColor = barColorForPct(cpu); }
+      const loadArr = Array.isArray(d.loadAvg) ? d.loadAvg : null;
+      if (loadArr && loadArr.length >= 3) {
+        const ltxt = loadArr.map((n) => Number(n || 0).toFixed(2)).join(' / ');
+        document.getElementById('dashLoadAvg').textContent = ltxt;
+        document.getElementById('dashCpuSub').textContent = `Load avg: ${ltxt}`;
+      } else {
+        document.getElementById('dashCpuSub').textContent = cpu >= 80 ? 'High load' : 'Healthy utilization';
       }
-    } catch(err) { console.error(err); }
+      if (d.uptime !== undefined) document.getElementById('dashUptime').textContent = formatUptimeShort(d.uptime);
+
+      const memUsed = Number(d.memory?.used || 0);
+      const memTotal = Math.max(1, Number(d.memory?.total || 1));
+      const ram = Math.round((memUsed / memTotal) * 100);
+      document.getElementById('ramText').textContent = `${ram}%`;
+      document.getElementById('ramSub').textContent = `${LP.formatBytes(memUsed)} / ${LP.formatBytes(memTotal)}`;
+      const ramBar = document.getElementById('ramBar');
+      if (ramBar) { ramBar.style.width = `${ram}%`; ramBar.style.backgroundColor = barColorForPct(ram); }
+
+      const diskList = LP.asArray(d.disk);
+      const disk = diskList.find((x) => x.mount === '/' || x.mount === 'C:')
+        || diskList.filter((x) => !x.fs?.startsWith('/dev/loop') && x.mount !== '/boot/efi').sort((a, b) => (b.total || 0) - (a.total || 0))[0]
+        || diskList[0];
+      if (disk) {
+        const usedPct = disk.usedPercent !== undefined ? Math.round(disk.usedPercent) : Math.round((disk.used / Math.max(1, disk.total)) * 100);
+        document.getElementById('storagePct').textContent = `${usedPct}%`;
+        document.getElementById('storageText').textContent = `${LP.formatBytes(disk.used)} / ${LP.formatBytes(disk.total)}`;
+        const sBar = document.getElementById('storageBar');
+        if (sBar) { sBar.style.width = `${usedPct}%`; sBar.style.backgroundColor = barColorForPct(usedPct); }
+      }
+
+      const rxSec = Number(d.network?.rxSec ?? d.networkRx ?? 0);
+      const txSec = Number(d.network?.txSec ?? d.networkTx ?? 0);
+      if (rxSec > 0 || txSec > 0) {
+        document.getElementById('dashNetRate').textContent = `↓${LP.formatBytes(rxSec, 0)}/s ↑${LP.formatBytes(txSec, 0)}/s`;
+      } else {
+        document.getElementById('dashNetRate').textContent = 'Idle';
+      }
+
+      updateChart(cpu, ram);
+    } catch (_) {}
+  }
+
+  async function loadDockerSummary() {
+    try {
+      const res = await LP.get('/docker/summary');
+      if (!res?.success) return;
+      const d = res.data || {};
+      const run = Number(d.containersRunning ?? 0);
+      const tot = Number(d.containers ?? 0);
+      document.getElementById('dashDockerPill').textContent = `${run}/${tot}`;
+      document.getElementById('dashDockerSub').textContent = `${run} running · ${d.images ?? 0} images`;
+      const svcDk = document.getElementById('dashSvcDocker');
+      if (svcDk) svcDk.textContent = `${run} running, ${d.containersStopped ?? 0} stopped`;
+    } catch (_) {
+      document.getElementById('dashDockerPill').textContent = '--';
+      document.getElementById('dashDockerSub').textContent = 'Docker unavailable';
+    }
   }
 
   async function fetchWebserverStatus() {
     try {
       const res = await LP.get('/system/services');
-      if (res?.success) {
-        const { nginx, apache2, caddy } = res.data;
-        const isUp = (v) => typeof v === 'boolean' ? v : !!v?.active;
-        let name = 'Not Installed';
-        let status = false;
-        
-        if (isUp(nginx) || isUp(apache2) || isUp(caddy)) {
-          name = isUp(nginx) ? 'Nginx' : (isUp(apache2) ? 'Apache2' : 'Caddy');
-          status = true;
-          window.activeWebserver = name.toLowerCase();
-        } else {
-          window.activeWebserver = 'nginx';
-        }
-        
-        document.getElementById('wsName').textContent = window.activeWebserver === 'nginx' ? 'Nginx' : (window.activeWebserver === 'apache2' ? 'Apache' : (window.activeWebserver === 'caddy' ? 'Caddy' : 'Webserver'));
-        document.getElementById('wsStatusSpan').innerHTML = status 
-          ? '<span class="lp-badge lp-badge-success"><span class="lp-badge-dot"></span>Online</span>' 
-          : '<span class="lp-badge lp-badge-danger"><span class="lp-badge-dot"></span>Offline</span>';
+      if (!res?.success) return;
+      const { nginx, apache2, caddy } = res.data || {};
+      const isUp = (v) => (typeof v === 'boolean' ? v : !!v?.active);
+      let status = false;
+      if (isUp(nginx) || isUp(apache2) || isUp(caddy)) {
+        window.activeWebserver = isUp(nginx) ? 'nginx' : (isUp(apache2) ? 'apache2' : 'caddy');
+        status = true;
+      } else {
+        window.activeWebserver = 'nginx';
       }
-    } catch (err) {
-      console.error('Failed to load webserver status', err);
-    }
+      const label = window.activeWebserver === 'apache2' ? 'Apache' : (window.activeWebserver === 'caddy' ? 'Caddy' : 'Nginx');
+      document.getElementById('wsName').textContent = label;
+      document.getElementById('wsStatusSpan').innerHTML = status
+        ? '<span class="lp-badge lp-badge-success"><span class="lp-badge-dot"></span>Online</span>'
+        : '<span class="lp-badge lp-badge-danger"><span class="lp-badge-dot"></span>Offline</span>';
+    } catch (_) {}
   }
 
-  window.controlWebserver = async function(action) {
+  window.controlWebserver = async function (action) {
     if (!window.activeWebserver) return;
-    if (!(await LP.confirm(`Are you sure you want to ${action} ${window.activeWebserver}?`, 'Confirm Action'))) return;
-    
+    if (!(await LP.confirm(`Are you sure you want to <strong>${LP.escHtml(action)}</strong> ${LP.escHtml(window.activeWebserver)}?`, 'Confirm Service Action'))) return;
     const res = await LP.post('/system/services/manage', { service: window.activeWebserver, action });
     if (res?.success) {
       LP.toast(`Service ${window.activeWebserver} ${action}ed successfully.`, 'success');
-      setTimeout(fetchWebserverStatus, 1000);
+      setTimeout(fetchWebserverStatus, 900);
     } else {
       LP.toast(res?.message || 'Action failed', 'error');
     }
@@ -541,50 +607,50 @@ async function handleSyncthingAction() {
 
   async function loadSecurityPosture() {
     const fwEl = document.getElementById('dashFwStatus');
+    const fwSvc = document.getElementById('dashSvcFw');
     const scoreEl = document.getElementById('dashVulnScore');
     const countEl = document.getElementById('dashVulnCount');
     const threatEl = document.getElementById('dashThreatCount');
-    if (!fwEl && !scoreEl && !threatEl) return;
+    const xdrEl = document.getElementById('dashXdrAlerts');
+    const lvlEl = document.getElementById('dashThreatLevel');
 
-    const [fwRes, vulnRes, wafRes] = await Promise.allSettled([
+    const [fwRes, vulnRes, wafRes, xdrRes] = await Promise.allSettled([
       LP.get('/firewall/status'),
       LP.get('/vulnerabilities/summary'),
       LP.get('/waf/blocked'),
+      LP.get('/xdr/overview'),
     ]);
 
-    if (fwEl) {
-      if (fwRes.status === 'fulfilled' && fwRes.value?.success) {
-        const active = !!fwRes.value.data?.isActive;
+    if (fwRes.status === 'fulfilled' && fwRes.value?.success) {
+      const active = !!fwRes.value.data?.isActive;
+      if (fwEl) {
         fwEl.className = `lp-badge ${active ? 'lp-badge-success' : 'lp-badge-warning'}`;
-        fwEl.textContent = active ? 'Firewall Active' : 'Firewall Off';
-      } else {
-        fwEl.className = 'lp-badge lp-badge-secondary';
-        fwEl.textContent = 'Firewall N/A';
+        fwEl.textContent = active ? 'Firewall On' : 'Firewall Off';
       }
+      if (fwSvc) fwSvc.textContent = active ? 'Active & enforcing rules' : 'Disabled — review rules';
     }
 
-    if (scoreEl && countEl) {
-      if (vulnRes.status === 'fulfilled' && vulnRes.value?.success) {
-        const d = vulnRes.value.data || {};
-        const score = Number.isFinite(Number(d.score)) ? Number(d.score) : 100;
-        const crit = Number(d.counts?.critical || 0);
-        const high = Number(d.counts?.high || 0);
-        scoreEl.textContent = `${score}`;
-        scoreEl.style.color = score >= 80 ? 'var(--accent-success)' : (score >= 50 ? 'var(--accent-warning)' : 'var(--accent-danger)');
-        countEl.textContent = d.lastScan ? `${crit} Crit · ${high} High` : 'No scan yet';
-      } else {
-        scoreEl.textContent = '--';
-        countEl.textContent = 'Vuln N/A';
-      }
+    if (scoreEl && countEl && vulnRes.status === 'fulfilled' && vulnRes.value?.success) {
+      const d = vulnRes.value.data || {};
+      const score = Number.isFinite(Number(d.score)) ? Number(d.score) : 100;
+      scoreEl.textContent = String(score);
+      scoreEl.style.color = score >= 80 ? 'var(--accent-success)' : (score >= 50 ? 'var(--accent-warning)' : 'var(--accent-danger)');
+      countEl.textContent = d.lastScan ? `${d.counts?.critical || 0}C · ${d.counts?.high || 0}H` : 'No scan yet';
     }
 
-    if (threatEl) {
-      if (wafRes.status === 'fulfilled' && wafRes.value?.success) {
-        const blocked = LP.asArray(wafRes.value.data?.blockedLogs).length;
-        const honeypot = LP.asArray(wafRes.value.data?.honeypotSummary).length;
-        threatEl.textContent = String(blocked + honeypot);
-      } else {
-        threatEl.textContent = '--';
+    if (threatEl && wafRes.status === 'fulfilled' && wafRes.value?.success) {
+      const blocked = LP.asArray(wafRes.value.data?.blockedLogs).length;
+      const honeypot = LP.asArray(wafRes.value.data?.honeypotSummary).length;
+      threatEl.textContent = String(blocked + honeypot);
+    }
+
+    if (xdrRes.status === 'fulfilled' && xdrRes.value?.success) {
+      const xd = xdrRes.value.data || {};
+      if (xdrEl) xdrEl.textContent = String(xd.openAlerts ?? 0);
+      if (lvlEl) {
+        const lvl = xd.threatLevel || 'NORMAL';
+        lvlEl.textContent = lvl;
+        lvlEl.style.color = lvl === 'CRITICAL' ? 'var(--accent-danger)' : (lvl === 'HIGH' ? 'var(--accent-warning)' : 'var(--accent-success)');
       }
     }
   }
@@ -604,29 +670,24 @@ async function handleSyncthingAction() {
     const feed = document.getElementById('dashActivityFeed');
     if (!feed) return;
     try {
-      const res = await LP.get('/system/audit/logs?limit=5');
+      const res = await LP.get('/system/audit/logs?limit=6');
       if (!res?.success) {
         feed.innerHTML = '<div class="text-muted" style="font-size:12px;padding:8px 0;">Activity logs unavailable.</div>';
         return;
       }
       const logs = LP.asArray(res.data);
-      if (logs.length === 0) {
+      if (!logs.length) {
         feed.innerHTML = '<div class="text-muted" style="font-size:12px;padding:8px 0;">No recent activity recorded yet.</div>';
         return;
       }
       feed.innerHTML = logs.map((log) => {
         const ok = String(log.status || 'success').toLowerCase() === 'success';
-        const badgeCls = ok ? 'lp-badge-success' : 'lp-badge-danger';
-        const user = LP.escHtml(log.username || 'system');
-        const action = LP.escHtml(log.action || 'event');
-        const status = LP.escHtml(log.status || 'success');
-        const when = LP.escHtml(formatRelativeShort(log.createdAt));
         return `<div class="lp-dash-feed-item">
           <div style="min-width:0;flex:1;">
-            <div class="lp-dash-feed-action text-truncate">${action}</div>
-            <div class="lp-dash-feed-meta">${user} · ${when}</div>
+            <div class="lp-dash-feed-action text-truncate">${LP.escHtml(log.action || 'event')}</div>
+            <div class="lp-dash-feed-meta">${LP.escHtml(log.username || 'system')} · ${LP.escHtml(formatRelativeShort(log.createdAt))}</div>
           </div>
-          <span class="lp-badge ${badgeCls}" style="font-size:10px;">${status}</span>
+          <span class="lp-badge ${ok ? 'lp-badge-success' : 'lp-badge-danger'}" style="font-size:10px;">${LP.escHtml(log.status || 'success')}</span>
         </div>`;
       }).join('');
     } catch (_) {
@@ -634,38 +695,83 @@ async function handleSyncthingAction() {
     }
   }
 
+  function initAppSortingAndFilter() {
+    const grid = document.getElementById('appGridContainer');
+    const search = document.getElementById('dashAppSearch');
+    if (search && grid) {
+      search.addEventListener('input', () => {
+        const q = search.value.trim().toLowerCase();
+        grid.querySelectorAll('.lp-app-item').forEach((item) => {
+          const match = !q || item.textContent.toLowerCase().includes(q);
+          item.style.display = match ? '' : 'none';
+        });
+      });
+    }
+    if (!grid) return;
+    const items = grid.querySelectorAll('.lp-app-item');
+    let draggedItem = null;
+    try {
+      const savedOrder = JSON.parse(localStorage.getItem('lp_dashboard_apps_order') || '[]');
+      const arr = Array.from(items);
+      savedOrder.forEach((href) => {
+        const found = arr.find((el) => el.getAttribute('href') === href);
+        if (found) grid.appendChild(found);
+      });
+    } catch (_) {}
+
+    grid.querySelectorAll('.lp-app-item').forEach((item) => {
+      item.addEventListener('dragstart', (e) => {
+        draggedItem = item;
+        e.dataTransfer.effectAllowed = 'move';
+        setTimeout(() => { item.style.opacity = '0.45'; }, 0);
+      });
+      item.addEventListener('dragend', () => {
+        item.style.opacity = '';
+        draggedItem = null;
+        const order = Array.from(grid.querySelectorAll('.lp-app-item')).map((el) => el.getAttribute('href'));
+        localStorage.setItem('lp_dashboard_apps_order', JSON.stringify(order));
+      });
+      item.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; });
+      item.addEventListener('dragenter', (e) => { e.preventDefault(); if (item !== draggedItem) item.classList.add('drag-over'); });
+      item.addEventListener('dragleave', () => item.classList.remove('drag-over'));
+      item.addEventListener('drop', (e) => {
+        e.preventDefault();
+        item.classList.remove('drag-over');
+        if (item !== draggedItem && draggedItem) {
+          const rect = item.getBoundingClientRect();
+          const next = (e.clientX - rect.left) > (rect.width / 2);
+          grid.insertBefore(draggedItem, next ? item.nextSibling : item);
+        }
+      });
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', async () => {
     await LP.init();
     initPerformanceChart();
+    initAppSortingAndFilter();
+    updateTime();
+    setInterval(updateTime, 1000);
+    loadHostInfo();
     loadDashboardData();
+    loadDockerSummary();
     fetchWebserverStatus();
     loadSecurityPosture();
     loadRecentActivity();
-    checkSyncthingStatus();
-    initAppSorting();
-    // Optimized polling: 5s interval, automatically paused when browser tab is hidden
-    setInterval(() => {
-      if (!document.hidden) loadDashboardData();
-    }, 5000);
-    setInterval(() => {
-      if (!document.hidden) fetchWebserverStatus();
-    }, 15000);
-    setInterval(() => {
-      if (!document.hidden) {
-        loadSecurityPosture();
-        loadRecentActivity();
-      }
-    }, 30000);
+
+    setInterval(() => { if (!document.hidden) loadDashboardData(); }, 5000);
+    setInterval(() => { if (!document.hidden) { fetchWebserverStatus(); loadDockerSummary(); } }, 15000);
+    setInterval(() => { if (!document.hidden) { loadSecurityPosture(); loadRecentActivity(); } }, 30000);
 
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
         loadDashboardData();
         fetchWebserverStatus();
+        loadDockerSummary();
         loadSecurityPosture();
         loadRecentActivity();
       }
     });
   });
 </script>
-
 {% endblock %}

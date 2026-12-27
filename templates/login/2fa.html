@@ -7,13 +7,14 @@
   <link rel="icon" type="image/png" href="/favicon.png">
   <link href="/css/bootstrap.min.css" rel="stylesheet">
   <link href="/css/bootstrap-icons.css" rel="stylesheet">
-  <link href="/css/app.css" rel="stylesheet">
+  <link href="/css/app.css?v={{ assetVersion }}" rel="stylesheet">
   <style>
     body {
       margin: 0;
-      background-image: url('/images/bg.png');
-      background-size: cover;
-      background-position: center;
+      background-color: #090d16;
+      background-image:
+        radial-gradient(ellipse 70% 50% at 15% -10%, rgba(59, 130, 246, 0.16), transparent 60%),
+        radial-gradient(ellipse 60% 45% at 88% 100%, rgba(99, 102, 241, 0.12), transparent 55%);
       background-attachment: fixed;
       font-family: var(--font-sans);
     }
@@ -21,10 +22,8 @@
       min-height: 100vh;
     }
     .info-column {
-      background: rgba(10, 15, 30, 0.45);
-      backdrop-filter: blur(15px);
-      -webkit-backdrop-filter: blur(15px);
-      border-right: 1px solid var(--glass-border);
+      background: rgba(15, 22, 35, 0.55);
+      border-right: 1px solid rgba(148, 163, 184, 0.14);
       padding: 4rem;
       display: flex;
       flex-direction: column;
@@ -32,16 +31,14 @@
       min-height: 100vh;
     }
     .form-column {
-      background: rgba(15, 23, 42, 0.82);
-      backdrop-filter: blur(25px);
-      -webkit-backdrop-filter: blur(25px);
+      background: #0f1623;
       padding: 3rem 2rem;
       display: flex;
       flex-direction: column;
       justify-content: center;
       align-items: center;
       min-height: 100vh;
-      border-left: 1px solid rgba(255, 255, 255, 0.05);
+      border-left: 1px solid rgba(148, 163, 184, 0.12);
     }
     .login-card-right {
       width: 100%;

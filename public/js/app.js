@@ -1545,3 +1545,85 @@ window.LP = LP;
     if (el) dispatch(el, 'data-lp-enter', e);
   });
 })();
+
+/* ── Fase UI-1: Mobile Floating Dock & Quick Action Sheet Controller ── */
+LP.MobileDock = {
+  _lastScrollY: 0,
+  _inited: false,
+
+  init() {
+    if (this._inited) return;
+    const dock = document.getElementById('pkMobileDock');
+    if (!dock) return;
+    this._inited = true;
+
+    const path = window.location.pathname || '/';
+    dock.querySelectorAll('.pk-dock-item[data-dock-match]').forEach((el) => {
+      const prefixes = (el.getAttribute('data-dock-match') || '').split(',').map((s) => s.trim()).filter(Boolean);
+      const isActive = prefixes.some((p) => path === p || path.startsWith(p + '/'));
+      el.classList.toggle('active', isActive);
+    });
+
+    const bcStrong = document.querySelector('#lpNavbarBreadcrumb strong');
+    if (bcStrong && (!bcStrong.textContent || bcStrong.textContent.trim() === 'Dashboard') && path !== '/dashboard') {
+      const clean = (document.title || '').replace(/\s*[—–-]\s*Panelku.*$/i, '').trim();
+      if (clean) bcStrong.textContent = clean;
+    }
+
+    window.addEventListener('scroll', () => {
+      const sheet = document.getElementById('pkQuickSheet');
+      if (sheet?.classList.contains('open')) return;
+      const y = window.scrollY || 0;
+      if (y > 90 && y > this._lastScrollY + 8) {
+        dock.classList.add('pk-dock-hidden');
+      } else if (y < this._lastScrollY - 8 || y < 50) {
+        dock.classList.remove('pk-dock-hidden');
+      }
+      this._lastScrollY = y;
+    }, { passive: true });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') this.closeSheet();
+    });
+  },
+
+  toggleSheet() {
+    const sheet = document.getElementById('pkQuickSheet');
+    if (!sheet) return;
+    if (sheet.classList.contains('open')) this.closeSheet();
+    else {
+      sheet.classList.add('open');
+      document.getElementById('pkQuickBackdrop')?.classList.add('open');
+      document.getElementById('pkDockFab')?.classList.add('open');
+      document.getElementById('pkMobileDock')?.classList.remove('pk-dock-hidden');
+    }
+  },
+
+  closeSheet() {
+    document.getElementById('pkQuickSheet')?.classList.remove('open');
+    document.getElementById('pkQuickBackdrop')?.classList.remove('open');
+    document.getElementById('pkDockFab')?.classList.remove('open');
+  },
+
+  openFullMenu() {
+    this.closeSheet();
+    const el = document.getElementById('mobileSidebar');
+    if (el && window.bootstrap?.Offcanvas) {
+      window.bootstrap.Offcanvas.getOrCreateInstance(el).show();
+    }
+  },
+
+  openSearch() {
+    this.closeSheet();
+    if (window.LPCommandPalette?.open) window.LPCommandPalette.open();
+  },
+
+  openCopilot() {
+    this.closeSheet();
+    if (typeof window.toggleAIChat === 'function') window.toggleAIChat();
+  },
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+  LP.MobileDock.init();
+});

@@ -24,6 +24,12 @@
         <img src="/images/logo.png" alt="Panelku Logo" style="width: 32px; height: 32px; border-radius: 8px; object-fit: cover; box-shadow: 0 4px 12px rgba(0,0,0,0.5);">
         Panelku
       </a>
+      <span class="pk-nav-breadcrumb d-none d-xl-inline-flex" id="lpNavbarBreadcrumb">
+        <span class="lp-status-dot lp-status-dot--live"></span>
+        <span>Panel</span>
+        <i class="bi bi-chevron-right" style="font-size:10px;opacity:0.6;"></i>
+        <strong>{% if title %}{{ title }}{% else %}Dashboard{% endif %}</strong>
+      </span>
     </div>
 
     <div class="d-none d-md-flex align-items-center gap-2">
@@ -112,7 +118,7 @@
         <div>
           <span style="font-size:11px; font-weight:600; color:var(--text-muted); text-transform:uppercase; display:block; margin-bottom:8px;">Security &amp; Network</span>
           <div class="d-flex flex-column gap-1" style="padding-left:10px;">
-            <a class="lp-nav-link py-2" href="/security-center"><i class="bi bi-shield-fill-check me-2"></i>Security Center <span class="badge bg-secondary ms-1" style="font-size:9px;">v5</span></a>
+            <a class="lp-nav-link py-2" href="/security-center"><i class="bi bi-shield-fill-check me-2"></i>Security Center <span class="badge bg-primary ms-1" style="font-size:9px;">v6</span></a>
             <a class="lp-nav-link py-2" href="/firewall"><i class="bi bi-shield-lock me-2"></i>Firewall</a>
             <a class="lp-nav-link py-2" href="/tailscale"><i class="bi bi-shield-shaded me-2"></i>Tunnels &amp; VPN</a>
             <a class="lp-nav-link py-2" href="/autoheal"><i class="bi bi-heart-pulse-fill me-2"></i>Alerts &amp; Auto-Heal</a>
@@ -221,7 +227,7 @@
 
       <div class="lp-side-group" data-nav-group="Security">
         <span class="lp-side-group-title">Security &amp; Network</span>
-        <a href="/security-center" class="lp-side-link" title="Security Center (XDR, WAF &amp; Vulnerabilities)"><i class="bi bi-shield-fill-check"></i><span class="lp-side-label">Security Center</span><span class="badge bg-secondary ms-auto lp-side-badge" style="font-size:9px;">v5</span></a>
+        <a href="/security-center" class="lp-side-link" title="Security Center (XDR, WAF &amp; Vulnerabilities)"><i class="bi bi-shield-fill-check"></i><span class="lp-side-label">Security Center</span><span class="badge bg-primary ms-auto lp-side-badge" style="font-size:9px;">v6</span></a>
         <a href="/firewall" class="lp-side-link" title="Firewall &amp; nftables"><i class="bi bi-shield-lock"></i><span class="lp-side-label">Firewall</span></a>
         <a href="/tailscale" class="lp-side-link" title="Tunnels &amp; VPN (Tailscale &amp; Cloudflare)"><i class="bi bi-shield-shaded"></i><span class="lp-side-label">Tunnels &amp; VPN</span></a>
         <a href="/autoheal" class="lp-side-link" title="Alerts, Auto-Healing &amp; AI Repair"><i class="bi bi-heart-pulse-fill"></i><span class="lp-side-label">Alerts &amp; Auto-Heal</span></a>
@@ -322,6 +328,32 @@
       </div>
     </div>
   </div>
+
+  <!-- Mobile Floating Navigation Dock & Quick Action Sheet (< 992px) -->
+  <div class="pk-quick-backdrop" id="pkQuickBackdrop" data-lp-click="LP.MobileDock.closeSheet"></div>
+  <div class="pk-quick-sheet" id="pkQuickSheet" role="dialog" aria-modal="true" aria-label="Quick Actions">
+    <div class="pk-quick-sheet-head">
+      <span>Quick Actions</span>
+      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="LP.MobileDock.closeSheet" style="width:28px;height:28px;padding:0;border-radius:50%;"><i class="bi bi-x-lg"></i></button>
+    </div>
+    <div class="pk-quick-grid">
+      <a href="/terminal" class="pk-quick-tile"><i class="bi bi-terminal"></i><span>Terminal</span></a>
+      <a href="/filemanager" class="pk-quick-tile"><i class="bi bi-folder2-open"></i><span>Files</span></a>
+      <a href="/websites" class="pk-quick-tile"><i class="bi bi-globe2"></i><span>Web</span></a>
+      <a href="/database" class="pk-quick-tile"><i class="bi bi-database"></i><span>DB</span></a>
+      <button type="button" class="pk-quick-tile" data-lp-click="LP.MobileDock.openSearch"><i class="bi bi-search"></i><span>Search</span></button>
+      <button type="button" class="pk-quick-tile" data-lp-click="LP.MobileDock.openCopilot"><i class="bi bi-robot"></i><span>Copilot</span></button>
+      <a href="/autoheal" class="pk-quick-tile"><i class="bi bi-heart-pulse-fill"></i><span>Auto-Heal</span></a>
+      <button type="button" class="pk-quick-tile" data-lp-click="LP.MobileDock.openFullMenu"><i class="bi bi-grid-3x3-gap-fill"></i><span>All Menus</span></button>
+    </div>
+  </div>
+  <nav class="pk-mobile-dock" id="pkMobileDock" aria-label="Mobile Navigation">
+    <a href="/dashboard" class="pk-dock-item" data-dock-match="/dashboard"><i class="bi bi-speedometer2"></i><span>Home</span></a>
+    <a href="/monitor" class="pk-dock-item" data-dock-match="/monitor,/analytics"><i class="bi bi-activity"></i><span>Monitor</span></a>
+    <button type="button" class="pk-dock-fab" id="pkDockFab" aria-label="Open Quick Actions" data-lp-click="LP.MobileDock.toggleSheet"><i class="bi bi-plus-lg"></i></button>
+    <a href="/docker" class="pk-dock-item" data-dock-match="/docker"><i class="bi bi-box-seam"></i><span>Docker</span></a>
+    <a href="/security-center" class="pk-dock-item" data-dock-match="/security-center,/waf,/vulnerabilities,/firewall"><i class="bi bi-shield-check"></i><span>Security</span></a>
+  </nav>
 
   <script src="/js/bootstrap.bundle.min.js"></script>
   <script src="/js/socket.io.min.js"></script>
