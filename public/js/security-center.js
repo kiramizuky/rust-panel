@@ -21,6 +21,7 @@ const SecurityCenter = {
       this.loadRules(),
       this.loadEvents(),
       this.loadGatewayStatus(),
+      this.loadAbuseIpdbConfig(),
       this.loadBlocklist(),
       this.loadFeeds(),
       this.loadEdrAll(),
@@ -267,10 +268,67 @@ const SecurityCenter = {
       document.getElementById('gwAutoBan').value = c.autoBan429Threshold ?? 20;
       document.getElementById('gwPowDiff').value = c.powDifficulty ?? 4;
       document.getElementById('gwAutoRps').value = c.autoUnderAttackRps ?? 120;
+      const tpEn = document.getElementById('gwTarpitEnabled');
+      if (tpEn) tpEn.checked = c.tarpitEnabled !== false;
+      const tpDelay = document.getElementById('gwTarpitDelay');
+      if (tpDelay) tpDelay.value = c.tarpitDelayMs ?? 3000;
       document.getElementById('kpiShieldMode').textContent = c.underAttackMode ? 'UNDER ATTACK' : 'Standard';
       document.getElementById('kpiShieldMode').className = 'fs-5 fw-bold ' + (c.underAttackMode ? 'text-danger' : 'text-success');
       document.getElementById('kpiNftStatus').textContent = `nftables: ${d.nftablesAvailable ? 'ready' : 'unavailable'} (${d.syncedNftCount ?? 0} synced)`;
     } catch (_) {}
+  },
+
+  async loadAbuseIpdbConfig() {
+    try {
+      const res = await this._req('GET', '/api/gateway/abuseipdb');
+      const d = res?.data || {};
+      const enEl = document.getElementById('abEnabled');
+      if (enEl) enEl.checked = !!d.enabled;
+      const badge = document.getElementById('abStatusBadge');
+      if (badge) {
+        badge.textContent = d.hasApiKey ? (d.enabled ? 'Active' : 'Key saved (Off)') : 'Not configured';
+        badge.className = 'badge ' + (d.hasApiKey && d.enabled ? 'bg-success' : 'bg-secondary');
+      }
+      const stats = document.getElementById('abReportStats');
+      if (stats) {
+        stats.textContent = `Reported: ${d.reportedCount ?? 0}` + (d.lastReportedAt ? ` · Last: ${String(d.lastReportedAt).slice(0, 19).replace('T', ' ')}` : '');
+      }
+    } catch (_) {}
+  },
+
+  async saveAbuseIpdbConfig() {
+    try {
+      const apiKey = (document.getElementById('abApiKey')?.value || '').trim();
+      await this._req('POST', '/api/gateway/abuseipdb', {
+        enabled: !!document.getElementById('abEnabled')?.checked,
+        apiKey: apiKey || undefined,
+        autoReportXdr: true,
+        autoReportHoneypot: true,
+      });
+      if (document.getElementById('abApiKey')) document.getElementById('abApiKey').value = '';
+      LP.toast('AbuseIPDB settings saved', 'success');
+      await this.loadAbuseIpdbConfig();
+    } catch (err) {
+      LP.toast(err.message || 'Failed to save AbuseIPDB config', 'error');
+    }
+  },
+
+  async reportAbuseIpdbNow() {
+    const ip = (document.getElementById('abTestIp')?.value || '').trim();
+    if (!ip) { LP.toast('Enter a public IP address', 'warning'); return; }
+    try {
+      const res = await this._req('POST', '/api/gateway/abuseipdb/report', {
+        ip,
+        source: 'manual',
+        comment: 'Reported via PanelKu Security Center',
+      });
+      const d = res?.data || {};
+      if (d.reported) LP.toast(`Reported ${ip} to AbuseIPDB (categories ${d.categories})`, 'success');
+      else LP.toast(`Skipped/Failed: ${d.reason || d.error || 'unknown'}`, 'warning');
+      await this.loadAbuseIpdbConfig();
+    } catch (err) {
+      LP.toast(err.message || 'Report failed', 'error');
+    }
   },
 
   async saveGatewayConfig() {
@@ -283,6 +341,8 @@ const SecurityCenter = {
         autoBan429Threshold: parseInt(document.getElementById('gwAutoBan').value, 10) || 20,
         powDifficulty: parseInt(document.getElementById('gwPowDiff').value, 10) || 4,
         autoUnderAttackRps: parseInt(document.getElementById('gwAutoRps').value, 10) || 120,
+        tarpitEnabled: document.getElementById('gwTarpitEnabled')?.checked !== false,
+        tarpitDelayMs: parseInt(document.getElementById('gwTarpitDelay')?.value, 10) || 3000,
       };
       await this._req('POST', '/api/gateway/config', payload);
       LP.success('Gateway Anti-DDoS config saved.');

@@ -33,6 +33,7 @@ pub struct SecurityMiddlewareState {
     pub waf_cache: Arc<RwLock<(Instant, Vec<(String, String)>)>>,
     pub gateway_cfg_cache: Arc<RwLock<(Instant, GatewayConfig)>>,
     pub blocked_ip_cache: Arc<RwLock<(Instant, HashSet<String>)>>,
+    pub tarpit_slots: Arc<tokio::sync::Semaphore>,
 }
 
 impl SecurityMiddlewareState {
@@ -65,6 +66,7 @@ impl SecurityMiddlewareState {
             waf_cache: Arc::new(RwLock::new((expired, Vec::new()))),
             gateway_cfg_cache: Arc::new(RwLock::new((expired, GatewayConfig::default()))),
             blocked_ip_cache: Arc::new(RwLock::new((expired, HashSet::new()))),
+            tarpit_slots: Arc::new(tokio::sync::Semaphore::new(32)),
         }
     }
 }
@@ -403,6 +405,36 @@ pub async fn waf_and_rate_limit(
 
             let mut guard = state.waf_cache.write().await;
             guard.0 = Instant::now() - Duration::from_secs(60);
+            drop(guard);
+
+            // Sync auto-ban into nftables kernel silent drop set in background
+            let db_bg = state.db.clone();
+            let ip_bg = ip.clone();
+            tokio::spawn(async move {
+                let now_bg = Utc::now();
+                let exp_bg = (now_bg + chrono::Duration::hours(24)).to_rfc3339();
+                let now_s = now_bg.to_rfc3339();
+                let _ = sqlx::query(
+                    "INSERT INTO gateway_blocked_ips (id, ip, cidr, source, reason, expires_at, synced_nft, created_at)
+                     VALUES (?1, ?2, '', 'honeypot', 'Auto-banned by Honeypot trap', ?3, 0, ?4)
+                     ON CONFLICT(ip, cidr) DO UPDATE SET expires_at = excluded.expires_at, synced_nft = 0",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(&ip_bg)
+                .bind(&exp_bg)
+                .bind(&now_s)
+                .execute(&db_bg)
+                .await;
+                let _ = crate::gateway::sync_nftables_blocklist(&db_bg).await;
+            });
+
+            // Safe bounded HTTP tarpit (max 32 concurrent slots so server FD/RAM stays protected)
+            if gw_cfg.tarpit_enabled {
+                if let Ok(_permit) = state.tarpit_slots.clone().try_acquire_owned() {
+                    let delay = gw_cfg.tarpit_delay_ms.clamp(500, 10_000);
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                }
+            }
         }
 
         return (

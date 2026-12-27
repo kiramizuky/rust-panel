@@ -171,11 +171,44 @@
           <div class="col-6"><label class="lp-label small">Auto-Ban 429 Threshold</label><input type="number" id="gwAutoBan" class="lp-input" value="20"></div>
           <div class="col-6"><label class="lp-label small">PoW Difficulty (2-6)</label><input type="number" id="gwPowDiff" class="lp-input" min="2" max="6" value="4"></div>
           <div class="col-6"><label class="lp-label small">Auto Under-Attack RPS</label><input type="number" id="gwAutoRps" class="lp-input" value="120"></div>
+          <div class="col-6">
+            <div class="form-check form-switch mt-3">
+              <input class="form-check-input" type="checkbox" id="gwTarpitEnabled" checked>
+              <label class="form-check-label small fw-semibold text-info" for="gwTarpitEnabled">HTTP Tarpit (max 32 slot)</label>
+            </div>
+          </div>
+          <div class="col-6"><label class="lp-label small">Tarpit Delay (ms)</label><input type="number" id="gwTarpitDelay" class="lp-input" min="500" max="10000" value="3000"></div>
         </div>
         <div class="d-flex flex-wrap gap-2">
           <button class="btn-lp btn-lp-primary" data-lp-click="SecurityCenter.saveGatewayConfig"><i class="bi bi-save me-1"></i> Save Config</button>
           <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.hardenKernel"><i class="bi bi-cpu me-1"></i> Apply Sysctl Anti-DDoS</button>
           <button class="btn-lp btn-lp-ghost" data-lp-click="SecurityCenter.syncNftables"><i class="bi bi-arrow-repeat me-1"></i> Sync nftables</button>
+        </div>
+      </div>
+
+      <div class="lp-glass-card p-4 mt-3">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h5 class="fw-bold mb-0"><i class="bi bi-shield-exclamation text-warning me-2"></i>AbuseIPDB Auto-Reporter</h5>
+          <span id="abStatusBadge" class="badge bg-secondary" style="font-size:10px;">Not configured</span>
+        </div>
+        <p class="small text-muted mb-3">Pelaporan defensif otomatis IP penyerang publik (XDR/WAF) ke AbuseIPDB dengan cooldown 24 jam per IP &amp; API key terenkripsi di Vault.</p>
+        <div class="form-check form-switch mb-2">
+          <input class="form-check-input" type="checkbox" id="abEnabled">
+          <label class="form-check-label small fw-semibold" for="abEnabled">Enable Auto-Report to AbuseIPDB</label>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-12">
+            <label class="lp-label small">AbuseIPDB API Key</label>
+            <input type="password" id="abApiKey" class="lp-input font-mono" placeholder="Leave blank to keep existing key">
+          </div>
+        </div>
+        <div class="d-flex gap-2 flex-wrap mb-3">
+          <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="SecurityCenter.saveAbuseIpdbConfig"><i class="bi bi-save me-1"></i> Save AbuseIPDB</button>
+          <span id="abReportStats" class="small text-muted align-self-center"></span>
+        </div>
+        <div class="d-flex gap-2">
+          <input type="text" id="abTestIp" class="lp-input font-mono" placeholder="Test report public IP (e.g. 203.0.113.10)">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="SecurityCenter.reportAbuseIpdbNow">Report IP</button>
         </div>
       </div>
     </div>

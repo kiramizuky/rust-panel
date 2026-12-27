@@ -43,6 +43,10 @@ pub struct GatewayConfig {
     pub pow_difficulty: u8,
     #[serde(default = "def_autoban_429")]
     pub auto_ban_429_threshold: u32,
+    #[serde(default = "def_tarpit_enabled")]
+    pub tarpit_enabled: bool,
+    #[serde(default = "def_tarpit_delay_ms")]
+    pub tarpit_delay_ms: u64,
 }
 
 fn def_auto_rps() -> u32 {
@@ -63,6 +67,12 @@ fn def_pow_diff() -> u8 {
 fn def_autoban_429() -> u32 {
     20
 }
+fn def_tarpit_enabled() -> bool {
+    true
+}
+fn def_tarpit_delay_ms() -> u64 {
+    3000
+}
 
 impl Default for GatewayConfig {
     fn default() -> Self {
@@ -74,6 +84,8 @@ impl Default for GatewayConfig {
             subnet_rate_limit_per_min: def_subnet_limit(),
             pow_difficulty: def_pow_diff(),
             auto_ban_429_threshold: def_autoban_429(),
+            tarpit_enabled: def_tarpit_enabled(),
+            tarpit_delay_ms: def_tarpit_delay_ms(),
         }
     }
 }
@@ -578,6 +590,7 @@ pub async fn update_gateway_config(
     body.auto_under_attack_rps = body.auto_under_attack_rps.clamp(20, 50_000);
     body.pow_difficulty = body.pow_difficulty.clamp(2, 6);
     body.auto_ban_429_threshold = body.auto_ban_429_threshold.clamp(5, 500);
+    body.tarpit_delay_ms = body.tarpit_delay_ms.clamp(500, 10_000);
     save_gateway_config(&ctx.db, &body).await?;
     panelku_core::record_audit(
         &ctx.db,
@@ -1033,4 +1046,255 @@ pub async fn verify_pow_endpoint(
         res.headers_mut().insert(header::SET_COOKIE, val);
     }
     res
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AbuseIPDB Outbound Threat-Intelligence Auto-Reporter (Defensive-Only)
+// ─────────────────────────────────────────────────────────────────────────────
+
+static ABUSEIPDB_COOLDOWN: std::sync::OnceLock<dashmap::DashMap<String, std::time::Instant>> =
+    std::sync::OnceLock::new();
+
+fn abuseipdb_cooldown() -> &'static dashmap::DashMap<String, std::time::Instant> {
+    ABUSEIPDB_COOLDOWN.get_or_init(dashmap::DashMap::new)
+}
+
+pub fn map_abuseipdb_categories(rule_or_source: &str) -> &'static str {
+    let key = rule_or_source.trim().to_ascii_lowercase();
+    if key.contains("1001") || key.contains("ssh") || key.contains("brute") {
+        "18,22"
+    } else if key.contains("1003") || key.contains("waf") {
+        "21"
+    } else if key.contains("1004") {
+        "15,21"
+    } else if key.contains("honeypot") || key.contains("scan") {
+        "14,21"
+    } else {
+        "15"
+    }
+}
+
+async fn load_abuseipdb_raw(db: &SqlitePool) -> Value {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'gateway_abuseipdb_config'")
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+    row.and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .unwrap_or_else(|| {
+            json!({
+                "enabled": false,
+                "apiKey": "",
+                "autoReportXdr": true,
+                "autoReportHoneypot": true,
+                "reportedCount": 0,
+                "lastReportedAt": null
+            })
+        })
+}
+
+pub async fn report_ip_to_abuseipdb(
+    db: &SqlitePool,
+    vault: &panelku_core::SecretVault,
+    ip: &str,
+    rule_or_source: &str,
+    comment: &str,
+) -> Result<Value, AppError> {
+    let clean_ip = ip.trim();
+    if clean_ip.parse::<std::net::IpAddr>().is_err()
+        || crate::xdr::is_private_or_loopback_ip(clean_ip)
+    {
+        return Err(AppError::BadRequest(
+            "Refusing to report invalid or private/loopback IP".into(),
+        ));
+    }
+    let mut cfg = load_abuseipdb_raw(db).await;
+    if cfg["enabled"].as_bool() != Some(true) {
+        return Ok(json!({ "reported": false, "reason": "disabled" }));
+    }
+    let raw_key = cfg["apiKey"].as_str().unwrap_or("").trim();
+    if raw_key.is_empty() {
+        return Ok(json!({ "reported": false, "reason": "no_api_key" }));
+    }
+    let api_key = vault
+        .decrypt(raw_key)
+        .unwrap_or_else(|_| raw_key.to_string());
+    if api_key.trim().is_empty() {
+        return Ok(json!({ "reported": false, "reason": "empty_api_key" }));
+    }
+
+    // 24h cooldown per IP so we never spam duplicate reports
+    let cd = abuseipdb_cooldown();
+    let now_inst = std::time::Instant::now();
+    if let Some(prev) = cd.get(clean_ip) {
+        if now_inst.duration_since(*prev) < std::time::Duration::from_secs(24 * 3600) {
+            return Ok(json!({ "reported": false, "reason": "cooldown_24h" }));
+        }
+    }
+
+    let categories = map_abuseipdb_categories(rule_or_source);
+    let safe_comment: String = comment.trim().chars().take(500).collect();
+    let payload = json!({
+        "ip": clean_ip,
+        "categories": categories,
+        "comment": if safe_comment.is_empty() { "Automated report from PanelKu Edge Security" } else { &safe_comment }
+    });
+    let headers = [
+        ("Key", api_key.trim()),
+        ("Accept", "application/json"),
+        ("Content-Type", "application/json"),
+    ];
+    let (status, body) = panelku_core::http::request_json(
+        "POST",
+        "https://api.abuseipdb.com/api/v2/report",
+        &headers,
+        Some(&payload.to_string()),
+        10,
+    )
+    .await
+    .map_err(|e| AppError::Internal(format!("AbuseIPDB request failed: {e}")))?;
+
+    if !(200..300).contains(&status) {
+        return Ok(json!({
+            "reported": false,
+            "status": status,
+            "error": body.chars().take(240).collect::<String>()
+        }));
+    }
+
+    cd.insert(clean_ip.to_string(), now_inst);
+    let prev_count = cfg["reportedCount"].as_u64().unwrap_or(0);
+    let now_iso = Utc::now().to_rfc3339();
+    if let Some(obj) = cfg.as_object_mut() {
+        obj.insert("reportedCount".into(), json!(prev_count + 1));
+        obj.insert("lastReportedAt".into(), json!(now_iso));
+    }
+    let _ = sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'gateway_abuseipdb_config', ?2, 'json', 'gateway', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(cfg.to_string())
+    .bind(&now_iso)
+    .execute(db)
+    .await;
+
+    Ok(json!({
+        "reported": true,
+        "ip": clean_ip,
+        "categories": categories,
+        "status": status
+    }))
+}
+
+pub async fn get_abuseipdb_config(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("vulnerabilities", "read")?;
+    let cfg = load_abuseipdb_raw(&ctx.db).await;
+    let has_key = !cfg["apiKey"].as_str().unwrap_or("").trim().is_empty();
+    Ok(ok(
+        json!({
+            "enabled": cfg["enabled"].as_bool().unwrap_or(false),
+            "hasApiKey": has_key,
+            "autoReportXdr": cfg["autoReportXdr"].as_bool().unwrap_or(true),
+            "autoReportHoneypot": cfg["autoReportHoneypot"].as_bool().unwrap_or(true),
+            "reportedCount": cfg["reportedCount"].as_u64().unwrap_or(0),
+            "lastReportedAt": cfg["lastReportedAt"],
+        }),
+        "AbuseIPDB configuration loaded",
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AbuseIpdbConfigBody {
+    pub enabled: Option<bool>,
+    pub api_key: Option<String>,
+    pub auto_report_xdr: Option<bool>,
+    pub auto_report_honeypot: Option<bool>,
+}
+
+pub async fn save_abuseipdb_config(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    Json(body): Json<AbuseIpdbConfigBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("vulnerabilities", "manage")?;
+    let mut cfg = load_abuseipdb_raw(&ctx.db).await;
+    if let Some(obj) = cfg.as_object_mut() {
+        obj.insert("enabled".into(), json!(body.enabled.unwrap_or(false)));
+        obj.insert("autoReportXdr".into(), json!(body.auto_report_xdr.unwrap_or(true)));
+        obj.insert("autoReportHoneypot".into(), json!(body.auto_report_honeypot.unwrap_or(true)));
+        if let Some(raw_key) = body.api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let enc = ctx.vault.encrypt(raw_key).map_err(|e| AppError::Internal(e.to_string()))?;
+            obj.insert("apiKey".into(), json!(enc));
+        }
+    }
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'gateway_abuseipdb_config', ?2, 'json', 'gateway', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(cfg.to_string())
+    .bind(&now)
+    .execute(&ctx.db)
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?;
+
+    let has_key = !cfg["apiKey"].as_str().unwrap_or("").trim().is_empty();
+    Ok(ok(
+        json!({
+            "enabled": cfg["enabled"].as_bool().unwrap_or(false),
+            "hasApiKey": has_key,
+            "autoReportXdr": cfg["autoReportXdr"].as_bool().unwrap_or(true),
+            "autoReportHoneypot": cfg["autoReportHoneypot"].as_bool().unwrap_or(true),
+        }),
+        "AbuseIPDB configuration saved",
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AbuseIpdbReportBody {
+    pub ip: String,
+    pub source: Option<String>,
+    pub comment: Option<String>,
+}
+
+pub async fn manual_report_abuseipdb(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    Json(body): Json<AbuseIpdbReportBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("vulnerabilities", "manage")?;
+    let res = report_ip_to_abuseipdb(
+        &ctx.db,
+        &ctx.vault,
+        &body.ip,
+        body.source.as_deref().unwrap_or("manual"),
+        body.comment.as_deref().unwrap_or("Reported via PanelKu Security Center"),
+    )
+    .await?;
+    Ok(ok(res, "AbuseIPDB report processed"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abuseipdb_category_mapping_covers_xdr_and_honeypot() {
+        assert_eq!(map_abuseipdb_categories("XDR-1001"), "18,22");
+        assert_eq!(map_abuseipdb_categories("XDR-1003"), "21");
+        assert_eq!(map_abuseipdb_categories("XDR-1004"), "15,21");
+        assert_eq!(map_abuseipdb_categories("honeypot"), "14,21");
+        assert_eq!(map_abuseipdb_categories("other"), "15");
+    }
 }

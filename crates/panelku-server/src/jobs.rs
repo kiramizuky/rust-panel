@@ -839,6 +839,14 @@ pub fn start_background_jobs(
                             &format!("AI Auto-Containment: {rule_id}"),
                         )
                         .await;
+                        let _ = panelku_security::gateway::report_ip_to_abuseipdb(
+                            &db_xdr,
+                            &vault_xdr,
+                            ip_target,
+                            rule_id,
+                            &format!("PanelKu XDR {rule_id} ({tech}): {title}"),
+                        )
+                        .await;
                     }
                     let _ = panelku_security::gateway::sync_nftables_blocklist(&db_xdr).await;
                     if !alert_id.is_empty() {

@@ -204,6 +204,14 @@ where
         .route("/api/gateway/feeds/{id}/toggle", post(gateway::toggle_feed))
         .route("/api/gateway/feeds/sync", post(gateway::sync_feeds))
         .route("/api/gateway/pow/verify", post(gateway::verify_pow_endpoint))
+        .route(
+            "/api/gateway/abuseipdb",
+            get(gateway::get_abuseipdb_config).post(gateway::save_abuseipdb_config),
+        )
+        .route(
+            "/api/gateway/abuseipdb/report",
+            post(gateway::manual_report_abuseipdb),
+        )
         // V3: Anti-Ransomware & Real-Time EDR
         .route("/api/edr/overview", get(ransomware::edr_overview))
         .route(
