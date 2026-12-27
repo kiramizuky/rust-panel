@@ -48,6 +48,15 @@ async fn load_telegram_credentials(db: &SqlitePool, vault: &SecretVault) -> Opti
 }
 
 async fn dispatch_alerts(db: &SqlitePool, vault: &SecretVault, message: &str) {
+    dispatch_alerts_inner(db, vault, message, false).await;
+}
+
+async fn dispatch_alerts_inner(
+    db: &SqlitePool,
+    vault: &SecretVault,
+    message: &str,
+    skip_telegram: bool,
+) {
     let row: Option<(String, String, String, String, String)> = sqlx::query_as(
         "SELECT telegram, discord, slack, webhook, whatsapp FROM alert_configs WHERE singleton = 'global'",
     )
@@ -65,7 +74,7 @@ async fn dispatch_alerts(db: &SqlitePool, vault: &SecretVault, message: &str) {
     let wh: Value = serde_json::from_str(&wh_raw).unwrap_or_else(|_| json!({}));
     let wa: Value = serde_json::from_str(&wa_raw).unwrap_or_else(|_| json!({}));
 
-    if tg["enabled"].as_bool() == Some(true) {
+    if !skip_telegram && tg["enabled"].as_bool() == Some(true) {
         let token = decrypt_cfg_secret(vault, tg["botToken"].as_str());
         let chat_id = tg["chatId"]
             .as_str()
@@ -751,12 +760,87 @@ pub fn start_background_jobs(
                 }
 
                 let ai_uid = find_system_ai_user_id(&db_xdr, &vault_xdr).await;
-                let is_safe_autonomous = matches!(rule_id, "XDR-1001" | "XDR-1003")
-                    && src_ip != "host"
-                    && !panelku_security::xdr::is_private_or_loopback_ip(src_ip);
+
+                // Load evidence lines (actual reverse shell / encoded payload / log context)
+                let mut evidence_lines: Vec<String> = alert["evidence"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if evidence_lines.is_empty() && !alert_id.is_empty() {
+                    let ev_row: Option<(String,)> =
+                        sqlx::query_as("SELECT evidence_json FROM xdr_alerts WHERE id = ?1")
+                            .bind(&alert_id)
+                            .fetch_optional(&db_xdr)
+                            .await
+                            .ok()
+                            .flatten();
+                    if let Some((raw_ev,)) = ev_row {
+                        if let Ok(arr) = serde_json::from_str::<Vec<Value>>(&raw_ev) {
+                            evidence_lines = arr
+                                .into_iter()
+                                .map(|v| {
+                                    v.as_str()
+                                        .map(str::to_string)
+                                        .unwrap_or_else(|| v.to_string())
+                                })
+                                .collect();
+                        }
+                    }
+                }
+                let evidence_snippet: Vec<String> = evidence_lines
+                    .iter()
+                    .take(3)
+                    .map(|line| line.chars().take(200).collect::<String>())
+                    .collect();
+                let evidence_block = if evidence_snippet.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "\n\nDetail / Evidence:\n{}",
+                        evidence_snippet
+                            .iter()
+                            .map(|l| format!("• {l}"))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    )
+                };
+
+                let (_, rem_steps) =
+                    panelku_security::xdr::remediation_for_alert(rule_id, Some(src_ip));
+                let rem_block = format!(
+                    "\n\nCara Penanganan:\n{}",
+                    rem_steps
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| format!("{}. {s}", i + 1))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                );
+
+                // Extract single or multiple public IPs/CIDRs from src_ip (and fallback to evidence)
+                let mut public_ips = panelku_security::autoheal::extract_public_ips(src_ip);
+                if public_ips.is_empty() && !evidence_lines.is_empty() {
+                    public_ips =
+                        panelku_security::autoheal::extract_public_ips(&evidence_lines.join(" "));
+                }
+
+                let is_safe_autonomous =
+                    matches!(rule_id, "XDR-1001" | "XDR-1003") && !public_ips.is_empty();
 
                 if is_safe_autonomous {
-                    let _ = block_ip_gateway(&db_xdr, src_ip, &format!("AI Auto-Containment: {rule_id}")).await;
+                    for ip_target in &public_ips {
+                        let _ = block_ip_gateway(
+                            &db_xdr,
+                            ip_target,
+                            &format!("AI Auto-Containment: {rule_id}"),
+                        )
+                        .await;
+                    }
+                    let _ = panelku_security::gateway::sync_nftables_blocklist(&db_xdr).await;
                     if !alert_id.is_empty() {
                         let _ = sqlx::query(
                             "UPDATE xdr_alerts SET status = 'contained', active_response = 'ai_auto_blocked', updated_at = ?1 WHERE id = ?2",
@@ -766,6 +850,7 @@ pub fn start_background_jobs(
                         .execute(&db_xdr)
                         .await;
                     }
+                    let blocked_list = public_ips.join(", ");
                     let mut ai_note = String::new();
                     if let Some(ref uid) = ai_uid {
                         if let Ok(resp) = panelku_core::ai::ask_user_ai(
@@ -773,19 +858,18 @@ pub fn start_background_jobs(
                             &vault_xdr,
                             uid,
                             "You are a concise Linux SOC AI. Reply in max 2 short sentences in Indonesian.",
-                            &format!("Insiden otomatis ditangani (IP {src_ip} diblokir): {rule_id} ({tech}) - {title}. Berikan ringkasan singkat."),
+                            &format!("Insiden otomatis ditangani (IP {blocked_list} diblokir): {rule_id} ({tech}) - {title}. Bukti: {}. Berikan ringkasan singkat.", evidence_snippet.join(" | ")),
                         ).await {
-                            ai_note = format!("\nAI Summary: {}", resp.trim());
+                            ai_note = format!("\n\nAI Summary: {}", resp.trim());
                         }
                     }
-                    dispatch_alerts(
-                        &db_xdr,
-                        &vault_xdr,
-                        &format!(
-                            "[PanelKu AI Auto-Contained] {rule_id} ({tech}): {title}\nSource: {src_ip} (otomatis diblokir){ai_note}"
-                        ),
-                    )
-                    .await;
+                    let mut msg = format!(
+                        "[PanelKu AI Auto-Handled] {rule_id} ({tech}): {title}\nSource: {blocked_list} (otomatis diblokir & disinkronkan ke firewall — tidak perlu persetujuan){evidence_block}{ai_note}"
+                    );
+                    if msg.chars().count() > 3900 {
+                        msg = msg.chars().take(3897).collect::<String>() + "...";
+                    }
+                    dispatch_alerts(&db_xdr, &vault_xdr, &msg).await;
                 } else {
                     let mut ai_advice = String::new();
                     if let Some(ref uid) = ai_uid {
@@ -794,7 +878,7 @@ pub fn start_background_jobs(
                             &vault_xdr,
                             uid,
                             "You are a concise Linux SOC AI. Reply in max 3 short bullet points in Indonesian.",
-                            &format!("Insiden berisiko tinggi memerlukan persetujuan admin: {rule_id} ({tech}) - {title}, source={src_ip}. Jelaskan risiko dan tindakan yang disarankan."),
+                            &format!("Insiden berisiko tinggi memerlukan verifikasi admin: {rule_id} ({tech}) - {title}, source={src_ip}. Bukti/payload: {}. Jelaskan apa serangannya, risiko, dan tindakan spesifik.", evidence_snippet.join(" | ")),
                         ).await {
                             ai_advice = resp.trim().to_string();
                         }
@@ -810,6 +894,7 @@ pub fn start_background_jobs(
                         "title": title,
                         "severity": sev,
                         "mitreTechnique": tech,
+                        "evidence": evidence_snippet,
                         "status": "pending",
                         "aiAdvice": ai_advice,
                         "createdAt": now,
@@ -826,12 +911,20 @@ pub fn start_background_jobs(
                     .execute(&db_xdr)
                     .await;
 
-                    let msg = if ai_advice.is_empty() {
-                        format!("[PanelKu XDR {sev}] {rule_id} ({tech}): {title}\nSource: {src_ip}\nPerlu verifikasi admin.")
+                    let ai_section = if ai_advice.is_empty() {
+                        String::new()
                     } else {
-                        format!("[PanelKu XDR {sev}] {rule_id} ({tech}): {title}\nSource: {src_ip}\n\nAnalisis AI:\n{ai_advice}")
+                        format!("\n\nAnalisis AI:\n{ai_advice}")
                     };
+                    let mut msg = format!(
+                        "[PanelKu XDR {}] {rule_id} ({tech}): {title}\nSource: {src_ip}{evidence_block}{rem_block}{ai_section}",
+                        sev.to_uppercase()
+                    );
+                    if msg.chars().count() > 3900 {
+                        msg = msg.chars().take(3897).collect::<String>() + "...";
+                    }
 
+                    let mut sent_tg_interactive = false;
                     if let Some((tg_token, tg_chat)) = load_telegram_credentials(&db_xdr, &vault_xdr).await {
                         let url = format!("https://api.telegram.org/bot{tg_token}/sendMessage");
                         let _ = panelku_core::http::post_json(
@@ -850,8 +943,9 @@ pub fn start_background_jobs(
                             10,
                         )
                         .await;
+                        sent_tg_interactive = true;
                     }
-                    dispatch_alerts(&db_xdr, &vault_xdr, &msg).await;
+                    dispatch_alerts_inner(&db_xdr, &vault_xdr, &msg, sent_tg_interactive).await;
                 }
             }
         }
@@ -961,7 +1055,9 @@ pub fn start_background_jobs(
             if !should_alert(&mut aiops_cooldowns, "aiops:sweep") {
                 continue;
             }
-            let execute_safe = mode == "autonomous";
+            // Always execute safe actions automatically when AI is active (not observe mode)
+            // so safe remediations only send a notification without requiring manual approval.
+            let execute_safe = true;
             if let Ok(result) = panelku_security::autoheal::run_ai_decision_cycle(
                 &db_aiops,
                 &vault_aiops,
@@ -987,7 +1083,7 @@ pub fn start_background_jobs(
                         &db_aiops,
                         &vault_aiops,
                         &format!(
-                            "[PanelKu Smart AIOps | Grade {grade}] Auto-healing dijalankan:\n{}",
+                            "[PanelKu AI Auto-Handled | Grade {grade}] Sudah ditangani otomatis (tidak perlu persetujuan):\n{}",
                             lines.join("\n")
                         ),
                     )
@@ -1099,17 +1195,23 @@ async fn find_system_ai_user_id(db: &SqlitePool, vault: &SecretVault) -> Option<
     None
 }
 
-async fn block_ip_gateway(db: &SqlitePool, ip: &str, reason: &str) -> Result<(), sqlx::Error> {
+async fn block_ip_gateway(db: &SqlitePool, target: &str, reason: &str) -> Result<(), sqlx::Error> {
     let now = Utc::now();
     let exp = (now + ChronoDuration::hours(24)).to_rfc3339();
     let now_s = now.to_rfc3339();
+    let (ip_col, cidr_col) = if target.contains('/') {
+        ("", target)
+    } else {
+        (target, "")
+    };
     sqlx::query(
         "INSERT INTO gateway_blocked_ips (id, ip, cidr, source, reason, expires_at, synced_nft, created_at)
-         VALUES (?1, ?2, '', 'ai:auto', ?3, ?4, 0, ?5)
+         VALUES (?1, ?2, ?3, 'ai:auto', ?4, ?5, 0, ?6)
          ON CONFLICT(ip, cidr) DO UPDATE SET expires_at = excluded.expires_at, reason = excluded.reason, synced_nft = 0",
     )
     .bind(Uuid::new_v4().to_string())
-    .bind(ip)
+    .bind(ip_col)
+    .bind(cidr_col)
     .bind(reason)
     .bind(&exp)
     .bind(&now_s)
@@ -1158,24 +1260,48 @@ async fn handle_telegram_approval(db: &SqlitePool, approval_id: &str, decision: 
                 ("approved", "contained", msg)
             } else {
                 let mut actions = Vec::new();
-                if src_ip != "host"
-                    && !panelku_security::xdr::is_private_or_loopback_ip(&src_ip)
-                    && block_ip_gateway(db, &src_ip, &format!("Admin approved via Telegram ({rule_id})"))
+                let mut targets = panelku_security::autoheal::extract_public_ips(&src_ip);
+                if targets.is_empty() {
+                    if let Some(ev_arr) = val["evidence"].as_array() {
+                        let ev_joined = ev_arr
+                            .iter()
+                            .filter_map(|v| v.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        targets = panelku_security::autoheal::extract_public_ips(&ev_joined);
+                    }
+                }
+                if !targets.is_empty() {
+                    let mut blocked = Vec::new();
+                    for target in &targets {
+                        if block_ip_gateway(
+                            db,
+                            target,
+                            &format!("Admin approved via Telegram ({rule_id})"),
+                        )
                         .await
                         .is_ok()
-                {
-                    actions.push(format!("IP {src_ip} diblokir"));
+                        {
+                            blocked.push(target.clone());
+                        }
+                    }
+                    let _ = panelku_security::gateway::sync_nftables_blocklist(db).await;
+                    if !blocked.is_empty() {
+                        actions.push(format!("IP {} diblokir (nftables synced)", blocked.join(", ")));
+                    }
                 }
                 let case_id = Uuid::new_v4().to_string();
+                let notes_json = json!([{ "text": "Approved via Telegram Bot", "at": now }]).to_string();
                 let _ = sqlx::query(
-                    "INSERT INTO soar_cases (id, title, severity, status, src_ip, alert_id, notes, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, 'investigating', ?4, ?5, 'Approved via Telegram Bot', ?6, ?6)",
+                    "INSERT INTO soar_cases (id, title, severity, status, src_ip, linked_alert_id, notes_json, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, 'investigating', ?4, ?5, ?6, ?7, ?7)",
                 )
                 .bind(&case_id)
                 .bind(&title)
                 .bind(val["severity"].as_str().unwrap_or("high"))
                 .bind(&src_ip)
                 .bind(&alert_id)
+                .bind(&notes_json)
                 .bind(&now)
                 .execute(db)
                 .await;

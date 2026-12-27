@@ -1037,7 +1037,7 @@ pub async fn list_alerts(
     Ok(ok(json!({ "alerts": alerts }), "XDR alerts retrieved"))
 }
 
-fn remediation_for_alert(rule_id: &str, src_ip: Option<&str>) -> (&'static str, Vec<String>) {
+pub fn remediation_for_alert(rule_id: &str, src_ip: Option<&str>) -> (&'static str, Vec<String>) {
     let desc = CORRELATION_RULES
         .iter()
         .find(|r| r.id == rule_id)
@@ -1062,9 +1062,10 @@ fn remediation_for_alert(rule_id: &str, src_ip: Option<&str>) -> (&'static str, 
             "Pastikan aturan WAF Core Rule Set (CRS) dan CrowdSec aktif untuk domain terkait.".into(),
         ],
         "XDR-1004" => vec![
-            "SEGERA periksa proses mencurigakan (`ps auxf`, `ss -tulpn`) dan hentikan proses reverse shell / payload.".into(),
-            "Aktifkan Panic Lockdown sementara jika serangan masih berlangsung untuk memutus koneksi keluar.".into(),
-            "Audit direktori `/tmp`, `/dev/shm`, dan webroot untuk mencari webshell atau skrip dropper.".into(),
+            "Identifikasi & hentikan proses reverse shell aktif: jalankan `ps auxf`, `ss -tunap`, lalu `kill -9 <PID>`.".into(),
+            "Analisis / dekode payload terenkripsi/base64 pada evidence (mis. `echo '<b64>' | base64 -d`) untuk menemukan IP C2 & skrip yang diunduh.".into(),
+            "Audit direktori persisten & dropper di `/tmp`, `/dev/shm`, webroot, `crontab -l`, dan `~/.ssh/authorized_keys`.".into(),
+            "Blokir IP C2 di Edge Gateway / Firewall (UFW/nftables) dan aktifkan Panic Lockdown sementara bila koneksi keluar masih berlangsung.".into(),
         ],
         "XDR-1005" => vec![
             "Periksa perubahan terbaru pada `/etc/passwd`, `/etc/shadow`, `/etc/sudoers`, dan `~/.ssh/authorized_keys`.".into(),

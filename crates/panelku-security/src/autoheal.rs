@@ -754,6 +754,35 @@ pub async fn collect_integrity_snapshot(db: &sqlx::SqlitePool) -> Value {
     })
 }
 
+/// Parse single or multiple public IPv4/IPv6 addresses and CIDRs from arbitrary text.
+/// Filters out loopback, RFC1918 private, and link-local addresses; deduplicates preserving order.
+pub fn extract_public_ips(raw: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tok in raw.split(|c: char| {
+        c.is_whitespace() || matches!(c, ',' | ';' | '|' | '[' | ']' | '"' | '\'')
+    }) {
+        let candidate = tok.trim().trim_matches(|c: char| matches!(c, '(' | ')' | '{' | '}'));
+        if candidate.is_empty() {
+            continue;
+        }
+        let valid = if let Some((ip_str, prefix_str)) = candidate.split_once('/') {
+            if let (Ok(addr), Ok(prefix)) = (ip_str.parse::<std::net::IpAddr>(), prefix_str.parse::<u8>()) {
+                let max_prefix = if addr.is_ipv4() { 32 } else { 128 };
+                prefix <= max_prefix && !crate::xdr::is_private_or_loopback_ip(ip_str)
+            } else {
+                false
+            }
+        } else {
+            candidate.parse::<std::net::IpAddr>().is_ok()
+                && !crate::xdr::is_private_or_loopback_ip(candidate)
+        };
+        if valid && !out.iter().any(|existing| existing == candidate) {
+            out.push(candidate.to_string());
+        }
+    }
+    out
+}
+
 pub async fn execute_allowlisted_action(
     db: &sqlx::SqlitePool,
     action: &str,
@@ -829,35 +858,52 @@ pub async fn execute_allowlisted_action(
                 },
             )
         }
-        "block_ip" => {
-            if tgt.parse::<std::net::IpAddr>().is_err()
-                || crate::xdr::is_private_or_loopback_ip(tgt)
-            {
+        "block_ip" | "block_ips" | "block_multi_ip" => {
+            let targets = extract_public_ips(tgt);
+            if targets.is_empty() {
                 return Err(AppError::BadRequest(
-                    "Refusing to block invalid or private/loopback IP".into(),
+                    "No valid public IP/CIDR found to block".into(),
                 ));
             }
             let now = chrono::Utc::now();
             let exp = (now + chrono::Duration::hours(24)).to_rfc3339();
             let now_s = now.to_rfc3339();
-            let res = sqlx::query(
-                "INSERT INTO gateway_blocked_ips (id, ip, cidr, source, reason, expires_at, synced_nft, created_at)
-                 VALUES (?1, ?2, '', 'ai:decision', 'Blocked by AIOps decision', ?3, 0, ?4)
-                 ON CONFLICT(ip, cidr) DO UPDATE SET expires_at = excluded.expires_at, reason = excluded.reason, synced_nft = 0",
-            )
-            .bind(uuid::Uuid::new_v4().to_string())
-            .bind(tgt)
-            .bind(&exp)
-            .bind(&now_s)
-            .execute(db)
-            .await;
+            let mut blocked: Vec<String> = Vec::new();
+            for entry in &targets {
+                let (ip_col, cidr_col) = if entry.contains('/') {
+                    ("", entry.as_str())
+                } else {
+                    (entry.as_str(), "")
+                };
+                let res = sqlx::query(
+                    "INSERT INTO gateway_blocked_ips (id, ip, cidr, source, reason, expires_at, synced_nft, created_at)
+                     VALUES (?1, ?2, ?3, 'ai:decision', 'Blocked by AIOps decision', ?4, 0, ?5)
+                     ON CONFLICT(ip, cidr) DO UPDATE SET expires_at = excluded.expires_at, reason = excluded.reason, synced_nft = 0",
+                )
+                .bind(uuid::Uuid::new_v4().to_string())
+                .bind(ip_col)
+                .bind(cidr_col)
+                .bind(&exp)
+                .bind(&now_s)
+                .execute(db)
+                .await;
+                if res.is_ok() {
+                    blocked.push(entry.clone());
+                }
+            }
+            let _ = crate::gateway::sync_nftables_blocklist(db).await;
+            let ok_any = !blocked.is_empty();
             (
                 true,
-                res.is_ok(),
-                if res.is_ok() {
-                    format!("IP {tgt} blocked in Edge Gateway (24h)")
+                ok_any,
+                if ok_any {
+                    format!(
+                        "Blocked {} IP/CIDR(s): {} (nftables synced)",
+                        blocked.len(),
+                        blocked.join(", ")
+                    )
                 } else {
-                    format!("Failed blocking IP {tgt}")
+                    format!("Failed blocking IP/CIDR(s): {}", targets.join(", "))
                 },
             )
         }
@@ -1300,8 +1346,19 @@ pub async fn resolve_ai_decision(
             } else {
                 let src_ip = val["srcIp"].as_str().unwrap_or("host");
                 let alert_id = val["alertId"].as_str().unwrap_or("");
-                let out = if src_ip != "host" && !crate::xdr::is_private_or_loopback_ip(src_ip) {
-                    execute_allowlisted_action(&ctx.db, "block_ip", src_ip, &user.username).await?
+                let mut candidates = extract_public_ips(src_ip);
+                if candidates.is_empty() {
+                    if let Some(ev_arr) = val["evidence"].as_array() {
+                        let ev_joined = ev_arr
+                            .iter()
+                            .filter_map(|v| v.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        candidates = extract_public_ips(&ev_joined);
+                    }
+                }
+                let out = if !candidates.is_empty() {
+                    execute_allowlisted_action(&ctx.db, "block_multi_ip", &candidates.join(","), &user.username).await?
                 } else {
                     json!({ "executed": false, "ok": true, "summary": "Marked approved for manual review" })
                 };
@@ -1362,4 +1419,16 @@ pub async fn resolve_ai_decision(
         json!({ "approval": val, "executionResult": exec_result }),
         format!("Decision recorded: {new_status}"),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_public_ips_handles_multi_ip_and_filters_private() {
+        let raw = "203.0.113.10, 198.51.100.25/24; 127.0.0.1 10.0.0.5 192.168.1.1 203.0.113.10 [2001:db8::1]";
+        let ips = extract_public_ips(raw);
+        assert_eq!(ips, vec!["203.0.113.10", "198.51.100.25/24", "2001:db8::1"]);
+    }
 }
