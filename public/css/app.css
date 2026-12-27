@@ -2545,3 +2545,183 @@ body {
   }
 }
 
+/* ==========================================================================
+   Fase UI-3: Core Ops, Sticky Tables, Hero Header & Mobile Terminal Keybar
+   ========================================================================== */
+.lp-hero-header {
+  background: var(--pk-surface-1);
+  border: 1px solid var(--pk-border);
+  border-radius: var(--pk-radius-md);
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  box-shadow: var(--pk-shadow-sm);
+}
+
+.lp-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--pk-surface-2);
+  border-bottom: 1px solid var(--pk-border-strong);
+}
+
+.pk-term-keybar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 2px 2px;
+  margin-top: 6px;
+  border-top: 1px solid var(--pk-border);
+  scrollbar-width: none;
+}
+
+.pk-term-keybar::-webkit-scrollbar {
+  display: none;
+}
+
+.pk-term-key {
+  min-width: 42px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--pk-border-strong);
+  background: var(--pk-surface-2);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.pk-term-key:active,
+.pk-term-key:hover {
+  background: var(--pk-surface-3);
+  border-color: var(--accent-primary);
+}
+
+@media (max-width: 767.98px) {
+  .lp-hero-header {
+    padding: 12px 14px;
+  }
+  .terminal-main-card {
+    height: calc(100dvh - 245px) !important;
+    min-height: 380px !important;
+    padding: 8px !important;
+  }
+  .fm-toolbar,
+  .fm-header-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+
+/* ==========================================================================
+   Fase UI-4: Unified Hub Bar, Scrollable Tabs & Config Editor Surfaces
+   ========================================================================== */
+#lpModuleHubBar .lp-glass-card {
+  background: var(--pk-surface-1);
+  border: 1px solid var(--pk-border);
+  overflow-x: auto;
+  flex-wrap: nowrap !important;
+  scrollbar-width: none;
+}
+
+#lpModuleHubBar .lp-glass-card::-webkit-scrollbar {
+  display: none;
+}
+
+.nav-tabs,
+.cdn-tabs,
+.dk-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--pk-border);
+}
+
+.nav-tabs::-webkit-scrollbar,
+.cdn-tabs::-webkit-scrollbar,
+.dk-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.nav-tabs .nav-link,
+.cdn-tabs .nav-link,
+.dk-tabs .nav-link {
+  white-space: nowrap;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 10px 10px 0 0;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.nav-tabs .nav-link.active,
+.cdn-tabs .nav-link.active,
+.dk-tabs .nav-link.active {
+  color: var(--accent-primary);
+  background: var(--pk-surface-2);
+  border-color: var(--pk-border);
+}
+
+textarea.font-mono,
+pre.font-mono {
+  background: #070b14;
+  border: 1px solid var(--pk-border);
+  border-radius: var(--pk-radius-sm);
+}
+
+:root.light-mode textarea.font-mono,
+:root.light-mode pre.font-mono {
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+/* ==========================================================================
+   Fase UI-5: Containers, Database Explorer, Backup/DR & Device Cards
+   ========================================================================== */
+.table-responsive {
+  -webkit-overflow-scrolling: touch;
+  border-radius: var(--pk-radius-sm);
+}
+
+.lp-table tbody tr {
+  transition: background-color 0.14s ease;
+}
+
+.lp-table tbody tr:hover {
+  background: var(--pk-surface-2);
+}
+
+.lp-table td .btn-lp-sm {
+  white-space: nowrap;
+}
+
+.db-sidebar,
+.mongo-sidebar,
+.redis-sidebar {
+  background: var(--pk-surface-1);
+  border: 1px solid var(--pk-border);
+  border-radius: var(--pk-radius-md);
+}
+
+@media (max-width: 767.98px) {
+  .dynamic-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .dynamic-row .lp-input {
+    min-width: 110px;
+    flex: 1 1 40%;
+  }
+}
+
+
+
+

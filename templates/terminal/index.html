@@ -8,15 +8,15 @@
   .terminal-main-card {
     width: 100%;
     padding: 10px;
-    background: rgba(0,0,0,0.55);
+    background: var(--pk-surface-1);
     position: relative;
     display: flex;
     flex-direction: column;
-    height: calc(100vh - 215px);
-    min-height: 480px;
-    border: 1px solid var(--glass-border);
-    border-radius: 16px;
-    box-shadow: var(--glass-shadow);
+    height: calc(100vh - 220px);
+    min-height: 460px;
+    border: 1px solid var(--pk-border);
+    border-radius: var(--pk-radius-lg);
+    box-shadow: var(--pk-shadow-md);
   }
 </style>
 
@@ -61,8 +61,24 @@
     </div>
   </div>
   
-  <div id="terminalsContainer" style="width: 100%; flex: 1; min-height: 0; position:relative; overflow:hidden;">
+  <div id="terminalsContainer" style="width: 100%; flex: 1; min-height: 0; position:relative; overflow:hidden; background:#050811; border-radius:10px;">
     <!-- terminal containers will be injected here -->
+  </div>
+
+  <!-- Mobile & Quick Macro Keybar -->
+  <div class="pk-term-keybar" id="pkTermMobileKeys" aria-label="Terminal Quick Keys">
+    <button type="button" class="pk-term-key" data-lp-click="TerminalPage.sendKey" data-lp-arg="tab">Tab</button>
+    <button type="button" class="pk-term-key" data-lp-click="TerminalPage.sendKey" data-lp-arg="esc">Esc</button>
+    <button type="button" class="pk-term-key text-danger" data-lp-click="TerminalPage.sendKey" data-lp-arg="ctrl-c">Ctrl+C</button>
+    <button type="button" class="pk-term-key" data-lp-click="TerminalPage.sendKey" data-lp-arg="ctrl-d">Ctrl+D</button>
+    <button type="button" class="pk-term-key" data-lp-click="TerminalPage.sendKey" data-lp-arg="ctrl-l">Clear</button>
+    <button type="button" class="pk-term-key" data-lp-click="TerminalPage.sendKey" data-lp-arg="up">&uarr;</button>
+    <button type="button" class="pk-term-key" data-lp-click="TerminalPage.sendKey" data-lp-arg="down">&darr;</button>
+    <button type="button" class="pk-term-key" data-lp-click="TerminalPage.sendKey" data-lp-arg="left">&larr;</button>
+    <button type="button" class="pk-term-key" data-lp-click="TerminalPage.sendKey" data-lp-arg="right">&rarr;</button>
+    <button type="button" class="pk-term-key" data-lp-click="TerminalPage.sendKey" data-lp-arg="pipe">|</button>
+    <button type="button" class="pk-term-key" data-lp-click="TerminalPage.sendKey" data-lp-arg="slash">/</button>
+    <button type="button" class="pk-term-key text-warning" data-lp-click="TerminalPage.sendKey" data-lp-arg="sudo">sudo</button>
   </div>
   
   <button id="aiTerminalFixBtn" class="btn-lp btn-lp-primary d-none" style="position: absolute; bottom: 20px; right: 20px; z-index: 100; box-shadow: 0 4px 20px rgba(99,102,241,0.5); border: 1px solid rgba(255,255,255,0.2);" data-lp-click="TerminalPage.openCopilotModal" data-lp-arg="fix">
@@ -230,6 +246,6 @@
   </div>
 </div>
 
-<script src="/js/terminal.js"></script>
+<script src="/js/terminal.js?v={{ assetVersion }}"></script>
 
 {% endblock %}

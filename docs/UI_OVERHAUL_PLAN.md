@@ -18,9 +18,9 @@ Mengacu pada standar skill di `.skill/`:
 | :--- | :--- | :--- | :---: |
 | **Fase UI-1** | **Design System v6, App Shell & Mobile Floating Dock** | `app.css`, `layout.html`, `app.js`, `login/index.html`, `login/2fa.html` | **Selesai** |
 | **Fase UI-2** | **Interactive Server Cockpit Dashboard** | `dashboard/index.html`, `public/js/dashboard.js` | **Selesai** |
-| **Fase UI-3** | **Monitoring, Observability & Core Operations** (`8` modul) | `monitor`, `analytics`, `terminal`, `filemanager`, `system`, `power`, `cron`, `n8n` | Direncanakan |
-| **Fase UI-4** | **Web Servers, GitOps Deploy & App Runtimes** (`9` modul) | `websites`, `caddy`, `apache`, `ssl`, `deploy`, `dns`, `cdn`, `nodejs`, `python` | Direncanakan |
-| **Fase UI-5** | **Containers, Databases & Backup/DR** (`7` modul) | `docker`, `database`, `mongodb`, `redis`, `backup`, `gpu`, `iot` | Direncanakan |
+| **Fase UI-3** | **Monitoring, Observability & Core Operations** (`8` modul) | `monitor`, `analytics`, `terminal`, `filemanager`, `system`, `power`, `cron`, `n8n` | **Selesai** |
+| **Fase UI-4** | **Web Servers, GitOps Deploy & App Runtimes** (`9` modul) | `websites`, `caddy`, `apache`, `ssl`, `deploy`, `dns`, `cdn`, `nodejs`, `python` | **Selesai** |
+| **Fase UI-5** | **Containers, Databases & Backup/DR** (`7` modul) | `docker`, `database`, `mongodb`, `redis`, `backup`, `gpu`, `iot` | **Selesai** |
 | **Fase UI-6** | **Security Center, Cyber Defense & Auto-Heal** (`11` modul) | `security-center`, `waf`, `vulnerabilities`, `firewall`, `tailscale`, `cloudflare`, `autoheal`, `ai-repair`, `alerts`, `whatsapp`, `mail` | Direncanakan |
 | **Fase UI-7** | **Cluster, Plugins, Updater, Settings & QA Audit** (`14` modul) | `cluster`, `plugins/*`, `updater`, `api-docs`, `settings/*` | Direncanakan |
 

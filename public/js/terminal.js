@@ -446,6 +446,30 @@ const TerminalPage = (() => {
     }
   }
 
+  function sendKey(keyName) {
+    if (!activeTabId || !tabs[activeTabId]) return;
+    const tab = tabs[activeTabId];
+    if (!socket || !tab.sessionId) return;
+    const map = {
+      tab: '\t',
+      esc: '\x1b',
+      'ctrl-c': '\x03',
+      'ctrl-d': '\x04',
+      'ctrl-l': '\x0c',
+      up: '\x1b[A',
+      down: '\x1b[B',
+      right: '\x1b[C',
+      left: '\x1b[D',
+      pipe: '|',
+      slash: '/',
+      sudo: 'sudo ',
+    };
+    const seq = map[String(keyName || '').toLowerCase()];
+    if (!seq) return;
+    socket.emit('terminal:input', { sessionId: tab.sessionId, data: seq });
+    tab.term.focus();
+  }
+
   function cleanAnsi(str) {
     if (!str) return '';
     return str.replace(/\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g, '');
@@ -785,6 +809,7 @@ const TerminalPage = (() => {
     switchTab,
     closeTab,
     insertSnippet,
+    sendKey,
     insertCodeToTerminal,
     insertCodeFromB64,
   };
