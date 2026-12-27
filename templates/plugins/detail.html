@@ -111,7 +111,7 @@
               <i class="bi bi-trash me-1"></i> Remove
             </button>
           </div>
-          <div id="plDomainStatusBox" class="p-2 rounded mb-3" style="display:none;font-size:11.5px;background:rgba(0,0,0,0.22);border:1px solid var(--glass-border);"></div>
+          <div id="plDomainStatusBox" class="p-2 rounded mb-3" style="display:none;font-size:11.5px;background:var(--pk-surface-2);border:1px solid var(--glass-border);"></div>
           <hr style="border-color:var(--glass-border);">
           <div id="plMetaDetails" style="font-size:12px;color:var(--text-secondary);line-height:1.8;"></div>
         </div>
@@ -147,7 +147,7 @@
           <h5 style="font-size:14px;font-weight:600;margin-bottom:14px;">
             <i class="bi bi-cpu text-info me-1"></i> Lifecycle Controls
           </h5>
-          <div class="mb-3" style="padding:12px 14px;border-radius:10px;background:rgba(0,0,0,0.18);">
+          <div class="mb-3" style="padding:12px 14px;border-radius:10px;background:var(--pk-surface-2);">
             <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;">Install State</div>
             <div id="plInstallState" style="font-size:14px;font-weight:600;color:var(--text-primary);margin-top:4px;">-</div>
           </div>
@@ -192,7 +192,7 @@
               <i class="bi bi-journal-text me-1"></i> Reload Logs
             </button>
           </div>
-          <pre id="plLogsOutput" style="background:rgba(0,0,0,0.32);border:1px solid var(--glass-border);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;line-height:1.5;height:320px;overflow:auto;color:var(--text-secondary);margin:0;">Loading logs...</pre>
+          <pre id="plLogsOutput" style="background:var(--pk-surface-2);border:1px solid var(--glass-border);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;line-height:1.5;height:320px;overflow:auto;color:var(--text-secondary);margin:0;">Loading logs...</pre>
         </div>
       </div>
     </div>
@@ -305,25 +305,25 @@
 
           <div class="row g-2 mb-4">
             <div class="col-6 col-md-3">
-              <div class="p-3 rounded" style="background:rgba(0,0,0,0.22);border:1px solid var(--glass-border);">
+              <div class="p-3 rounded" style="background:var(--pk-surface-2);border:1px solid var(--glass-border);">
                 <div style="font-size:11px;color:var(--text-muted);">DNS Queries</div>
                 <div style="font-size:20px;font-weight:700;color:#38bdf8;">${Number(d.dnsQueries || 0).toLocaleString()}</div>
               </div>
             </div>
             <div class="col-6 col-md-3">
-              <div class="p-3 rounded" style="background:rgba(0,0,0,0.22);border:1px solid var(--glass-border);">
+              <div class="p-3 rounded" style="background:var(--pk-surface-2);border:1px solid var(--glass-border);">
                 <div style="font-size:11px;color:var(--text-muted);">Blocked Ads/Trackers</div>
                 <div style="font-size:20px;font-weight:700;color:#ef4444;">${Number(d.blockedFiltering || 0).toLocaleString()}</div>
               </div>
             </div>
             <div class="col-6 col-md-3">
-              <div class="p-3 rounded" style="background:rgba(0,0,0,0.22);border:1px solid var(--glass-border);">
+              <div class="p-3 rounded" style="background:var(--pk-surface-2);border:1px solid var(--glass-border);">
                 <div style="font-size:11px;color:var(--text-muted);">Avg Latency</div>
                 <div style="font-size:20px;font-weight:700;color:#10b981;">${d.avgProcessingMs || 0} ms</div>
               </div>
             </div>
             <div class="col-6 col-md-3">
-              <div class="p-3 rounded" style="background:rgba(0,0,0,0.22);border:1px solid var(--glass-border);">
+              <div class="p-3 rounded" style="background:var(--pk-surface-2);border:1px solid var(--glass-border);">
                 <div style="font-size:11px;color:var(--text-muted);">API Connection</div>
                 <div style="font-size:14px;font-weight:700;margin-top:4px;color:${d.apiReachable ? '#10b981' : (d.needsAuth ? '#f59e0b' : '#94a3b8')};">
                   ${d.apiReachable ? 'Connected Live' : (d.needsAuth ? 'Set Admin Auth' : (d.docker?.running ? 'Setup Port Ready' : 'Not Running'))}
@@ -334,7 +334,7 @@
 
           <div class="row g-3">
             <div class="col-12 col-lg-6">
-              <div class="p-3 rounded h-100" style="background:rgba(0,0,0,0.18);border:1px solid var(--glass-border);">
+              <div class="p-3 rounded h-100" style="background:var(--pk-surface-2);border:1px solid var(--glass-border);">
                 <h6 style="font-size:13px;font-weight:600;margin-bottom:12px;">Container Ports &amp; Live API Credentials</h6>
                 <div class="row g-2 mb-2">
                   <div class="col-4">
@@ -372,7 +372,7 @@
             </div>
 
             <div class="col-12 col-lg-6">
-              <div class="p-3 rounded h-100" style="background:rgba(0,0,0,0.18);border:1px solid var(--glass-border);">
+              <div class="p-3 rounded h-100" style="background:var(--pk-surface-2);border:1px solid var(--glass-border);">
                 <h6 style="font-size:13px;font-weight:600;margin-bottom:8px;">Upstream DNS Resolvers (Live Sync)</h6>
                 <textarea id="agUpstreamInput" class="form-control lp-input font-mono mb-2" rows="5" style="font-size:12px;">${LP.escHtml(upstreams)}</textarea>
                 <div class="d-flex justify-content-between align-items-center">
@@ -468,7 +468,7 @@
           <div class="row g-2">
             ${jails.length === 0 ? '<div class="col-12 text-muted small">No active Fail2ban jails detected.</div>' : jails.map(j => `
               <div class="col-12 col-md-6">
-                <div class="p-3 rounded" style="background:rgba(0,0,0,0.2);border:1px solid var(--glass-border);">
+                <div class="p-3 rounded" style="background:var(--pk-surface-2);border:1px solid var(--glass-border);">
                   <div class="d-flex justify-content-between mb-2">
                     <strong>${LP.escHtml(j.jail)}</strong>
                     <span class="lp-badge lp-badge-danger">${j.currentlyBanned || 0} banned (${j.totalBanned || 0} total)</span>
@@ -504,7 +504,7 @@
             <div class="col-12 col-md-2"><input type="text" id="wgPeerEp" class="form-control lp-input font-mono" placeholder="Endpoint (opt)"></div>
             <div class="col-12 col-md-2"><button type="button" class="btn-lp btn-lp-primary btn-lp-sm w-100" id="wgAddPeerBtn">Add Peer</button></div>
           </div>
-          <pre style="background:rgba(0,0,0,0.28);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;max-height:240px;overflow:auto;">${LP.escHtml((d.show || '').trim() || 'WireGuard interface inactive or wg not installed.')}</pre>`;
+          <pre style="background:var(--pk-surface-2);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;max-height:240px;overflow:auto;">${LP.escHtml((d.show || '').trim() || 'WireGuard interface inactive or wg not installed.')}</pre>`;
         document.getElementById('wgGenKeysBtn')?.addEventListener('click', async () => {
           const r = await LP.post(`/plugins/${encodeURIComponent(pluginId)}/op`, { op: 'gen_keys', params: {} });
           if (r?.success && r.data) {
@@ -587,7 +587,7 @@
             <div class="col-12 col-md-3"><input type="number" id="lvmAddGb" class="form-control lp-input" placeholder="+GB (e.g. 10)"></div>
             <div class="col-12 col-md-4"><button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="lvmExtendBtn">Extend LV + Resize FS</button></div>
           </div>
-          <pre style="background:rgba(0,0,0,0.28);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;max-height:280px;overflow:auto;">LVs:\n${LP.escHtml(d.lvs || 'None')}\n\nVGs:\n${LP.escHtml(d.vgs || 'None')}\n\nBlock Devices:\n${LP.escHtml(d.lsblk || '')}</pre>`;
+          <pre style="background:var(--pk-surface-2);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;max-height:280px;overflow:auto;">LVs:\n${LP.escHtml(d.lvs || 'None')}\n\nVGs:\n${LP.escHtml(d.vgs || 'None')}\n\nBlock Devices:\n${LP.escHtml(d.lsblk || '')}</pre>`;
         document.getElementById('lvmExtendBtn')?.addEventListener('click', () => callOp('extend_lv', { lvPath: document.getElementById('lvmLvPath').value, addGb: Number(document.getElementById('lvmAddGb').value) }));
         return;
       }
@@ -607,7 +607,7 @@
               <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="rcListBtn">Browse Dst</button>
             </div>
           </div>
-          <pre id="rcBrowseOut" class="d-none" style="background:rgba(0,0,0,0.28);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;max-height:220px;overflow:auto;"></pre>`;
+          <pre id="rcBrowseOut" class="d-none" style="background:var(--pk-surface-2);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;max-height:220px;overflow:auto;"></pre>`;
         document.getElementById('rcSyncBtn')?.addEventListener('click', () => callOp('sync_now', { source: document.getElementById('rcSrc').value, destination: document.getElementById('rcDst').value }));
         document.getElementById('rcListBtn')?.addEventListener('click', async () => {
           const r = await LP.post(`/plugins/${encodeURIComponent(pluginId)}/op`, { op: 'list_path', params: { remote: document.getElementById('rcDst').value } });
@@ -669,7 +669,7 @@
             <div class="col-12 col-md-2"><input type="number" id="laLines" class="form-control lp-input" value="150"></div>
             <div class="col-12 col-md-2"><button type="button" class="btn-lp btn-lp-primary btn-lp-sm w-100" id="laQueryBtn">Filter</button></div>
           </div>
-          <pre id="laLogsOut" style="background:rgba(0,0,0,0.3);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;max-height:300px;overflow:auto;">${LP.escHtml(d.logs || '')}</pre>`;
+          <pre id="laLogsOut" style="background:var(--pk-surface-2);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;max-height:300px;overflow:auto;">${LP.escHtml(d.logs || '')}</pre>`;
         document.getElementById('laQueryBtn')?.addEventListener('click', async () => {
           const r = await LP.post(`/plugins/${encodeURIComponent(pluginId)}/op`, {
             op: 'query_logs',

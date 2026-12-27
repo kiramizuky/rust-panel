@@ -1150,7 +1150,7 @@ pub async fn report_ip_to_abuseipdb(
         "POST",
         "https://api.abuseipdb.com/api/v2/report",
         &headers,
-        Some(&payload.to_string()),
+        Some(&payload),
         10,
     )
     .await
