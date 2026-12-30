@@ -3072,29 +3072,139 @@ pre.font-mono {
 }
 
 /* ==========================================================================
-   WAF Live Cyber-Defense World Threat Map
+   WAF Live Cyber-Defense World Threat Map (Natural Earth 110m Vector SOC)
    ========================================================================== */
+.waf-map-card:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0 !important;
+  background: var(--pk-canvas, #060d1b) !important;
+  padding: 16px 20px !important;
+}
+
 .waf-map-stage {
+  --waf-ocean-1: #0c1a30;
+  --waf-ocean-2: #060d1b;
+  --waf-land: #1b2a44;
+  --waf-land-stroke: #334866;
+  --waf-land-hover: #2a4168;
+  --waf-grid: rgba(148, 163, 184, 0.10);
+  --waf-equator: rgba(56, 189, 248, 0.22);
+  --waf-heat-1: rgba(245, 158, 11, 0.32);
+  --waf-heat-2: rgba(249, 115, 22, 0.48);
+  --waf-heat-3: rgba(239, 68, 68, 0.62);
+  --waf-pill-bg: rgba(15, 23, 42, 0.88);
+  --waf-pill-border: rgba(148, 163, 184, 0.35);
+  --waf-pill-text: #f8fafc;
+  --waf-hud-bg: rgba(6, 13, 27, 0.78);
+  --waf-hud-text: #e2e8f0;
+
   position: relative;
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--pk-border);
-  background: radial-gradient(circle at 50% 45%, rgba(14, 165, 233, 0.14), var(--pk-surface-2) 72%);
-  min-height: 290px;
+  background: radial-gradient(circle at 50% 42%, var(--waf-ocean-1), var(--waf-ocean-2) 78%);
+  min-height: 360px;
+  cursor: grab;
+  user-select: none;
+}
+
+.waf-map-stage.waf-map-dragging {
+  cursor: grabbing;
+}
+
+.waf-map-card:fullscreen .waf-map-stage {
+  min-height: calc(100vh - 96px);
+}
+
+#wafWorldMapSvg {
+  width: 100%;
+  height: auto;
+  max-height: 520px;
+  display: block;
+}
+
+.waf-map-card:fullscreen #wafWorldMapSvg {
+  max-height: calc(100vh - 100px);
 }
 
 :root.light-mode .waf-map-stage {
-  background: radial-gradient(circle at 50% 45%, rgba(14, 165, 233, 0.12), #e2e8f0 78%);
+  --waf-ocean-1: #e8f2fc;
+  --waf-ocean-2: #d6e7f8;
+  --waf-land: #ffffff;
+  --waf-land-stroke: #94a3b8;
+  --waf-land-hover: #e0f2fe;
+  --waf-grid: rgba(51, 65, 85, 0.12);
+  --waf-equator: rgba(2, 132, 199, 0.28);
+  --waf-heat-1: rgba(251, 191, 36, 0.42);
+  --waf-heat-2: rgba(249, 115, 22, 0.50);
+  --waf-heat-3: rgba(239, 68, 68, 0.58);
+  --waf-pill-bg: rgba(255, 255, 255, 0.94);
+  --waf-pill-border: rgba(15, 23, 42, 0.22);
+  --waf-pill-text: #0f172a;
+  --waf-hud-bg: rgba(255, 255, 255, 0.88);
+  --waf-hud-text: #0f172a;
+}
+
+.waf-grid-line {
+  stroke: var(--waf-grid);
+  stroke-width: 0.7;
+}
+
+.waf-equator-line {
+  stroke: var(--waf-equator);
+  stroke-width: 0.9;
+  stroke-dasharray: 4 4;
+}
+
+.waf-country {
+  fill: var(--waf-land);
+  stroke: var(--waf-land-stroke);
+  stroke-width: 0.55;
+  stroke-linejoin: round;
+  transition: fill 0.16s ease, stroke 0.16s ease;
+  cursor: pointer;
+}
+
+.waf-country:hover {
+  fill: var(--waf-land-hover) !important;
+  stroke: #38bdf8;
+  stroke-width: 0.9;
+}
+
+.waf-country.waf-heat-1 {
+  fill: var(--waf-heat-1);
+}
+
+.waf-country.waf-heat-2 {
+  fill: var(--waf-heat-2);
+}
+
+.waf-country.waf-heat-3 {
+  fill: var(--waf-heat-3);
+}
+
+.waf-country.waf-country-blocked {
+  stroke: #e11d48;
+  stroke-width: 1.05;
+}
+
+.waf-arc-glow {
+  fill: none;
+  stroke-linecap: round;
+  pointer-events: none;
 }
 
 .waf-arc {
   fill: none;
-  stroke-dasharray: 6 6;
-  animation: pkArcFlow 2.2s linear infinite;
+  stroke-linecap: round;
+  stroke-dasharray: 7 6;
+  animation: pkArcFlow 2.1s linear infinite;
+  pointer-events: none;
 }
 
 @keyframes pkArcFlow {
-  from { stroke-dashoffset: 24; }
+  from { stroke-dashoffset: 26; }
   to { stroke-dashoffset: 0; }
 }
 
@@ -3104,14 +3214,91 @@ pre.font-mono {
   animation: pkRadarPulse 2.4s ease-out infinite;
 }
 
-@keyframes pkRadarPulse {
-  0% { transform: scale(0.5); opacity: 0.9; }
-  100% { transform: scale(2.8); opacity: 0; }
+.waf-radar-ring-delay {
+  animation-delay: 1.2s;
 }
 
+@keyframes pkRadarPulse {
+  0% { transform: scale(0.5); opacity: 0.95; }
+  100% { transform: scale(3.0); opacity: 0; }
+}
+
+.waf-origin-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pkOriginPulse 2.2s ease-out infinite;
+}
+
+@keyframes pkOriginPulse {
+  0% { transform: scale(0.75); opacity: 0.85; }
+  100% { transform: scale(2.2); opacity: 0; }
+}
+
+.waf-label-pill {
+  fill: var(--waf-pill-bg);
+  stroke: var(--waf-pill-border);
+  stroke-width: 0.8;
+}
+
+.waf-label-text {
+  fill: var(--waf-pill-text);
+  font-size: 9px;
+  font-weight: 700;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.waf-map-hud {
+  position: absolute;
+  z-index: 12;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: var(--waf-hud-bg);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--pk-border);
+  color: var(--waf-hud-text);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  pointer-events: auto;
+}
+
+.waf-map-hud-bl {
+  left: 10px;
+  bottom: 10px;
+}
+
+.waf-map-hud-br {
+  right: 10px;
+  bottom: 10px;
+}
+
+.waf-hud-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 8px #10b981;
+  display: inline-block;
+}
+
+.waf-heat-chip {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.waf-heat-chip-1 { background: rgba(245, 158, 11, 0.35); }
+.waf-heat-chip-2 { background: rgba(249, 115, 22, 0.48); }
+.waf-heat-chip-3 { background: rgba(239, 68, 68, 0.62); color: #ffffff; }
+.waf-heat-chip-blocked { background: repeating-linear-gradient(45deg, rgba(225, 29, 72, 0.25), rgba(225, 29, 72, 0.25) 3px, rgba(225, 29, 72, 0.55) 3px, rgba(225, 29, 72, 0.55) 6px); }
+
 .waf-map-paused .waf-arc,
-.waf-map-paused .waf-radar-ring {
+.waf-map-paused .waf-radar-ring,
+.waf-map-paused .waf-origin-pulse {
   animation-play-state: paused !important;
+}
+
+.waf-map-paused animateMotion {
+  display: none;
 }
 
 .waf-map-tooltip {
@@ -3119,8 +3306,8 @@ pre.font-mono {
   display: none;
   pointer-events: none;
   z-index: 20;
-  min-width: 190px;
-  max-width: 260px;
+  min-width: 195px;
+  max-width: 265px;
   padding: 10px 12px;
   border-radius: 10px;
   background: var(--pk-surface-1);

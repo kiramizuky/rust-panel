@@ -240,67 +240,82 @@
 
     <!-- Live Cyber-Defense World Threat Map Console -->
     <div class="row g-3 mb-4 align-items-stretch">
-      <!-- Left Side Panel: Server Shield & Attack Vectors -->
-      <div class="col-12 col-xl-3">
-        <div class="lp-glass-card p-3 h-100 d-flex flex-column justify-content-between" style="border-radius:14px;">
-          <div>
-            <div class="d-flex justify-content-between align-items-center mb-2">
-              <h6 class="m-0 fw-bold" style="font-size:13px; color:var(--text-primary);"><i class="bi bi-hdd-network text-info me-1"></i>Target Server</h6>
-              <span class="lp-badge lp-badge-success" style="font-size:9.5px;">Protected</span>
-            </div>
-            <div class="p-2 px-3 rounded mb-3 font-mono" style="background:var(--pk-surface-2); border:1px solid var(--pk-border); font-size:11px;">
-              <div class="fw-semibold" id="tmServerGeoLabel" style="color:var(--text-primary);">Detecting host location...</div>
-              <div class="text-muted" id="tmServerGeoCoords">--</div>
-            </div>
-
-            <h6 class="fw-bold mb-2" style="font-size:12.5px; color:var(--text-primary);"><i class="bi bi-activity text-warning me-1"></i>Attack Vectors</h6>
-            <div id="tmVectorBars" style="display:flex; flex-direction:column; gap:10px;">
-              <div class="text-muted" style="font-size:11.5px;">Waiting for telemetry...</div>
-            </div>
-          </div>
-
-          <div class="d-flex gap-2 mt-3 pt-2" style="border-top:1px solid var(--pk-border);">
-            <button type="button" id="btnWafMapPause" class="btn-lp btn-lp-ghost btn-lp-sm flex-fill" data-lp-click="WAFPage.toggleMapAnimation">
-              <i class="bi bi-pause-fill me-1"></i>Pause
-            </button>
-            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm flex-fill" data-lp-click="WAFPage.loadThreatMap">
-              <i class="bi bi-arrow-clockwise me-1"></i>Refresh
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Center Stage: Animated World Attack Trajectory Map -->
-      <div class="col-12 col-xl-6">
-        <div class="lp-glass-card p-3 h-100 d-flex flex-column" style="border-radius:14px;">
+      <!-- Hero Stage: Animated World Attack Trajectory Map -->
+      <div class="col-12 col-xl-9">
+        <div class="lp-glass-card p-3 h-100 d-flex flex-column waf-map-card" id="wafMapCard" style="border-radius:14px;">
           <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
-            <div class="d-flex align-items-center gap-2">
-              <h6 class="m-0 fw-bold" style="font-size:13px; color:var(--text-primary);"><i class="bi bi-globe-americas text-primary me-1"></i>Live Attack Trajectory Map</h6>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+              <h6 class="m-0 fw-bold" style="font-size:13.5px; color:var(--text-primary);"><i class="bi bi-globe-americas text-primary me-1"></i>Live Attack Trajectory Map</h6>
               <span id="tmActiveArcsBadge" class="lp-badge lp-badge-danger" style="font-size:9.5px;">0 Arcs</span>
             </div>
-            <div class="d-flex align-items-center gap-2 flex-wrap" style="font-size:10px; color:var(--text-muted);">
-              <span><i class="bi bi-circle-fill me-1" style="color:#ef4444;font-size:7px;"></i>XDR/Exploit</span>
-              <span><i class="bi bi-circle-fill me-1" style="color:#f59e0b;font-size:7px;"></i>Honeypot</span>
-              <span><i class="bi bi-circle-fill me-1" style="color:#38bdf8;font-size:7px;"></i>WAF/FW</span>
-              <span><i class="bi bi-circle-fill me-1" style="color:#10b981;font-size:7px;"></i>Server</span>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+              <div class="d-none d-md-flex align-items-center gap-2 me-2" style="font-size:10px; color:var(--text-muted);">
+                <span><i class="bi bi-circle-fill me-1" style="color:#ef4444;font-size:7px;"></i>XDR/Exploit</span>
+                <span><i class="bi bi-circle-fill me-1" style="color:#f59e0b;font-size:7px;"></i>Honeypot</span>
+                <span><i class="bi bi-circle-fill me-1" style="color:#38bdf8;font-size:7px;"></i>WAF/FW</span>
+                <span><i class="bi bi-square-fill me-1" style="color:#e11d48;font-size:7px;"></i>Geo-Blocked</span>
+                <span><i class="bi bi-circle-fill me-1" style="color:#10b981;font-size:7px;"></i>Server</span>
+              </div>
+              <div class="btn-group btn-group-sm" role="group" aria-label="Map Controls">
+                <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="WAFPage.zoomMap" data-lp-arg="in" title="Zoom In"><i class="bi bi-zoom-in"></i></button>
+                <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="WAFPage.zoomMap" data-lp-arg="out" title="Zoom Out"><i class="bi bi-zoom-out"></i></button>
+                <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="WAFPage.resetMapView" title="Reset View"><i class="bi bi-arrows-angle-contract"></i></button>
+                <button type="button" id="btnWafMapHeatmap" class="btn-lp btn-lp-ghost btn-lp-sm active" data-lp-click="WAFPage.toggleMapHeatmap" title="Toggle Threat Heatmap"><i class="bi bi-fire"></i></button>
+                <button type="button" id="btnWafMapPause" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="WAFPage.toggleMapAnimation" title="Pause / Resume Animation"><i class="bi bi-pause-fill"></i></button>
+                <button type="button" id="btnWafMapFullscreen" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="WAFPage.toggleMapFullscreen" title="Fullscreen Map"><i class="bi bi-fullscreen"></i></button>
+                <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="WAFPage.loadThreatMap" title="Refresh Map"><i class="bi bi-arrow-clockwise"></i></button>
+              </div>
             </div>
           </div>
 
           <div class="waf-map-stage flex-fill d-flex align-items-center justify-content-center" id="wafWorldMapWrap">
-            <svg id="wafWorldMapSvg" viewBox="0 0 1000 500" xmlns="http://www.w3.org/2000/svg" style="width:100%; height:auto; display:block;"></svg>
+            <svg id="wafWorldMapSvg" viewBox="0 0 1000 520" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg>
+
+            <!-- Floating HUD Bottom-Left: Protected Server Beacon -->
+            <div class="waf-map-hud waf-map-hud-bl">
+              <div class="d-flex align-items-center gap-2 mb-1">
+                <span class="waf-hud-dot"></span>
+                <span class="fw-bold" style="font-size:10px; letter-spacing:0.06em; text-transform:uppercase;">Target Server · Protected</span>
+              </div>
+              <div class="fw-semibold font-mono" id="tmServerGeoLabel" style="font-size:11px;">Detecting host location...</div>
+              <div class="font-mono" id="tmServerGeoCoords" style="font-size:10px; opacity:0.75;">--</div>
+            </div>
+
+            <!-- Floating HUD Bottom-Right: Heat Scale & Zoom -->
+            <div class="waf-map-hud waf-map-hud-br">
+              <div class="d-flex align-items-center gap-2 flex-wrap" style="font-size:9.5px;">
+                <span class="fw-bold text-uppercase" style="opacity:0.75;">Heat:</span>
+                <span class="waf-heat-chip waf-heat-chip-1">Low</span>
+                <span class="waf-heat-chip waf-heat-chip-2">Med</span>
+                <span class="waf-heat-chip waf-heat-chip-3">High</span>
+                <span class="waf-heat-chip waf-heat-chip-blocked">Blocked</span>
+                <span class="font-mono ms-1 px-1 rounded" id="wafMapZoomLabel" style="border:1px solid var(--pk-border); opacity:0.85;">1.0×</span>
+              </div>
+            </div>
+
             <div id="wafMapTooltip" class="waf-map-tooltip"></div>
           </div>
         </div>
       </div>
 
-      <!-- Right Side Panel: Live Incoming Attack Stream -->
-      <div class="col-12 col-xl-3">
-        <div class="lp-glass-card p-3 h-100 d-flex flex-column" style="border-radius:14px;">
+      <!-- Right Side Panel: Stacked Attack Vectors & Live Incoming Stream -->
+      <div class="col-12 col-xl-3 d-flex flex-column gap-3">
+        <div class="lp-glass-card p-3" style="border-radius:14px;">
           <div class="d-flex justify-content-between align-items-center mb-2">
-            <h6 class="m-0 fw-bold" style="font-size:13px; color:var(--text-primary);"><i class="bi bi-lightning-charge-fill text-danger me-1"></i>Incoming Stream</h6>
+            <h6 class="m-0 fw-bold" style="font-size:12.5px; color:var(--text-primary);"><i class="bi bi-activity text-warning me-1"></i>Attack Vectors</h6>
+            <span class="text-muted" style="font-size:10px;">Top 5</span>
+          </div>
+          <div id="tmVectorBars" style="display:flex; flex-direction:column; gap:10px;">
+            <div class="text-muted" style="font-size:11.5px;">Waiting for telemetry...</div>
+          </div>
+        </div>
+
+        <div class="lp-glass-card p-3 flex-fill d-flex flex-column" style="border-radius:14px; min-height:220px;">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <h6 class="m-0 fw-bold" style="font-size:12.5px; color:var(--text-primary);"><i class="bi bi-lightning-charge-fill text-danger me-1"></i>Incoming Stream</h6>
             <span class="text-muted" style="font-size:10px;">Latest 8</span>
           </div>
-          <div id="tmLiveStream" style="display:flex; flex-direction:column; gap:8px; overflow-y:auto; max-height:310px; flex:1;">
+          <div id="tmLiveStream" style="display:flex; flex-direction:column; gap:8px; overflow-y:auto; max-height:330px; flex:1;">
             <div class="text-muted" style="font-size:11.5px;">Listening for threat events...</div>
           </div>
         </div>
@@ -484,6 +499,7 @@
   @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
 </style>
 
+<script src="/js/world-map-data.js?v={{ assetVersion }}"></script>
 <script src="/js/waf.js?v={{ assetVersion }}"></script>
 
 {% endblock %}
