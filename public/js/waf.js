@@ -493,7 +493,7 @@ const WAFPage = {
           const col = this._threatArcColor(t.category);
           const loc = [t.city, t.countryCode].filter(Boolean).join(', ') || 'Unknown';
           const h = LP.registerInlineHandler('click', () => {
-            const s = document.getElementById('tmSearchInput');
+            const s = document.getElementById('tmThreatSearchInput');
             if (s) s.value = t.ip || '';
             WAFPage.filterThreats(t.ip || '');
           });
@@ -747,7 +747,7 @@ const WAFPage = {
         el.addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
         el.addEventListener('click', () => {
           const cc = el.getAttribute('data-cc') || '';
-          const s = document.getElementById('tmSearchInput');
+          const s = document.getElementById('tmThreatSearchInput');
           if (s) s.value = cc;
           this.filterThreats(cc);
           const sel = document.getElementById('geoBlockCountrySelect');
@@ -774,7 +774,7 @@ const WAFPage = {
         pin.addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
         pin.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          const s = document.getElementById('tmSearchInput');
+          const s = document.getElementById('tmThreatSearchInput');
           if (s) s.value = o.ip || '';
           this.filterThreats(o.ip || '');
         });
