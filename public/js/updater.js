@@ -152,8 +152,11 @@ const UpdaterPage = (() => {
         }
         // Launch polling in background so loadAll() is not blocked
         void (async () => {
-          const restarted = await pollUpdateJob(job.id, logEl);
-          if (restarted) {
+          const result = await pollUpdateJob(job.id, logEl);
+          if (result && result.alreadyOnline) {
+            try { sessionStorage.setItem('updater_active_tab', 'tab-update'); } catch {}
+            setTimeout(() => window.location.reload(), 1200);
+          } else if (result) {
             startReconnectPolling(logEl);
           } else if (btn) {
             btn.innerHTML = '<i class="bi bi-cloud-download me-1"></i> Update Panel';
@@ -589,8 +592,11 @@ const UpdaterPage = (() => {
       // The server runs real updates as a background job and returns 202 + jobId.
       // Poll the job instead of relying on one long-lived HTTP request.
       if (res?.data?.jobId) {
-        const restarted = await pollUpdateJob(res.data.jobId, logEl);
-        if (restarted) {
+        const result = await pollUpdateJob(res.data.jobId, logEl);
+        if (result && result.alreadyOnline) {
+          try { sessionStorage.setItem('updater_active_tab', 'tab-update'); } catch {}
+          setTimeout(() => window.location.reload(), 1200);
+        } else if (result) {
           startReconnectPolling(logEl);
         } else {
           btn.innerHTML = '<i class="bi bi-cloud-download me-1"></i> Update Panel';
@@ -764,9 +770,11 @@ const UpdaterPage = (() => {
 
   // ── Reconnect Polling ───────────────────────────────────────────
   async function pollUpdateJob(jobId, logEl) {
-    const maxWait = 15 * 60 * 1000; // 15 minutes (npm ci + native rebuild)
+    const maxWait = 15 * 60 * 1000; // 15 minutes (Rust release compile)
     const start = Date.now();
     let lastStatus = 'running';
+    let sawRunning = false;
+    let nullCount = 0;
 
     if (logEl) logEl.textContent += '\n⏳ Update job started. Polling progress...';
 
@@ -775,18 +783,42 @@ const UpdaterPage = (() => {
 
       try {
         const res = await LP.get('/updater/status');
-        const job = res?.data || {};
+        if (!res) {
+          nullCount += 1;
+          if (logEl && nullCount === 1) {
+            logEl.textContent += '\n🔄 Server is restarting...';
+            logEl.scrollTop = logEl.scrollHeight;
+          }
+          return { restarted: true, alreadyOnline: false };
+        }
+        nullCount = 0;
+
+        const job = res.data || {};
         if (job.id && job.id !== jobId) continue;
 
         lastStatus = job.status || 'running';
+        if (lastStatus === 'running') {
+          sawRunning = true;
+        }
         if (job.log && logEl) {
           logEl.textContent = job.log;
           logEl.scrollTop = logEl.scrollHeight;
         }
 
-        if (lastStatus === 'success') {
+        if (lastStatus === 'success' || lastStatus === 'completed') {
           LP.toast('Update completed! Panel restarting...', 'success');
-          return true;
+          return { restarted: true, alreadyOnline: false };
+        }
+
+        // After systemctl restart, the new server process has a fresh in-memory
+        // ProcessRunner and returns status='idle' with id=null.
+        if (lastStatus === 'idle' && (sawRunning || Date.now() - start >= 4000)) {
+          if (logEl) {
+            logEl.textContent += '\n✅ Server restarted and is back online! Reloading...';
+            logEl.scrollTop = logEl.scrollHeight;
+          }
+          LP.toast('Update completed! Reloading panel...', 'success');
+          return { restarted: true, alreadyOnline: true };
         }
 
         // The detached supervisor owns restart + health polling. The panel is
@@ -794,12 +826,12 @@ const UpdaterPage = (() => {
         // persisted state explain the final result after reload.
         if (['restarting', 'verifying', 'rolling_back'].includes(lastStatus)) {
           if (logEl) logEl.textContent += `\n⏳ Supervisor: ${job.phase || lastStatus}...`;
-          return true;
+          return { restarted: true, alreadyOnline: false };
         }
 
         if (lastStatus === 'rolled_back') {
           LP.toast('Update failed — previous version was restored', 'warning');
-          return true;
+          return { restarted: true, alreadyOnline: false };
         }
 
         if (lastStatus === 'failed' || lastStatus === 'interrupted') {
@@ -812,8 +844,7 @@ const UpdaterPage = (() => {
         }
       } catch {
         // Panel is probably restarting. The reconnect poller takes over.
-        if (lastStatus === 'success') return true;
-        return true;
+        return { restarted: true, alreadyOnline: false };
       }
     }
 
@@ -823,8 +854,8 @@ const UpdaterPage = (() => {
 
   function startReconnectPolling(logEl) {
     const maxWait = 180000; // 3 minutes timeout for compilation and restart
-    const interval = 2500;
-    const initialDelay = 5000; // Wait 5s for the server to initiate restart before polling
+    const interval = 2000;
+    const initialDelay = 2000; // Wait 2s for the server to initiate restart before polling
     let poll = null;
 
     if (logEl) {
@@ -850,9 +881,12 @@ const UpdaterPage = (() => {
         }
 
         try {
-          const r = await fetch('/api/health', { signal: AbortSignal.timeout(3000) });
+          const r = await fetch(`/api/health?_=${Date.now()}`, {
+            cache: 'no-store',
+            signal: AbortSignal.timeout(3000),
+          });
           if (r.ok) {
-            if (hasSeenOffline || elapsed >= 8) {
+            if (hasSeenOffline || elapsed >= 4) {
               clearInterval(poll);
               if (logEl) logEl.textContent += `\n✅ Panel is back online! Reloading...`;
               try { sessionStorage.setItem('updater_active_tab', 'tab-update'); } catch {}
