@@ -2817,6 +2817,83 @@ pre.font-mono {
   color: #0f172a !important;
 }
 
+/* ==========================================================================
+   Light-Mode Contrast Safety Layer (WCAG 2.1 AA)
+   Ensures no invisible white/pale text on light surfaces across all modules.
+   ========================================================================== */
+:root.light-mode .text-white:not(.btn-primary):not(.btn-danger):not(.btn-success):not(.btn-info):not(.btn-dark):not(.btn-lp-primary):not(.btn-lp-danger):not(.btn-lp-success):not(.bg-primary):not(.bg-danger):not(.bg-success):not(.bg-dark):not(.badge):not(#aiTriggerBtn):not(.pk-dock-fab),
+:root.light-mode .text-light:not(.btn-primary):not(.btn-danger):not(.btn-success):not(.btn-info):not(.btn-dark):not(.btn-lp-primary):not(.btn-lp-danger):not(.btn-lp-success):not(.bg-primary):not(.bg-danger):not(.bg-success):not(.bg-dark):not(.badge):not(#aiTriggerBtn):not(.pk-dock-fab) {
+  color: #0f172a !important;
+}
+
+:root.light-mode .btn-primary .text-white,
+:root.light-mode .btn-danger .text-white,
+:root.light-mode .btn-success .text-white,
+:root.light-mode .btn-dark .text-white,
+:root.light-mode .btn-lp-primary .text-white,
+:root.light-mode .btn-lp-danger .text-white,
+:root.light-mode .btn-lp-success .text-white,
+:root.light-mode .bg-primary .text-white,
+:root.light-mode .bg-danger .text-white,
+:root.light-mode .bg-success .text-white,
+:root.light-mode .bg-dark .text-white,
+:root.light-mode .badge.text-white,
+:root.light-mode #aiTriggerBtn .text-white,
+:root.light-mode .pk-dock-fab .text-white {
+  color: #ffffff !important;
+}
+
+:root.light-mode .text-white-50 {
+  color: #475569 !important;
+}
+
+:root.light-mode .btn-close-white {
+  filter: none !important;
+  opacity: 0.7;
+}
+
+:root.light-mode [style*="color:#fff"]:not(button):not(.btn-lp):not(.badge):not(.pk-dock-fab),
+:root.light-mode [style*="color: #fff"]:not(button):not(.btn-lp):not(.badge):not(.pk-dock-fab),
+:root.light-mode [style*="color:#e2e8f0"]:not(button):not(.btn-lp):not(.badge),
+:root.light-mode [style*="color: #e2e8f0"]:not(button):not(.btn-lp):not(.badge),
+:root.light-mode [style*="color:#f8fafc"]:not(button):not(.btn-lp):not(.badge),
+:root.light-mode [style*="color: #f8fafc"]:not(button):not(.btn-lp):not(.badge),
+:root.light-mode [style*="color:#cbd5e1"]:not(button):not(.btn-lp):not(.badge),
+:root.light-mode [style*="color: #cbd5e1"]:not(button):not(.btn-lp):not(.badge) {
+  color: #0f172a !important;
+}
+
+:root.light-mode .lp-glass-card pre:not(.xterm),
+:root.light-mode .modal-content pre:not(.xterm) {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+
+:root.light-mode .modal-content,
+:root.light-mode .offcanvas,
+:root.light-mode .dropdown-menu,
+:root.light-mode .dropdown-menu-dark,
+:root.light-mode #globalTaskDrawer,
+:root.light-mode #aiChatWindow {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+
+:root.light-mode .dropdown-menu-dark .dropdown-item {
+  color: #0f172a !important;
+}
+
+:root.light-mode .dropdown-menu-dark .dropdown-item:hover {
+  background: rgba(15, 23, 42, 0.06) !important;
+}
+
+:root.light-mode .form-control::placeholder,
+:root.light-mode .lp-input::placeholder {
+  color: #64748b !important;
+}
+
 
 
 
