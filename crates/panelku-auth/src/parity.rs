@@ -1434,10 +1434,12 @@ pub async fn list_role_resources(user: AuthUser) -> Result<impl IntoResponse, Ap
     Ok(ok(
         json!({
             "resources": [
-                "dashboard", "monitor", "terminal", "filemanager", "docker", "websites",
-                "ssl", "database", "backup", "cron", "firewall", "system", "waf",
-                "alerts", "dns", "plugins", "cluster", "users", "roles", "vulnerabilities",
-                "hardening", "fim", "autoheal", "updater", "analytics", "settings"
+                "dashboard", "monitor", "analytics", "terminal", "filemanager",
+                "docker", "websites", "apache", "ssl", "database", "mongodb",
+                "redis", "backup", "cron", "nodejs", "python", "dns",
+                "firewall", "waf", "security", "vulnerabilities", "hardening",
+                "fim", "autoheal", "alerts", "plugins", "cluster", "system",
+                "updater", "users", "roles", "settings"
             ],
             "actions": ["read", "create", "update", "delete", "execute"]
         }),
@@ -1463,7 +1465,7 @@ pub async fn get_role(
     Ok(ok(
         json!({
             "role": {
-                "id": rid, "name": name, "slug": slug, "description": desc,
+                "id": rid, "_id": rid, "name": name, "slug": slug, "description": desc,
                 "permissions": serde_json::from_str::<Value>(&perms).unwrap_or_else(|_| json!([])),
                 "isSystem": is_sys != 0, "isActive": is_act != 0, "color": color,
             }
@@ -1476,7 +1478,7 @@ pub async fn get_role(
 pub struct UpdateRoleBody {
     pub name: Option<String>,
     pub description: Option<String>,
-    pub permissions: Option<Vec<String>>,
+    pub permissions: Option<Value>,
     pub color: Option<String>,
 }
 
@@ -1499,17 +1501,26 @@ pub async fn update_role(
             "Only super_admin can modify a system role".into(),
         ));
     }
-    if let Some(perms) = &body.permissions {
+    let normalized_perms = body
+        .permissions
+        .clone()
+        .map(|p| crate::handlers::normalize_permissions_value(Some(p)));
+    if let Some(perms) = &normalized_perms {
         crate::handlers::validate_role_permissions_ceiling(&user, perms)?;
     }
     let now = Utc::now().to_rfc3339();
-    if let Some(name) = &body.name {
-        sqlx::query("UPDATE roles SET name = ?1, updated_at = ?2 WHERE id = ?3")
-            .bind(name.trim())
-            .bind(&now)
-            .bind(&id)
-            .execute(&ctx.db)
-            .await?;
+    if is_system == 0 {
+        if let Some(name) = &body.name {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() {
+                sqlx::query("UPDATE roles SET name = ?1, updated_at = ?2 WHERE id = ?3")
+                    .bind(trimmed)
+                    .bind(&now)
+                    .bind(&id)
+                    .execute(&ctx.db)
+                    .await?;
+            }
+        }
     }
     if let Some(desc) = &body.description {
         sqlx::query("UPDATE roles SET description = ?1, updated_at = ?2 WHERE id = ?3")
@@ -1519,7 +1530,7 @@ pub async fn update_role(
             .execute(&ctx.db)
             .await?;
     }
-    if let Some(perms) = &body.permissions {
+    if let Some(perms) = &normalized_perms {
         let pjson = serde_json::to_string(perms).unwrap_or_else(|_| "[]".into());
         sqlx::query("UPDATE roles SET permissions = ?1, updated_at = ?2 WHERE id = ?3")
             .bind(&pjson)
@@ -1545,6 +1556,17 @@ pub async fn delete_role(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("roles", "delete")?;
+    let assigned: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users WHERE role_id = ?1")
+        .bind(&id)
+        .fetch_one(&ctx.db)
+        .await
+        .unwrap_or((0,));
+    if assigned.0 > 0 {
+        return Err(AppError::BadRequest(format!(
+            "Cannot delete role: {} user(s) are still assigned to this role",
+            assigned.0
+        )));
+    }
     let res = sqlx::query("DELETE FROM roles WHERE id = ?1 AND is_system = 0")
         .bind(&id)
         .execute(&ctx.db)

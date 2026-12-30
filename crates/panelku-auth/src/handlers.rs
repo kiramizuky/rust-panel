@@ -70,9 +70,9 @@ pub struct CreateUserRequest {
 #[derive(Deserialize)]
 pub struct CreateRoleRequest {
     pub name: String,
-    pub slug: String,
+    pub slug: Option<String>,
     pub description: Option<String>,
-    pub permissions: Option<Vec<String>>,
+    pub permissions: Option<serde_json::Value>,
     pub color: Option<String>,
 }
 
@@ -911,6 +911,72 @@ pub async fn change_my_password(
     Ok(ok(json!({}), "Password changed successfully"))
 }
 
+pub(crate) fn normalize_permissions_value(val: Option<serde_json::Value>) -> Vec<String> {
+    let Some(v) = val else {
+        return Vec::new();
+    };
+    let Some(arr) = v.as_array() else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for item in arr {
+        if let Some(s) = item.as_str() {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+                out.push(trimmed.to_string());
+            }
+        } else if let Some(obj) = item.as_object() {
+            let resource = obj
+                .get("resource")
+                .and_then(|r| r.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if resource.is_empty() {
+                continue;
+            }
+            if let Some(actions) = obj.get("actions").and_then(|a| a.as_array()) {
+                for act in actions {
+                    if let Some(act_s) = act.as_str() {
+                        let a = act_s.trim();
+                        if !a.is_empty() {
+                            let perm = format!("{resource}:{a}");
+                            if seen.insert(perm.clone()) {
+                                out.push(perm);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn slugify_role_name(name: &str, fallback_id: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in name.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if ch == '_' {
+            slug.push('_');
+            prev_dash = false;
+        } else if (ch.is_whitespace() || ch == '-') && !slug.is_empty() && !prev_dash {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() {
+        let short = fallback_id.chars().take(8).collect::<String>();
+        format!("role-{short}")
+    } else {
+        slug
+    }
+}
+
 pub async fn list_roles(State(ctx): State<AuthCtx>, user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("roles", "read")?;
     let rows: Vec<(String, String, String, Option<String>, String, i64, String)> = sqlx::query_as(
@@ -924,7 +990,7 @@ pub async fn list_roles(State(ctx): State<AuthCtx>, user: AuthUser) -> Result<im
         .map(|r| {
             let perms: Vec<String> = serde_json::from_str(&r.4).unwrap_or_default();
             json!({
-                "id": r.0, "name": r.1, "slug": r.2, "description": r.3,
+                "id": r.0, "_id": r.0, "name": r.1, "slug": r.2, "description": r.3,
                 "permissions": perms, "isSystem": r.5 != 0, "color": r.6
             })
         })
@@ -938,9 +1004,27 @@ pub async fn create_role(
     axum::Json(body): axum::Json<CreateRoleRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("roles", "create")?;
-    let raw_perms = body.permissions.unwrap_or_default();
-    validate_role_permissions_ceiling(&user, &raw_perms)?;
+    let name = body.name.trim().to_string();
+    if name.is_empty() {
+        return Err(AppError::BadRequest("Role name is required".into()));
+    }
     let id = Uuid::new_v4().to_string();
+    let slug = match body.slug.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) => slugify_role_name(s, &id),
+        None => slugify_role_name(&name, &id),
+    };
+    let dup: Option<(String,)> = sqlx::query_as(
+        "SELECT id FROM roles WHERE LOWER(name) = LOWER(?1) OR LOWER(slug) = LOWER(?2) LIMIT 1",
+    )
+    .bind(&name)
+    .bind(&slug)
+    .fetch_optional(&ctx.db)
+    .await?;
+    if dup.is_some() {
+        return Err(AppError::BadRequest("Role name or slug already exists".into()));
+    }
+    let raw_perms = normalize_permissions_value(body.permissions);
+    validate_role_permissions_ceiling(&user, &raw_perms)?;
     let now = Utc::now().to_rfc3339();
     let perms = serde_json::to_string(&raw_perms).unwrap_or_else(|_| "[]".into());
     sqlx::query(
@@ -948,8 +1032,8 @@ pub async fn create_role(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
-    .bind(&body.name)
-    .bind(&body.slug)
+    .bind(&name)
+    .bind(&slug)
     .bind(&body.description)
     .bind(perms)
     .bind(body.color.unwrap_or_else(|| "#6c757d".into()))
@@ -957,7 +1041,10 @@ pub async fn create_role(
     .bind(&now)
     .execute(&ctx.db)
     .await?;
-    Ok(ok(json!({ "id": id, "name": body.name }), "Role created"))
+    Ok(ok(
+        json!({ "id": id, "_id": id, "name": name, "slug": slug, "permissions": raw_perms }),
+        "Role created",
+    ))
 }
 
 pub async fn update_role_permissions(
