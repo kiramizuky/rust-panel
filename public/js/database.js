@@ -1547,7 +1547,7 @@ const DB = (() => {
   async function runAutoBackupNow() {
     try {
       LP.toast('Menjalankan auto-backup database...', 'info');
-      const res = await LP.post('/database/autobackup/run');
+      const res = await LP.post('/database/autobackup/run', {});
       if (res?.success) {
         const count = LP.asArray(res.data, 'results').filter(r => r.status === 'success').length || (res.data?.snapshotId ? 1 : 0);
         LP.toast(`Auto-backup complete: ${count} database(s) backed up!`, 'success');

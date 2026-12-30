@@ -186,15 +186,17 @@ const LP = {
     }
 
     const url = `${this.config.apiBase}${cleanEndpoint}`;
-    const headers = { 'Content-Type': 'application/json' };
+    const cleanBodyData = data ? this._cleanApiData(data) : undefined;
+    const headers = {};
+    if (cleanBodyData !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
 
     const token = this.state.accessToken || (typeof localStorage !== 'undefined' ? localStorage.getItem('lp_token') : null);
     if (token) {
       this.state.accessToken = token;
       headers['Authorization'] = `Bearer ${token}`;
     }
-
-    const cleanBodyData = data ? this._cleanApiData(data) : undefined;
 
     let res;
     try {

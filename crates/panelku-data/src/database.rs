@@ -2228,10 +2228,14 @@ pub async fn restore_database_file(
 pub async fn run_autobackup_now(
     user: AuthUser,
     State(ctx): State<DataCtx>,
-    body: Option<Json<Value>>,
+    body: axum::body::Bytes,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("database", "manage")?;
-    let body_val = body.map(|b| b.0).unwrap_or_else(|| json!({}));
+    let body_val: Value = if body.is_empty() {
+        json!({})
+    } else {
+        serde_json::from_slice(&body).unwrap_or_else(|_| json!({}))
+    };
     if let Some(db) = body_val["database"].as_str().filter(|s| !s.is_empty()) {
         return backup_database_to_file(
             user,
