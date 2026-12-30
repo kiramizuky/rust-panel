@@ -6,7 +6,6 @@
     <div class="settings-sidebar">
       <!-- Header Banner / Profile Area -->
       <div class="settings-sidebar-header">
-        <!-- Avatar Ring -->
         <div style="position:relative; display:inline-block;">
           <div class="settings-avatar" style="margin:0 auto 10px;">
             <i class="bi bi-person"></i>
@@ -35,201 +34,85 @@
     </div>
   </div>
 
-  <!-- Right Side: Account Details & Security -->
-  <div class="col-12 col-lg-9">
-    <div class="row g-4 align-items-start">
-      <!-- Account Details Card -->
-      <div class="col-12 col-md-6">
-        <div class="lp-glass-card h-100 mb-0" style="border-radius:16px; padding:25px; display:flex; flex-direction:column;">
-          <div style="border-bottom:1px solid var(--glass-border); padding-bottom:12px; margin-bottom:20px;">
-            <h5 style="font-weight:700; margin:0; color:var(--text-primary);"><i class="bi bi-shield-check me-2 text-primary"></i>Account Details</h5>
+  <!-- Right Side: Clean Tabbed Profile Workspace -->
+  <div class="col-12 col-lg-9 settings-content">
+    <!-- Tab Bar -->
+    <div class="lp-glass-card mb-3" style="padding:8px; background:var(--pk-surface-1); border:1px solid var(--pk-border);">
+      <ul class="nav nav-pills gap-2 flex-nowrap overflow-auto" id="profileTabs" role="tablist" style="scrollbar-width:none;">
+        <li class="nav-item" role="presentation">
+          <button class="btn-lp btn-lp-primary btn-lp-sm active text-nowrap" id="profTabBtn-account" data-bs-toggle="pill" data-bs-target="#profTab-account" type="button" role="tab" aria-controls="profTab-account" aria-selected="true">
+            <i class="bi bi-person-vcard me-1"></i>Account &amp; Password
+          </button>
+        </li>
+        <li class="nav-item" role="presentation">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm text-nowrap" id="profTabBtn-security" data-bs-toggle="pill" data-bs-target="#profTab-security" type="button" role="tab" aria-controls="profTab-security" aria-selected="false">
+            <i class="bi bi-shield-lock me-1"></i>2FA &amp; Passkeys
+          </button>
+        </li>
+        <li class="nav-item" role="presentation">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm text-nowrap" id="profTabBtn-ai" data-bs-toggle="pill" data-bs-target="#profTab-ai" type="button" role="tab" aria-controls="profTab-ai" aria-selected="false">
+            <i class="bi bi-robot me-1"></i>AI Copilot Keys
+          </button>
+        </li>
+        <li class="nav-item" role="presentation">
+          <button class="btn-lp btn-lp-ghost btn-lp-sm text-nowrap" id="profTabBtn-api" data-bs-toggle="pill" data-bs-target="#profTab-api" type="button" role="tab" aria-controls="profTab-api" aria-selected="false">
+            <i class="bi bi-code-slash me-1"></i>API &amp; Push Alerts
+          </button>
+        </li>
+      </ul>
+    </div>
+
+    <div class="tab-content" id="profileTabContent">
+      <!-- ── TAB 1: Account & Password ── -->
+      <div class="tab-pane fade show active" id="profTab-account" role="tabpanel" aria-labelledby="profTabBtn-account">
+        <div class="lp-glass-card mb-3" style="padding:24px; background:var(--pk-surface-1); border:1px solid var(--pk-border);">
+          <div style="border-bottom:1px solid var(--pk-border); padding-bottom:12px; margin-bottom:20px;">
+            <h5 style="font-weight:700; margin:0; font-size:15px; color:var(--text-primary);"><i class="bi bi-shield-check me-2 text-primary"></i>Account Details</h5>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Update your username and contact email address</div>
           </div>
-          <form data-lp-submit="ProfilePage.updateProfile" style="display:flex; flex-direction:column; gap:15px; flex:1; justify-content:center;">
-            <div class="lp-form-group mb-0">
-              <label class="lp-label" style="font-size:11px; font-weight:600; color:var(--text-muted);">Username</label>
-              <div style="position:relative;">
-                <span style="position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--text-muted);"><i class="bi bi-person"></i></span>
-                <input type="text" id="profUsername" class="lp-input" style="padding-left:38px;" required>
+          <form data-lp-submit="ProfilePage.updateProfile" class="row g-3">
+            <div class="col-12 col-md-6">
+              <div class="lp-form-group mb-0">
+                <label class="lp-label" for="profUsername" style="font-size:11.5px; font-weight:600; color:var(--text-muted);">Username</label>
+                <div style="position:relative;">
+                  <span style="position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--text-muted);"><i class="bi bi-person"></i></span>
+                  <input type="text" id="profUsername" class="lp-input w-100" style="padding-left:38px;" required>
+                </div>
               </div>
             </div>
-            <div class="lp-form-group mb-0">
-              <label class="lp-label" style="font-size:11px; font-weight:600; color:var(--text-muted);">Email Address</label>
-              <div style="position:relative;">
-                <span style="position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--text-muted);"><i class="bi bi-envelope"></i></span>
-                <input type="email" id="profEmail" class="lp-input" style="padding-left:38px;" required>
+            <div class="col-12 col-md-6">
+              <div class="lp-form-group mb-0">
+                <label class="lp-label" for="profEmail" style="font-size:11.5px; font-weight:600; color:var(--text-muted);">Email Address</label>
+                <div style="position:relative;">
+                  <span style="position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--text-muted);"><i class="bi bi-envelope"></i></span>
+                  <input type="email" id="profEmail" class="lp-input w-100" style="padding-left:38px;" required>
+                </div>
               </div>
             </div>
-            <div class="lp-form-group mb-0">
-              <label class="lp-label" style="font-size:11px; font-weight:600; color:var(--text-muted);">Assigned System Role</label>
-              <div style="position:relative;">
-                <span style="position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--text-muted);"><i class="bi bi-shield-lock"></i></span>
-                <input type="text" id="profRole" class="lp-input" readonly style="opacity:0.75; padding-left:38px; text-transform:uppercase; cursor:not-allowed;">
+            <div class="col-12 col-md-6">
+              <div class="lp-form-group mb-0">
+                <label class="lp-label" for="profRole" style="font-size:11.5px; font-weight:600; color:var(--text-muted);">Assigned System Role</label>
+                <div style="position:relative;">
+                  <span style="position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--text-muted);"><i class="bi bi-shield-lock"></i></span>
+                  <input type="text" id="profRole" class="lp-input w-100" readonly style="opacity:0.78; padding-left:38px; text-transform:uppercase; cursor:not-allowed;">
+                </div>
               </div>
             </div>
-            <div style="display:flex;justify-content:flex-end;margin-top:5px;">
-              <button type="submit" id="btnSaveProfile" class="btn-lp btn-lp-primary btn-lp-sm"><i class="bi bi-check-lg me-1"></i> Save Account Details</button>
+            <div class="col-12 col-md-6 d-flex align-items-end justify-content-md-end">
+              <button type="submit" id="btnSaveProfile" class="btn-lp btn-lp-primary" style="min-height:38px; padding:0 18px;">
+                <i class="bi bi-check-lg me-1"></i> Save Account Details
+              </button>
             </div>
           </form>
         </div>
-      </div>
 
-      <!-- API Credentials Card -->
-      <div class="col-12 col-md-6">
-        <div class="lp-glass-card h-100 mb-0" style="border-radius:16px; padding:25px; display:flex; flex-direction:column;">
-          <div style="border-bottom:1px solid var(--glass-border); padding-bottom:12px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-            <h5 style="font-weight:700; margin:0; color:var(--text-primary);"><i class="bi bi-code-slash me-2 text-info"></i>API Credentials</h5>
-            <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="ProfilePage.regenerateApiKey" id="btnRegenApiKey" style="font-size:11px; padding:4px 8px;"><i class="bi bi-arrow-clockwise"></i> Generate Key</button>
+        <div class="lp-glass-card" style="padding:24px; background:var(--pk-surface-1); border:1px solid var(--pk-border);">
+          <div style="border-bottom:1px solid var(--pk-border); padding-bottom:12px; margin-bottom:20px;">
+            <h5 style="font-weight:700; margin:0; font-size:15px; color:var(--text-primary);"><i class="bi bi-key me-2 text-warning"></i>Change Password</h5>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Use a strong unique password with at least 12 characters</div>
           </div>
-          <div style="display:flex; flex-direction:column; gap:15px; flex:1; justify-content:center;">
-            <div class="lp-form-group mb-0">
-              <label class="lp-label" style="font-size:11px; font-weight:600; color:var(--text-muted);">X-API-Key Header Value</label>
-              <div style="display:flex; gap:8px;">
-                <input type="password" id="profApiKey" class="lp-input font-mono" readonly style="opacity:0.75; cursor:not-allowed;" value="••••••••••••••••••••••••••••••••">
-                <button class="btn-lp btn-lp-ghost" data-lp-click="ProfilePage.toggleApiKeyVisibility" id="btnToggleApiKey" title="Show/Hide" disabled style="padding: 0 10px;"><i class="bi bi-eye"></i></button>
-                <button class="btn-lp btn-lp-primary" data-lp-click="ProfilePage.copyApiKey" id="btnCopyApiKey" title="Copy" disabled style="padding: 0 10px;"><i class="bi bi-clipboard"></i></button>
-              </div>
-            </div>
-            <small class="text-muted d-block" style="font-size:10.5px; line-height:1.4;">Note: For security, the key is hidden by default. Click "Generate Key" to create a new token.</small>
-          </div>
-        </div>
-      </div>
 
-      <!-- Two-Factor Authentication (2FA) Card -->
-      <div class="col-12 col-md-6">
-        <div class="lp-glass-card h-100 mb-0" style="border-radius:16px; padding:25px; display:flex; flex-direction:column;">
-          <div style="border-bottom:1px solid var(--glass-border); padding-bottom:12px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center;">
-            <h5 style="font-weight:700; margin:0; color:var(--text-primary);"><i class="bi bi-shield-lock-fill me-2 text-success"></i>Two-Factor Auth (2FA)</h5>
-          </div>
-          <div style="display:flex; flex-direction:column; gap:15px; flex:1; justify-content:center;">
-            <div id="2faStatusContainer" class="d-flex align-items-center justify-content-between p-3 rounded" style="background:rgba(0,0,0,0.2); border:1px solid var(--glass-border);">
-              <div>
-                <span class="d-block" style="font-size:12px; font-weight:600; color:var(--text-primary);">Status 2FA</span>
-                <span id="2faBadge" class="lp-badge lp-badge-danger mt-1" style="font-size:10px;">Disabled</span>
-              </div>
-              <button id="btnToggle2FA" class="btn-lp btn-lp-primary" data-lp-click="ProfilePage.toggle2FA" style="font-size:12px; padding:6px 12px;">Enable 2FA</button>
-            </div>
-            
-            <!-- Setup container (hidden by default) -->
-            <div id="2faSetupContainer" style="display:none; background:rgba(0,0,0,0.2); padding:15px; border-radius:10px; border:1px solid var(--glass-border);">
-              <p class="text-muted" style="font-size:11px; margin-bottom:10px;">Scan the QR code or enter the secret key manually in your authenticator app (Google Authenticator, Authy, etc.):</p>
-              <div class="text-center mb-3">
-                <img id="2faQrCode" src="" alt="2FA QR Code" style="background:white; padding:8px; border-radius:8px; display:inline-block; width:120px; height:120px; margin: 0 auto;">
-              </div>
-              <div class="mb-3">
-                <label class="lp-label" style="font-size:11px;">Manual Secret Key</label>
-                <input type="text" id="2faSecretKey" class="lp-input font-mono" readonly style="font-size:12px; text-align:center; background: rgba(0,0,0,0.2); height: 32px; padding: 0;">
-              </div>
-              <div class="mb-3">
-                <label class="lp-label" style="font-size:11px;">Enter Authenticator Code</label>
-                <input type="text" id="2faOtpCode" class="lp-input font-mono" placeholder="123456" style="text-align:center; height:32px;">
-              </div>
-              <button class="btn-lp btn-lp-primary w-100" data-lp-click="ProfilePage.confirmEnable2FA" style="font-size:12px; height:36px; padding:0;">Confirm & Enable</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- OpenClaw AI Copilot Card -->
-      <div class="col-12 col-md-6">
-        <div class="lp-glass-card h-100 mb-0" style="border-radius:16px; padding:25px; display:flex; flex-direction:column;">
-          <div style="border-bottom:1px solid var(--glass-border); padding-bottom:12px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center;">
-            <h5 style="font-weight:700; margin:0; color:var(--text-primary);"><i class="bi bi-robot me-2 text-info"></i>OpenClaw AI Settings</h5>
-          </div>
-          <div style="display:flex; flex-direction:column; gap:15px; flex:1; justify-content:center;">
-            <div class="lp-form-group mb-0">
-              <label class="lp-label" style="font-size:11px; font-weight:600; color:var(--text-muted);">AI Provider</label>
-              <select id="aiProvider" class="lp-input" data-lp-change="ProfilePage.toggleAiFields">
-                <option value="built-in">Built-in (Heuristics / Offline)</option>
-                <option value="openai">OpenAI API</option>
-                <option value="gemini">Google Gemini API</option>
-                <option value="groq">Groq Cloud (LPU Fast Inference)</option>
-                <option value="openrouter">OpenRouter API</option>
-              </select>
-            </div>
-            
-            <div id="aiKeyGroup" class="lp-form-group mb-0" style="display:none;">
-              <label class="lp-label" style="font-size:11px; font-weight:600; color:var(--text-muted);">API Key</label>
-              <input type="password" id="aiApiKey" class="lp-input font-mono" placeholder="sk-...">
-            </div>
-
-            <div id="aiModelGroup" class="lp-form-group mb-0" style="display:none;">
-              <label class="lp-label" style="font-size:11px; font-weight:600; color:var(--text-muted);">AI Model</label>
-              <input type="text" id="aiModel" class="lp-input font-mono" list="aiModelSuggestions" placeholder="gpt-4o-mini">
-              <datalist id="aiModelSuggestions">
-                <option value="llama-3.3-70b-versatile">
-                <option value="llama-3.1-8b-instant">
-                <option value="openai/gpt-oss-120b">
-                <option value="gpt-4o-mini">
-                <option value="gemini-2.0-flash">
-              </datalist>
-            </div>
-
-            <div id="aiLabelGroup" class="lp-form-group mb-0" style="display:none;">
-              <label class="lp-label" style="font-size:11px; font-weight:600; color:var(--text-muted);">Key Label (optional)</label>
-              <input type="text" id="aiKeyLabel" class="lp-input" placeholder="e.g. Groq Primary / Gemini Backup">
-            </div>
-
-            <div class="d-flex gap-2">
-              <button class="btn-lp btn-lp-primary flex-fill" data-lp-click="ProfilePage.saveAiSettings" style="font-size:12px; height:36px; padding:0;">Save as Default</button>
-              <button class="btn-lp btn-lp-ghost flex-fill" data-lp-click="ProfilePage.addFallbackAiKey" style="font-size:12px; height:36px; padding:0; border:1px solid var(--glass-border);">+ Add Fallback Key</button>
-            </div>
-
-            <div style="border-top:1px solid var(--glass-border); padding-top:12px; margin-top:4px;">
-              <div class="d-flex justify-content-between align-items-center mb-2">
-                <span style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Multi-AI Key &amp; Fallback Order</span>
-                <span style="font-size:10px; color:var(--text-muted);">Auto-fallback jika error</span>
-              </div>
-              <div id="aiKeysList" style="display:flex; flex-direction:column; gap:8px; max-height:200px; overflow-y:auto;">
-                <small class="text-muted">Belum ada AI key tambahan.</small>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- WebAuthn / Passkeys (FIDO2) Card -->
-      <div class="col-12 col-md-6">
-        <div class="lp-glass-card h-100 mb-0" style="border-radius:16px; padding:25px; display:flex; flex-direction:column;">
-          <div style="border-bottom:1px solid var(--glass-border); padding-bottom:12px; margin-bottom:15px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-            <h5 style="font-weight:700; margin:0; color:var(--text-primary);"><i class="bi bi-key-fill me-2 text-primary"></i>Passkeys (FIDO2)</h5>
-            <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="ProfilePage.registerPasskey" id="btnAddPasskey" style="font-size:11px; padding:4px 10px;">
-              <i class="bi bi-plus-lg me-1"></i> Add Passkey
-            </button>
-          </div>
-          <div style="flex:1; display:flex; flex-direction:column; justify-content:space-between;">
-            <div id="passkeyList" style="display:flex; flex-direction:column; gap:8px; max-height:160px; overflow-y:auto;">
-              <small class="text-muted">Loading registered passkeys...</small>
-            </div>
-            <small class="text-muted mt-2 d-block" style="font-size:10.5px; line-height:1.4;">Use Touch ID, Windows Hello, Face ID, or YubiKey for passwordless, phishing-resistant logins.</small>
-          </div>
-        </div>
-      </div>
-
-      <!-- WebPush Mobile / Browser Notifications Card -->
-      <div class="col-12 col-md-6">
-        <div class="lp-glass-card h-100 mb-0" style="border-radius:16px; padding:25px; display:flex; flex-direction:column;">
-          <div style="border-bottom:1px solid var(--glass-border); padding-bottom:12px; margin-bottom:15px; display:flex; justify-content:space-between; align-items:center;">
-            <h5 style="font-weight:700; margin:0; color:var(--text-primary);"><i class="bi bi-bell-fill me-2 text-warning"></i>WebPush Notifications</h5>
-            <span id="pushBadge" class="lp-badge lp-badge-secondary" style="font-size:10px;">Checking...</span>
-          </div>
-          <div style="display:flex; flex-direction:column; gap:12px; flex:1; justify-content:center;">
-            <p class="text-muted mb-0" style="font-size:11.5px; line-height:1.5;">Receive instant alerts for server failures, security threats, and auto-repair notifications directly on this device.</p>
-            <div style="display:flex; gap:8px;">
-              <button id="btnTogglePush" class="btn-lp btn-lp-primary flex-1" data-lp-click="ProfilePage.togglePushSubscription" style="font-size:12px; padding:6px 12px;">Enable Push Alerts</button>
-              <button id="btnTestPush" class="btn-lp btn-lp-ghost" data-lp-click="ProfilePage.sendTestPush" style="font-size:12px; padding:6px 12px; display:none;"><i class="bi bi-send me-1"></i> Test</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Change Password Card -->
-      <div class="col-12">
-        <div class="lp-glass-card" style="border-radius:16px; padding:25px;">
-          <div style="border-bottom:1px solid var(--glass-border); padding-bottom:12px; margin-bottom:20px;">
-            <h5 style="font-weight:700; margin:0; color:var(--text-primary);"><i class="bi bi-key me-2 text-warning"></i>Security Settings</h5>
-          </div>
-          <!-- [LOW-2 FIX] Must-change-password banner (hidden by default) -->
-          <div id="mustChangePwBanner" class="alert alert-warning" style="display:none; background:rgba(255, 193, 7, 0.15); color:#fbbf24; border:1px solid rgba(255, 193, 7, 0.3); font-size:13px; padding:10px; border-radius:10px;">
+          <div id="mustChangePwBanner" class="alert alert-warning mb-3" style="display:none; background:rgba(245, 158, 11, 0.14); color:#f59e0b; border:1px solid rgba(245, 158, 11, 0.3); font-size:13px; padding:10px 14px; border-radius:10px;">
             <i class="bi bi-exclamation-triangle-fill me-2"></i>
             <strong>Default Password Detected!</strong> You must change your password before continuing.
           </div>
@@ -237,31 +120,207 @@
           <form data-lp-submit="ProfilePage.changePassword" class="row g-3">
             <div class="col-12">
               <div class="lp-form-group mb-0">
-                <label class="lp-label" style="font-size:11px; font-weight:600;">Current Password</label>
-                <input type="password" id="currentPassword" class="lp-input" placeholder="Type current password" required>
+                <label class="lp-label" for="currentPassword" style="font-size:11.5px; font-weight:600; color:var(--text-muted);">Current Password</label>
+                <input type="password" id="currentPassword" class="lp-input w-100" placeholder="Enter your current password" required>
               </div>
             </div>
             <div class="col-12 col-md-6">
               <div class="lp-form-group mb-0">
-                <label class="lp-label" style="font-size:11px; font-weight:600;">New Password</label>
-                <input type="password" id="newPassword" class="lp-input" placeholder="Min. 12 characters with uppercase, lowercase, number &amp; special" data-lp-input="ProfilePage.checkPasswordStrength">
-                <!-- [LOW-1 FIX] Password strength indicator -->
-                <div id="pwStrengthBar" class="progress mt-1" style="height:4px; background:rgba(255,255,255,0.1); border-radius:2px;">
-                  <div id="pwStrengthFill" class="progress-bar" role="progressbar" style="width:0%; transition: width 0.3s ease;"></div>
+                <label class="lp-label" for="newPassword" style="font-size:11.5px; font-weight:600; color:var(--text-muted);">New Password</label>
+                <input type="password" id="newPassword" class="lp-input w-100" placeholder="Min. 12 chars (A-z, 0-9, symbol)" data-lp-input="ProfilePage.checkPasswordStrength">
+                <div id="pwStrengthBar" class="progress mt-2" style="height:5px; background:var(--pk-surface-2); border-radius:4px;">
+                  <div id="pwStrengthFill" class="progress-bar" role="progressbar" style="width:0%; transition:width 0.3s ease;"></div>
                 </div>
-                <small id="pwStrengthText" class="text-muted mt-1" style="font-size:10px;">Minimum 12 characters: uppercase, lowercase, number &amp; special character</small>
+                <small id="pwStrengthText" class="text-muted d-block mt-1" style="font-size:10.5px;">Minimum 12 characters: uppercase, lowercase, number &amp; special character</small>
               </div>
             </div>
             <div class="col-12 col-md-6">
               <div class="lp-form-group mb-0">
-                <label class="lp-label" style="font-size:11px; font-weight:600;">Confirm New Password</label>
-                <input type="password" id="confirmPassword" class="lp-input" placeholder="Verify password">
+                <label class="lp-label" for="confirmPassword" style="font-size:11.5px; font-weight:600; color:var(--text-muted);">Confirm New Password</label>
+                <input type="password" id="confirmPassword" class="lp-input w-100" placeholder="Re-enter new password">
               </div>
             </div>
-            <div class="col-12 mt-4">
-              <button type="submit" class="btn-lp btn-lp-primary w-100" style="padding:10px; font-weight:600; font-size:13px;"><i class="bi bi-check2-circle me-1"></i> Update Security Credentials</button>
+            <div class="col-12 d-flex justify-content-end pt-1">
+              <button type="submit" class="btn-lp btn-lp-primary" style="min-height:38px; padding:0 20px; font-weight:600;">
+                <i class="bi bi-check2-circle me-1"></i> Update Security Credentials
+              </button>
             </div>
           </form>
+        </div>
+      </div>
+
+      <!-- ── TAB 2: 2FA & Passkeys ── -->
+      <div class="tab-pane fade" id="profTab-security" role="tabpanel" aria-labelledby="profTabBtn-security">
+        <div class="row g-3 align-items-stretch">
+          <div class="col-12 col-lg-6">
+            <div class="lp-glass-card h-100" style="padding:24px; background:var(--pk-surface-1); border:1px solid var(--pk-border); display:flex; flex-direction:column;">
+              <div style="border-bottom:1px solid var(--pk-border); padding-bottom:12px; margin-bottom:18px;">
+                <h5 style="font-weight:700; margin:0; font-size:15px; color:var(--text-primary);"><i class="bi bi-shield-lock-fill me-2 text-success"></i>Two-Factor Auth (2FA)</h5>
+                <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Protect your login with TOTP authenticator codes</div>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:14px; flex:1;">
+                <div id="2faStatusContainer" class="d-flex align-items-center justify-content-between p-3 rounded" style="background:var(--pk-surface-2); border:1px solid var(--pk-border);">
+                  <div>
+                    <span class="d-block" style="font-size:12.5px; font-weight:600; color:var(--text-primary);">Status 2FA</span>
+                    <span id="2faBadge" class="lp-badge lp-badge-danger mt-1" style="font-size:10px;">Disabled</span>
+                  </div>
+                  <button id="btnToggle2FA" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="ProfilePage.toggle2FA">Enable 2FA</button>
+                </div>
+
+                <div id="2faSetupContainer" style="display:none; background:var(--pk-surface-2); padding:16px; border-radius:10px; border:1px solid var(--pk-border);">
+                  <p class="text-muted mb-3" style="font-size:11.5px;">Scan the QR code or enter the secret key manually in your authenticator app (Google Authenticator, Authy, 1Password):</p>
+                  <div class="text-center mb-3">
+                    <img id="2faQrCode" src="" alt="2FA QR Code" style="background:#ffffff; padding:8px; border-radius:8px; display:inline-block; width:136px; height:136px;">
+                  </div>
+                  <div class="mb-3">
+                    <label class="lp-label" for="2faSecretKey" style="font-size:11px;">Manual Secret Key</label>
+                    <input type="text" id="2faSecretKey" class="lp-input font-mono w-100" readonly style="font-size:12px; text-align:center; background:var(--pk-surface-1); height:34px;">
+                  </div>
+                  <div class="mb-3">
+                    <label class="lp-label" for="2faOtpCode" style="font-size:11px;">Authenticator Code (6 digits)</label>
+                    <input type="text" id="2faOtpCode" class="lp-input font-mono w-100" placeholder="123456" style="text-align:center; height:36px;">
+                  </div>
+                  <button class="btn-lp btn-lp-primary w-100" data-lp-click="ProfilePage.confirmEnable2FA" style="min-height:36px;">Confirm &amp; Enable</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="col-12 col-lg-6">
+            <div class="lp-glass-card h-100" style="padding:24px; background:var(--pk-surface-1); border:1px solid var(--pk-border); display:flex; flex-direction:column;">
+              <div style="border-bottom:1px solid var(--pk-border); padding-bottom:12px; margin-bottom:18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <div>
+                  <h5 style="font-weight:700; margin:0; font-size:15px; color:var(--text-primary);"><i class="bi bi-key-fill me-2 text-primary"></i>Passkeys (FIDO2)</h5>
+                  <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Hardware keys &amp; biometric login</div>
+                </div>
+                <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="ProfilePage.registerPasskey" id="btnAddPasskey">
+                  <i class="bi bi-plus-lg me-1"></i> Add Passkey
+                </button>
+              </div>
+              <div style="flex:1; display:flex; flex-direction:column; justify-content:space-between; gap:12px;">
+                <div id="passkeyList" style="display:flex; flex-direction:column; gap:8px; max-height:240px; overflow-y:auto;">
+                  <small class="text-muted">Loading registered passkeys...</small>
+                </div>
+                <small class="text-muted d-block" style="font-size:11px; line-height:1.45;">
+                  Use Touch ID, Windows Hello, Face ID, or YubiKey for passwordless, phishing-resistant logins.
+                </small>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── TAB 3: AI Copilot Keys ── -->
+      <div class="tab-pane fade" id="profTab-ai" role="tabpanel" aria-labelledby="profTabBtn-ai">
+        <div class="lp-glass-card" style="padding:24px; background:var(--pk-surface-1); border:1px solid var(--pk-border);">
+          <div style="border-bottom:1px solid var(--pk-border); padding-bottom:12px; margin-bottom:20px;">
+            <h5 style="font-weight:700; margin:0; font-size:15px; color:var(--text-primary);"><i class="bi bi-robot me-2 text-info"></i>OpenClaw AI Settings &amp; Fallback Chain</h5>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Configure primary AI provider and automatic fallback keys for incident triage &amp; auto-repair</div>
+          </div>
+          <div class="row g-4">
+            <div class="col-12 col-lg-6">
+              <div style="display:flex; flex-direction:column; gap:14px;">
+                <div class="lp-form-group mb-0">
+                  <label class="lp-label" for="aiProvider" style="font-size:11.5px; font-weight:600; color:var(--text-muted);">AI Provider</label>
+                  <select id="aiProvider" class="lp-input w-100" data-lp-change="ProfilePage.toggleAiFields">
+                    <option value="built-in">Built-in (Heuristics / Offline)</option>
+                    <option value="openai">OpenAI API</option>
+                    <option value="gemini">Google Gemini API</option>
+                    <option value="groq">Groq Cloud (LPU Fast Inference)</option>
+                    <option value="openrouter">OpenRouter API</option>
+                  </select>
+                </div>
+
+                <div id="aiKeyGroup" class="lp-form-group mb-0" style="display:none;">
+                  <label class="lp-label" for="aiApiKey" style="font-size:11.5px; font-weight:600; color:var(--text-muted);">API Key</label>
+                  <input type="password" id="aiApiKey" class="lp-input font-mono w-100" placeholder="sk-...">
+                </div>
+
+                <div id="aiModelGroup" class="lp-form-group mb-0" style="display:none;">
+                  <label class="lp-label" for="aiModel" style="font-size:11.5px; font-weight:600; color:var(--text-muted);">AI Model</label>
+                  <input type="text" id="aiModel" class="lp-input font-mono w-100" list="aiModelSuggestions" placeholder="gpt-4o-mini">
+                  <datalist id="aiModelSuggestions">
+                    <option value="llama-3.3-70b-versatile">
+                    <option value="llama-3.1-8b-instant">
+                    <option value="openai/gpt-oss-120b">
+                    <option value="gpt-4o-mini">
+                    <option value="gemini-2.0-flash">
+                  </datalist>
+                </div>
+
+                <div id="aiLabelGroup" class="lp-form-group mb-0" style="display:none;">
+                  <label class="lp-label" for="aiKeyLabel" style="font-size:11.5px; font-weight:600; color:var(--text-muted);">Key Label (optional)</label>
+                  <input type="text" id="aiKeyLabel" class="lp-input w-100" placeholder="e.g. Groq Primary / Gemini Backup">
+                </div>
+
+                <div class="d-flex gap-2 flex-wrap pt-1">
+                  <button class="btn-lp btn-lp-primary flex-fill" data-lp-click="ProfilePage.saveAiSettings" style="min-height:38px;">Save as Default</button>
+                  <button class="btn-lp btn-lp-ghost flex-fill" data-lp-click="ProfilePage.addFallbackAiKey" style="min-height:38px; border:1px solid var(--pk-border);">+ Add Fallback Key</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="col-12 col-lg-6">
+              <div class="p-3 rounded h-100" style="background:var(--pk-surface-2); border:1px solid var(--pk-border);">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <span style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.05em;">Multi-AI Key &amp; Fallback Order</span>
+                  <span style="font-size:10.5px; color:var(--text-muted);">Auto-fallback on error</span>
+                </div>
+                <div id="aiKeysList" style="display:flex; flex-direction:column; gap:8px; max-height:300px; overflow-y:auto;">
+                  <small class="text-muted">Belum ada AI key tambahan.</small>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── TAB 4: API & Push Alerts ── -->
+      <div class="tab-pane fade" id="profTab-api" role="tabpanel" aria-labelledby="profTabBtn-api">
+        <div class="row g-3 align-items-stretch">
+          <div class="col-12 col-lg-6">
+            <div class="lp-glass-card h-100" style="padding:24px; background:var(--pk-surface-1); border:1px solid var(--pk-border); display:flex; flex-direction:column;">
+              <div style="border-bottom:1px solid var(--pk-border); padding-bottom:12px; margin-bottom:18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <div>
+                  <h5 style="font-weight:700; margin:0; font-size:15px; color:var(--text-primary);"><i class="bi bi-code-slash me-2 text-info"></i>API Credentials</h5>
+                  <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Authenticate CLI &amp; cluster automation</div>
+                </div>
+                <button class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="ProfilePage.regenerateApiKey" id="btnRegenApiKey">
+                  <i class="bi bi-arrow-clockwise me-1"></i> Generate Key
+                </button>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:12px; flex:1; justify-content:center;">
+                <div class="lp-form-group mb-0">
+                  <label class="lp-label" for="profApiKey" style="font-size:11.5px; font-weight:600; color:var(--text-muted);">X-API-Key Header Value</label>
+                  <div class="d-flex gap-2">
+                    <input type="password" id="profApiKey" class="lp-input font-mono flex-fill" readonly style="opacity:0.78; cursor:not-allowed;" value="••••••••••••••••••••••••••••••••">
+                    <button class="btn-lp btn-lp-ghost" data-lp-click="ProfilePage.toggleApiKeyVisibility" id="btnToggleApiKey" title="Show/Hide" disabled style="padding:0 12px;"><i class="bi bi-eye"></i></button>
+                    <button class="btn-lp btn-lp-primary" data-lp-click="ProfilePage.copyApiKey" id="btnCopyApiKey" title="Copy" disabled style="padding:0 12px;"><i class="bi bi-clipboard"></i></button>
+                  </div>
+                </div>
+                <small class="text-muted d-block" style="font-size:11px; line-height:1.45;">For security, the key is hidden by default. Click <strong>Generate Key</strong> to issue a new token.</small>
+              </div>
+            </div>
+          </div>
+
+          <div class="col-12 col-lg-6">
+            <div class="lp-glass-card h-100" style="padding:24px; background:var(--pk-surface-1); border:1px solid var(--pk-border); display:flex; flex-direction:column;">
+              <div style="border-bottom:1px solid var(--pk-border); padding-bottom:12px; margin-bottom:18px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <div>
+                  <h5 style="font-weight:700; margin:0; font-size:15px; color:var(--text-primary);"><i class="bi bi-bell-fill me-2 text-warning"></i>WebPush Notifications</h5>
+                  <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Real-time browser &amp; mobile push alerts</div>
+                </div>
+                <span id="pushBadge" class="lp-badge lp-badge-secondary" style="font-size:10px;">Checking...</span>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:14px; flex:1; justify-content:center;">
+                <p class="text-muted mb-0" style="font-size:12px; line-height:1.5;">Receive instant alerts for server failures, security threats, and auto-repair notifications directly on this device.</p>
+                <div class="d-flex gap-2">
+                  <button id="btnTogglePush" class="btn-lp btn-lp-primary flex-fill" data-lp-click="ProfilePage.togglePushSubscription" style="min-height:36px;">Enable Push Alerts</button>
+                  <button id="btnTestPush" class="btn-lp btn-lp-ghost" data-lp-click="ProfilePage.sendTestPush" style="min-height:36px; display:none;"><i class="bi bi-send me-1"></i> Test</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -269,25 +328,37 @@
 </div>
 
 <script>
-  // [LOW-2 FIX] If redirected from login with forceChange=1, scroll to password section
-  // [PASSWORD EXPIRY] Show reason-specific message: 'default' or 'expired'
   document.addEventListener('DOMContentLoaded', function() {
+    // Keep tab pill button styles in sync with Bootstrap active tab
+    document.querySelectorAll('#profileTabs button[data-bs-toggle="pill"]').forEach(function(btn) {
+      btn.addEventListener('shown.bs.tab', function() {
+        document.querySelectorAll('#profileTabs button[data-bs-toggle="pill"]').forEach(function(b) {
+          const isActive = b.classList.contains('active');
+          b.classList.toggle('btn-lp-primary', isActive);
+          b.classList.toggle('btn-lp-ghost', !isActive);
+        });
+      });
+    });
+
+    // If redirected from login with forceChange=1, ensure Account tab is shown & scroll to banner
     const params = new URLSearchParams(window.location.search);
     if (params.get('forceChange') === '1') {
+      const accountTab = document.getElementById('profTabBtn-account');
+      if (accountTab && typeof bootstrap !== 'undefined' && bootstrap.Tab) {
+        new bootstrap.Tab(accountTab).show();
+      }
       const banner = document.getElementById('mustChangePwBanner');
       const reason = params.get('reason') || 'default';
       if (banner) {
         if (reason === 'expired') {
           banner.innerHTML = '<i class="bi bi-clock-history me-2"></i><strong>Password Expired!</strong> Your password is more than 90 days old. Please set a new password to continue.';
-          banner.style.cssText = 'display:block; background:rgba(255, 193, 7, 0.15); color:#fbbf24; border:1px solid rgba(255, 193, 7, 0.3); font-size:13px; padding:10px; border-radius:10px;';
         } else {
           banner.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-2"></i><strong>Default Password Detected!</strong> You must change your password before continuing.';
-          banner.style.cssText = 'display:block; background:rgba(255, 193, 7, 0.15); color:#fbbf24; border:1px solid rgba(255, 193, 7, 0.3); font-size:13px; padding:10px; border-radius:10px;';
         }
         banner.style.display = 'block';
         setTimeout(function() {
           banner.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }, 500);
+        }, 400);
       }
     }
   });
