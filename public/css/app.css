@@ -3013,6 +3013,66 @@ pre.font-mono {
   border-radius: var(--pk-radius-lg);
 }
 
+/* ==========================================================================
+   WAF Live Cyber-Defense World Threat Map
+   ========================================================================== */
+.waf-map-stage {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--pk-border);
+  background: radial-gradient(circle at 50% 45%, rgba(14, 165, 233, 0.14), var(--pk-surface-2) 72%);
+  min-height: 290px;
+}
+
+:root.light-mode .waf-map-stage {
+  background: radial-gradient(circle at 50% 45%, rgba(14, 165, 233, 0.12), #e2e8f0 78%);
+}
+
+.waf-arc {
+  fill: none;
+  stroke-dasharray: 6 6;
+  animation: pkArcFlow 2.2s linear infinite;
+}
+
+@keyframes pkArcFlow {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+
+.waf-radar-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pkRadarPulse 2.4s ease-out infinite;
+}
+
+@keyframes pkRadarPulse {
+  0% { transform: scale(0.5); opacity: 0.9; }
+  100% { transform: scale(2.8); opacity: 0; }
+}
+
+.waf-map-paused .waf-arc,
+.waf-map-paused .waf-radar-ring {
+  animation-play-state: paused !important;
+}
+
+.waf-map-tooltip {
+  position: absolute;
+  display: none;
+  pointer-events: none;
+  z-index: 20;
+  min-width: 190px;
+  max-width: 260px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--pk-surface-1);
+  border: 1px solid var(--pk-border-strong);
+  box-shadow: var(--pk-shadow-lg);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
 
 
 

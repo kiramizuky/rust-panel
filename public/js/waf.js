@@ -261,13 +261,13 @@ const WAFPage = {
         barsEl.innerHTML = LP.asArray(data.countries).slice(0, 8).map(c => `
           <div>
             <div style="display:flex; justify-content:space-between; font-size:11.5px; margin-bottom:4px;">
-              <span style="font-weight:600; color:#fff;">
+              <span style="font-weight:600; color:var(--text-primary);">
                 <span class="badge bg-secondary me-1" style="font-size:9px;">${LP.escHtml(c.countryCode)}</span>
                 ${LP.escHtml(c.countryName)}
               </span>
               <span class="text-muted font-mono">${c.count} threats (${c.percentage}%)</span>
             </div>
-            <div class="progress" style="height:6px; background:rgba(255,255,255,0.06); border-radius:3px;">
+            <div class="progress" style="height:6px; background:var(--pk-surface-2); border-radius:3px;">
               <div class="progress-bar bg-danger" style="width: ${c.percentage}%; border-radius:3px;"></div>
             </div>
           </div>
@@ -279,7 +279,261 @@ const WAFPage = {
     this._allThreats = LP.asArray(data.threats);
     this._filteredThreats = [...this._allThreats];
     this._threatsPage = 1;
+    this.renderWorldThreatMap(data);
     this.renderThreatFeed();
+  },
+
+  toggleMapAnimation() {
+    const wrap = document.getElementById('wafWorldMapWrap');
+    const btn = document.getElementById('btnWafMapPause');
+    if (!wrap) return;
+    const paused = wrap.classList.toggle('waf-map-paused');
+    if (btn) {
+      btn.innerHTML = paused
+        ? '<i class="bi bi-play-fill me-1"></i>Resume'
+        : '<i class="bi bi-pause-fill me-1"></i>Pause';
+    }
+  },
+
+  _projectGeo(lat, lng) {
+    const x = ((Number(lng) + 180) * (1000 / 360));
+    const y = ((90 - Number(lat)) * (500 / 180));
+    return {
+      x: Math.max(8, Math.min(992, x)),
+      y: Math.max(8, Math.min(492, y)),
+    };
+  },
+
+  _threatArcColor(category) {
+    const c = String(category || '').toLowerCase();
+    if (c.includes('xdr') || c.includes('exploit') || c.includes('edr')) return '#ef4444';
+    if (c.includes('honeypot') || c.includes('scan') || c.includes('trap')) return '#f59e0b';
+    return '#38bdf8';
+  },
+
+  renderWorldThreatMap(data) {
+    const serverGeo = data.serverGeo || {
+      countryCode: 'ID',
+      countryName: 'Indonesia',
+      city: 'Server Host',
+      lat: -6.2088,
+      lng: 106.8456,
+    };
+
+    // Left panel: Server Geo & Attack Vectors
+    const lblEl = document.getElementById('tmServerGeoLabel');
+    const coordEl = document.getElementById('tmServerGeoCoords');
+    if (lblEl) {
+      lblEl.textContent = `${serverGeo.city || 'Server Host'}, ${serverGeo.countryName || serverGeo.countryCode}`;
+    }
+    if (coordEl) {
+      coordEl.textContent = `${Number(serverGeo.lat).toFixed(2)}, ${Number(serverGeo.lng).toFixed(2)}${serverGeo.isp ? ' · ' + serverGeo.isp : ''}`;
+    }
+
+    const vecEl = document.getElementById('tmVectorBars');
+    if (vecEl) {
+      const vecs = LP.asArray(data.vectorCounts);
+      if (!vecs.length) {
+        vecEl.innerHTML = '<div class="text-muted" style="font-size:11.5px;">No attack vectors recorded.</div>';
+      } else {
+        vecEl.innerHTML = vecs.slice(0, 5).map(v => {
+          const col = this._threatArcColor(v.category);
+          return `<div>
+            <div class="d-flex justify-content-between" style="font-size:11px; margin-bottom:3px;">
+              <span style="color:var(--text-primary); font-weight:600;">${LP.escHtml(v.category)}</span>
+              <span class="text-muted font-mono">${v.count} (${v.percentage}%)</span>
+            </div>
+            <div class="progress" style="height:5px; background:var(--pk-surface-2); border-radius:3px;">
+              <div class="progress-bar" style="width:${v.percentage}%; background:${col}; border-radius:3px;"></div>
+            </div>
+          </div>`;
+        }).join('');
+      }
+    }
+
+    // Right panel: Live Incoming Stream (Latest 8)
+    const streamEl = document.getElementById('tmLiveStream');
+    if (streamEl) {
+      const latest = LP.asArray(data.threats).slice(0, 8);
+      if (!latest.length) {
+        streamEl.innerHTML = '<div class="text-muted" style="font-size:11.5px;">No recent attacks detected.</div>';
+      } else {
+        streamEl.innerHTML = latest.map(t => {
+          const col = this._threatArcColor(t.category);
+          const loc = [t.city, t.countryCode].filter(Boolean).join(', ') || 'Unknown';
+          const h = LP.registerInlineHandler('click', () => {
+            const s = document.getElementById('tmSearchInput');
+            if (s) s.value = t.ip || '';
+            WAFPage.filterThreats(t.ip || '');
+          });
+          return `<div role="button" tabindex="0" class="p-2 rounded" data-lp-on-click="${h}" style="background:var(--pk-surface-2); border:1px solid var(--pk-border); cursor:pointer;">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <span class="font-mono fw-semibold" style="font-size:11.5px; color:var(--text-primary);">
+                <i class="bi bi-circle-fill me-1" style="color:${col}; font-size:7px;"></i>${LP.escHtml(t.ip)}
+              </span>
+              <span class="badge bg-secondary" style="font-size:9px;">${LP.escHtml(t.countryCode || 'XX')}</span>
+            </div>
+            <div class="d-flex justify-content-between text-muted" style="font-size:10.5px;">
+              <span class="text-truncate" style="max-width:140px;">${LP.escHtml(loc)}</span>
+              <span>${LP.escHtml(this._formatThreatTime(t.timestamp))}</span>
+            </div>
+          </div>`;
+        }).join('');
+      }
+    }
+
+    // Center Stage: SVG World Attack Trajectory Map
+    const svg = document.getElementById('wafWorldMapSvg');
+    const tooltip = document.getElementById('wafMapTooltip');
+    const badge = document.getElementById('tmActiveArcsBadge');
+    if (!svg) return;
+
+    const landFill = 'rgba(100,116,139,0.28)';
+    const landStroke = 'rgba(148,163,184,0.35)';
+    const gridStroke = 'rgba(148,163,184,0.12)';
+
+    // Simplified clean world continent silhouettes (equirectangular 1000x500)
+    const continents = [
+      // North America
+      'M 80 75 L 180 55 L 270 65 L 305 105 L 265 145 L 250 185 L 215 205 L 195 235 L 165 225 L 145 180 L 110 155 L 70 120 Z',
+      // Greenland
+      'M 325 32 L 405 28 L 418 72 L 368 95 L 330 78 Z',
+      // South America
+      'M 235 250 L 295 255 L 345 295 L 335 350 L 295 410 L 272 455 L 252 440 L 240 365 L 218 305 Z',
+      // Europe
+      'M 455 75 L 535 68 L 575 95 L 560 140 L 505 152 L 462 145 L 448 115 Z',
+      // UK
+      'M 438 98 L 452 94 L 455 112 L 440 116 Z',
+      // Africa
+      'M 460 170 L 545 168 L 598 205 L 615 268 L 585 335 L 550 388 L 515 395 L 488 335 L 452 275 L 440 220 Z',
+      // Eurasia / Asia
+      'M 565 65 L 710 55 L 860 72 L 905 110 L 860 165 L 820 205 L 765 230 L 725 220 L 685 245 L 645 210 L 595 190 L 562 145 Z',
+      // Japan
+      'M 862 135 L 878 128 L 882 155 L 866 168 Z',
+      // SE Asia / Indonesia archipelago
+      'M 755 248 L 792 252 L 818 268 L 802 278 L 765 268 Z M 822 256 L 858 262 L 862 275 L 825 272 Z',
+      // Australia
+      'M 800 315 L 892 312 L 922 360 L 892 408 L 828 405 L 792 365 Z',
+      // New Zealand
+      'M 936 410 L 950 404 L 948 432 L 932 436 Z',
+    ];
+
+    let out = '';
+    // Gridlines
+    for (let gx = 100; gx < 1000; gx += 100) {
+      out += `<line x1="${gx}" y1="0" x2="${gx}" y2="500" stroke="${gridStroke}" stroke-width="1" />`;
+    }
+    for (let gy = 100; gy < 500; gy += 100) {
+      out += `<line x1="0" y1="${gy}" x2="1000" y2="${gy}" stroke="${gridStroke}" stroke-width="1" />`;
+    }
+    // Continents
+    continents.forEach(d => {
+      out += `<path d="${d}" fill="${landFill}" stroke="${landStroke}" stroke-width="1" />`;
+    });
+
+    const srv = this._projectGeo(serverGeo.lat, serverGeo.lng);
+
+    // Group external geolocated threats into attack origins
+    const originsMap = new Map();
+    LP.asArray(data.threats).forEach(t => {
+      const lat = Number(t.lat);
+      const lng = Number(t.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || (Math.abs(lat) < 0.01 && Math.abs(lng) < 0.01)) return;
+      if (t.countryCode === 'LAN' || t.countryCode === 'HOST') return;
+      const key = `${t.countryCode}|${t.city || ''}|${lat.toFixed(1)}|${lng.toFixed(1)}`;
+      if (!originsMap.has(key)) {
+        originsMap.set(key, {
+          key,
+          ip: t.ip,
+          countryCode: t.countryCode,
+          countryName: t.countryName,
+          city: t.city || '',
+          isp: t.isp || '',
+          category: t.category,
+          lat,
+          lng,
+          count: 0,
+        });
+      }
+      originsMap.get(key).count += 1;
+    });
+
+    const origins = Array.from(originsMap.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 35);
+
+    if (badge) badge.textContent = `${origins.length} Arc${origins.length === 1 ? '' : 's'}`;
+
+    // Attack trajectory arcs + animated packets
+    origins.forEach((o, idx) => {
+      const p = this._projectGeo(o.lat, o.lng);
+      const color = this._threatArcColor(o.category);
+      const dist = Math.hypot(srv.x - p.x, srv.y - p.y);
+      const lift = Math.min(130, Math.max(32, dist * 0.28));
+      const mx = (p.x + srv.x) / 2;
+      const my = Math.max(16, (p.y + srv.y) / 2 - lift);
+      const pathId = `wafArcPath_${idx}`;
+      const pathD = `M ${p.x.toFixed(1)} ${p.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${srv.x.toFixed(1)} ${srv.y.toFixed(1)}`;
+      const sw = Math.min(2.6, 1.1 + o.count * 0.12);
+      out += `<path id="${pathId}" class="waf-arc" d="${pathD}" stroke="${color}" stroke-width="${sw.toFixed(2)}" opacity="0.82" />`;
+      if (idx < 16) {
+        const dur = (2.2 + (idx % 5) * 0.35).toFixed(2);
+        out += `<circle r="3" fill="${color}" opacity="0.95"><animateMotion dur="${dur}s" repeatCount="indefinite" path="${pathD}" /></circle>`;
+      }
+    });
+
+    // Origin marker dots
+    origins.forEach((o, idx) => {
+      const p = this._projectGeo(o.lat, o.lng);
+      const color = this._threatArcColor(o.category);
+      const r = Math.min(8, 3.8 + Math.log2(o.count + 1));
+      out += `<g class="waf-origin-pin" data-origin-idx="${idx}" style="cursor:pointer;">
+        <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${(r + 4).toFixed(1)}" fill="${color}" opacity="0.18" />
+        <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r.toFixed(1)}" fill="${color}" stroke="#ffffff" stroke-width="1" />
+      </g>`;
+    });
+
+    // Target server pulsing pin
+    out += `
+      <g>
+        <circle class="waf-radar-ring" cx="${srv.x.toFixed(1)}" cy="${srv.y.toFixed(1)}" r="10" fill="none" stroke="#10b981" stroke-width="2" />
+        <circle cx="${srv.x.toFixed(1)}" cy="${srv.y.toFixed(1)}" r="6.5" fill="#10b981" stroke="#ffffff" stroke-width="2" />
+        <text x="${(srv.x + 12).toFixed(1)}" y="${(srv.y + 4).toFixed(1)}" fill="#10b981" font-size="11" font-weight="700" font-family="JetBrains Mono, monospace">SERVER</text>
+      </g>
+    `;
+
+    svg.innerHTML = out;
+
+    // Bind tooltip & click-to-filter
+    if (tooltip) {
+      svg.querySelectorAll('.waf-origin-pin').forEach(pin => {
+        const idx = parseInt(pin.getAttribute('data-origin-idx'), 10);
+        const o = origins[idx];
+        if (!o) return;
+        pin.addEventListener('mouseenter', (ev) => {
+          const wrapRect = document.getElementById('wafWorldMapWrap').getBoundingClientRect();
+          tooltip.innerHTML = `
+            <div class="fw-bold mb-1">${LP.escHtml(o.countryName || o.countryCode)} <span class="badge bg-secondary ms-1" style="font-size:9px;">${LP.escHtml(o.countryCode)}</span></div>
+            ${o.city ? `<div class="text-muted">${LP.escHtml(o.city)}${o.isp ? ' · ' + LP.escHtml(o.isp) : ''}</div>` : ''}
+            <div class="font-mono mt-1">IP: <strong>${LP.escHtml(o.ip)}</strong></div>
+            <div class="mt-1"><span class="badge bg-danger">${o.count} threat${o.count === 1 ? '' : 's'}</span> <span class="text-muted">${LP.escHtml(o.category)}</span></div>
+          `;
+          tooltip.style.display = 'block';
+          const left = Math.min(wrapRect.width - 210, Math.max(8, ev.clientX - wrapRect.left + 12));
+          const top = Math.min(wrapRect.height - 105, Math.max(8, ev.clientY - wrapRect.top + 12));
+          tooltip.style.left = `${left}px`;
+          tooltip.style.top = `${top}px`;
+        });
+        pin.addEventListener('mouseleave', () => {
+          tooltip.style.display = 'none';
+        });
+        pin.addEventListener('click', () => {
+          const s = document.getElementById('tmSearchInput');
+          if (s) s.value = o.ip || '';
+          this.filterThreats(o.ip || '');
+        });
+      });
+    }
   },
 
   _formatThreatTime(ts) {

@@ -542,24 +542,34 @@ pub async fn threat_map(
         ));
     }
 
-    let query_ips: Vec<String> = unique_ips.iter().cloned().collect();
+    let query_ips: Vec<String> = unique_ips
+        .iter()
+        .map(|s| normalize_geo_ip(s))
+        .filter(|s| !s.is_empty())
+        .collect();
     let geo_map = resolve_geoip_batch(&query_ips).await;
+    let server_geo = resolve_server_geo().await;
 
     let mut threats: Vec<Value> = Vec::with_capacity(raw_threats.len());
     let mut country_counts: std::collections::HashMap<(String, String), usize> =
         std::collections::HashMap::new();
+    let mut vector_counts_map: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
 
     for (tid, ip, target, category, ua, reason, action, count, ts) in raw_threats {
+        let norm_ip = normalize_geo_ip(&ip);
+        let lookup_key = if norm_ip.is_empty() { ip.as_str() } else { norm_ip.as_str() };
         let geo = geo_map
-            .get(&ip)
+            .get(lookup_key)
             .cloned()
-            .unwrap_or_else(|| default_geo_for_ip(&ip));
+            .unwrap_or_else(|| default_geo_for_ip(lookup_key));
         *country_counts
             .entry((geo.country_code.clone(), geo.country_name.clone()))
             .or_insert(0) += 1;
+        *vector_counts_map.entry(category.clone()).or_insert(0) += 1;
         threats.push(json!({
             "id": tid,
-            "ip": ip,
+            "ip": lookup_key,
             "countryCode": geo.country_code,
             "countryName": geo.country_name,
             "city": geo.city,
@@ -621,6 +631,20 @@ pub async fn threat_map(
         { "code": "UA", "name": "Ukraine" }
     ]);
 
+    let mut sorted_vectors: Vec<(String, usize)> = vector_counts_map.into_iter().collect();
+    sorted_vectors.sort_by_key(|a| std::cmp::Reverse(a.1));
+    let vector_counts: Vec<Value> = sorted_vectors
+        .into_iter()
+        .map(|(cat, cnt)| {
+            let pct = if total > 0 {
+                ((cnt as f64 / total as f64) * 100.0).round() as usize
+            } else {
+                0
+            };
+            json!({ "category": cat, "count": cnt, "percentage": pct })
+        })
+        .collect();
+
     Ok(ok(
         json!({
             "totalThreats": total,
@@ -629,6 +653,15 @@ pub async fn threat_map(
             "blockedCountriesList": blocked_list,
             "allCountryOptions": all_country_options,
             "countries": countries,
+            "vectorCounts": vector_counts,
+            "serverGeo": {
+                "countryCode": server_geo.country_code,
+                "countryName": server_geo.country_name,
+                "city": server_geo.city,
+                "isp": server_geo.isp,
+                "lat": server_geo.lat,
+                "lng": server_geo.lng,
+            },
             "threats": threats,
         }),
         "Threat map data retrieved",
@@ -683,25 +716,173 @@ fn default_geo_for_ip(ip: &str) -> GeoIpInfo {
     }
 }
 
+static SERVER_GEO_CACHE: std::sync::OnceLock<tokio::sync::RwLock<Option<GeoIpInfo>>> =
+    std::sync::OnceLock::new();
+
+fn normalize_geo_ip(raw: &str) -> String {
+    let first = raw.split(',').next().unwrap_or("").trim();
+    if first.eq_ignore_ascii_case("host") {
+        return "host".to_string();
+    }
+    let no_cidr = first.split('/').next().unwrap_or(first).trim();
+    let unbracketed = no_cidr
+        .strip_prefix('[')
+        .and_then(|s| s.split(']').next())
+        .unwrap_or(no_cidr);
+    let no_mapped = unbracketed
+        .strip_prefix("::ffff:")
+        .or_else(|| unbracketed.strip_prefix("::FFFF:"))
+        .unwrap_or(unbracketed);
+    // Strip :port when input is IPv4:port
+    if no_mapped.matches(':').count() == 1 {
+        if let Some((host, port)) = no_mapped.rsplit_once(':') {
+            if port.chars().all(|c| c.is_ascii_digit()) {
+                return host.to_string();
+            }
+        }
+    }
+    no_mapped.to_string()
+}
+
+async fn resolve_server_geo() -> GeoIpInfo {
+    let lock = SERVER_GEO_CACHE.get_or_init(|| tokio::sync::RwLock::new(None));
+    if let Some(cached) = lock.read().await.clone() {
+        return cached;
+    }
+
+    let mut resolved: Option<GeoIpInfo> = None;
+
+    // Provider 1: ipwho.is (HTTPS)
+    if let Ok((status, text)) = panelku_core::http::request_json(
+        "GET",
+        "https://ipwho.is/",
+        &[],
+        None,
+        5,
+    )
+    .await
+    {
+        if (200..300).contains(&status) {
+            if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                if v["success"].as_bool() == Some(true) {
+                    resolved = Some(GeoIpInfo {
+                        country_code: v["country_code"].as_str().unwrap_or("ID").to_string(),
+                        country_name: v["country"].as_str().unwrap_or("Indonesia").to_string(),
+                        city: v["city"].as_str().unwrap_or("Server Host").to_string(),
+                        isp: v["connection"]["isp"].as_str().unwrap_or("").to_string(),
+                        lat: v["latitude"].as_f64().unwrap_or(-6.2088),
+                        lng: v["longitude"].as_f64().unwrap_or(106.8456),
+                    });
+                }
+            }
+        }
+    }
+
+    // Provider 2: ip-api.com
+    if resolved.is_none() {
+        if let Ok((status, text)) = panelku_core::http::request_json(
+            "GET",
+            "http://ip-api.com/json/?fields=status,query,country,countryCode,lat,lon,city,isp",
+            &[],
+            None,
+            5,
+        )
+        .await
+        {
+            if (200..300).contains(&status) {
+                if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                    if v["status"].as_str() == Some("success") {
+                        resolved = Some(GeoIpInfo {
+                            country_code: v["countryCode"].as_str().unwrap_or("ID").to_string(),
+                            country_name: v["country"].as_str().unwrap_or("Indonesia").to_string(),
+                            city: v["city"].as_str().unwrap_or("Server Host").to_string(),
+                            isp: v["isp"].as_str().unwrap_or("").to_string(),
+                            lat: v["lat"].as_f64().unwrap_or(-6.2088),
+                            lng: v["lon"].as_f64().unwrap_or(106.8456),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    let final_geo = resolved.unwrap_or_else(|| GeoIpInfo {
+        country_code: "ID".into(),
+        country_name: "Indonesia".into(),
+        city: "Server Host".into(),
+        isp: "Local Panel".into(),
+        lat: -6.2088,
+        lng: 106.8456,
+    });
+    *lock.write().await = Some(final_geo.clone());
+    final_geo
+}
+
+async fn lookup_single_geoip_fallback(ip: &str) -> Option<GeoIpInfo> {
+    // Fallback 1: ipwho.is (HTTPS)
+    let url1 = format!("https://ipwho.is/{ip}");
+    if let Ok((status, text)) = panelku_core::http::request_json("GET", &url1, &[], None, 5).await {
+        if (200..300).contains(&status) {
+            if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                if v["success"].as_bool() == Some(true) {
+                    return Some(GeoIpInfo {
+                        country_code: v["country_code"].as_str().unwrap_or("XX").to_string(),
+                        country_name: v["country"].as_str().unwrap_or("Unknown").to_string(),
+                        city: v["city"].as_str().unwrap_or("").to_string(),
+                        isp: v["connection"]["isp"].as_str().unwrap_or("").to_string(),
+                        lat: v["latitude"].as_f64().unwrap_or(0.0),
+                        lng: v["longitude"].as_f64().unwrap_or(0.0),
+                    });
+                }
+            }
+        }
+    }
+
+    // Fallback 2: freeipapi.com (HTTPS)
+    let url2 = format!("https://freeipapi.com/api/json/{ip}");
+    if let Ok((status, text)) = panelku_core::http::request_json("GET", &url2, &[], None, 5).await {
+        if (200..300).contains(&status) {
+            if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                if let Some(cc) = v["countryCode"].as_str().filter(|s| !s.is_empty() && *s != "-") {
+                    return Some(GeoIpInfo {
+                        country_code: cc.to_string(),
+                        country_name: v["countryName"].as_str().unwrap_or("Unknown").to_string(),
+                        city: v["cityName"].as_str().unwrap_or("").to_string(),
+                        isp: String::new(),
+                        lat: v["latitude"].as_f64().unwrap_or(0.0),
+                        lng: v["longitude"].as_f64().unwrap_or(0.0),
+                    });
+                }
+            }
+        }
+    }
+    None
+}
+
 async fn resolve_geoip_batch(ips: &[String]) -> std::collections::HashMap<String, GeoIpInfo> {
     let mut result = std::collections::HashMap::new();
     let mut to_lookup: Vec<String> = Vec::new();
     let cache = geoip_cache();
 
-    for ip in ips {
-        if ip == "host" || crate::xdr::is_private_or_loopback_ip(ip) {
-            result.insert(ip.clone(), default_geo_for_ip(ip));
+    for raw_ip in ips {
+        let ip = normalize_geo_ip(raw_ip);
+        if ip.is_empty() {
             continue;
         }
-        if let Some(hit) = cache.get(ip) {
-            result.insert(ip.clone(), hit.value().clone());
+        if ip == "host" || crate::xdr::is_private_or_loopback_ip(&ip) {
+            result.insert(ip.clone(), default_geo_for_ip(&ip));
             continue;
         }
-        if ip.parse::<std::net::IpAddr>().is_ok() && !to_lookup.contains(ip) {
-            to_lookup.push(ip.clone());
+        if let Some(hit) = cache.get(&ip) {
+            result.insert(ip, hit.value().clone());
+            continue;
+        }
+        if ip.parse::<std::net::IpAddr>().is_ok() && !to_lookup.contains(&ip) {
+            to_lookup.push(ip);
         }
     }
 
+    // Provider 1: Fast batch lookup via ip-api.com
     for chunk in to_lookup.chunks(90) {
         let batch_payload = Value::Array(chunk.iter().map(|s| json!({ "query": s })).collect());
         if let Ok((status, text)) = panelku_core::http::request_json(
@@ -709,7 +890,7 @@ async fn resolve_geoip_batch(ips: &[String]) -> std::collections::HashMap<String
             "http://ip-api.com/batch?fields=status,query,country,countryCode,lat,lon,city,isp",
             &[],
             Some(&batch_payload),
-            4,
+            6,
         )
         .await
         {
@@ -738,6 +919,28 @@ async fn resolve_geoip_batch(ips: &[String]) -> std::collections::HashMap<String
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Provider 2 & 3: Concurrent HTTPS fallback for any still-unresolved public IPs (cap 25 per call)
+    let unresolved: Vec<String> = to_lookup
+        .into_iter()
+        .filter(|ip| !result.contains_key(ip))
+        .take(25)
+        .collect();
+    if !unresolved.is_empty() {
+        let mut set = tokio::task::JoinSet::new();
+        for ip in unresolved {
+            set.spawn(async move {
+                let info = lookup_single_geoip_fallback(&ip).await;
+                (ip, info)
+            });
+        }
+        while let Some(joined) = set.join_next().await {
+            if let Ok((ip, Some(info))) = joined {
+                cache.insert(ip.clone(), info.clone());
+                result.insert(ip, info);
             }
         }
     }
