@@ -313,7 +313,7 @@
       </div>
       
       <!-- Quick Action Chips -->
-      <div id="aiQuickChips" style="padding:8px 14px; border-top:1px solid var(--glass-border); background:rgba(0,0,0,0.25); display:flex; gap:6px; overflow-x:auto; white-space:nowrap; scrollbar-width:thin;">
+      <div id="aiQuickChips" style="padding:8px 14px; border-top:1px solid var(--pk-border); background:var(--pk-surface-2); display:flex; gap:6px; overflow-x:auto; white-space:nowrap; scrollbar-width:thin;">
         <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:11px; border-radius:12px; border-color:rgba(255,255,255,0.15); color:var(--text-secondary);" data-lp-click="sendAIMessage" data-lp-arg="cek penggunaan ram tertinggi">⚡ RAM Tertinggi</button>
         <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:11px; border-radius:12px; border-color:rgba(255,255,255,0.15); color:var(--text-secondary);" data-lp-click="sendAIMessage" data-lp-arg="cek penggunaan cpu tertinggi">🔥 CPU Tertinggi</button>
         <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:11px; border-radius:12px; border-color:rgba(255,255,255,0.15); color:var(--text-secondary);" data-lp-click="sendAIMessage" data-lp-arg="cek sisa storage disk">💾 Cek Disk</button>
@@ -322,7 +322,7 @@
       </div>
 
       <!-- Input Area -->
-      <div style="padding:12px 16px; border-top:1px solid var(--glass-border); display:flex; gap:8px; background:rgba(0,0,0,0.3);">
+      <div style="padding:12px 16px; border-top:1px solid var(--pk-border); display:flex; gap:8px; background:var(--pk-surface-2);">
         <input type="text" id="aiChatInput" class="lp-input" style="flex:1; margin:0; padding:8px 14px; font-size:13px; height:40px;" placeholder="Ask about Linux, server configuration, or troubleshooting..." data-lp-enter="sendAIMessage">
         <button class="btn-lp btn-lp-primary" data-lp-click="sendAIMessage" style="width:40px; height:40px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:8px;" title="Kirim"><i class="bi bi-send-fill" style="font-size:14px;"></i></button>
       </div>
@@ -446,7 +446,7 @@
               <span class="font-monospace text-info" style="font-size:11.5px;">$ ${command.replace(/</g, '&lt;')}</span>
               <span class="badge ${isSuccess ? 'bg-success' : 'bg-danger'} py-0" style="font-size:10px;">exit ${exitCode}</span>
             </div>
-            <pre style="background:#05070d; padding:8px 10px; border-radius:6px; font-family:'JetBrains Mono', monospace; font-size:11.5px; border:1px solid rgba(255,255,255,0.06); max-height:220px; overflow-y:auto; margin:0; white-space:pre-wrap;" class="${isSuccess ? 'text-light' : 'text-warning'}">${displayOut}</pre>
+            <pre style="background:var(--pk-surface-1); padding:8px 10px; border-radius:6px; font-family:'JetBrains Mono', monospace; font-size:11.5px; border:1px solid var(--pk-border); max-height:220px; overflow-y:auto; margin:0; white-space:pre-wrap;" class="${isSuccess ? '' : 'text-warning'}">${displayOut}</pre>
           `;
           LP.toast('Command executed successfully', isSuccess ? 'success' : 'warning');
         } else {
@@ -515,7 +515,7 @@
                   <button class="btn btn-sm btn-primary py-0 px-2" style="font-size:11px;" data-lp-on-click="${LP.registerInlineHandler('click', function () { executeAICommand(b64); })}"><i class="bi bi-play-fill"></i> Run</button>
                 </div>
               </div>
-              <pre style="background:#05070d; padding:10px; border-radius:6px; font-family:'JetBrains Mono', monospace; font-size:12px; border:1px solid rgba(255,255,255,0.08); white-space:pre-wrap; margin:0;">${code}</pre>
+              <pre style="background:var(--pk-surface-1); padding:10px; border-radius:6px; font-family:'JetBrains Mono', monospace; font-size:12px; border:1px solid var(--pk-border); white-space:pre-wrap; margin:0;">${code}</pre>
             </div>`;
           });
           text = text.replace(/`([^`]+)`/g, '<code style="background:rgba(255,255,255,0.1); padding:2px 4px; border-radius:4px; font-family:monospace;">$1</code>');

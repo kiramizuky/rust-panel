@@ -36,11 +36,11 @@ const ProfilePage = (() => {
       const res = await LP.get('/auth/passkey/list');
       if (LP.asArray(res?.data, 'passkeys').length > 0) {
         container.innerHTML = LP.asArray(res.data, 'passkeys').map(k => `
-          <div class="d-flex align-items-center justify-content-between p-2 rounded" style="background:rgba(0,0,0,0.25); border:1px solid var(--glass-border);">
+          <div class="d-flex align-items-center justify-content-between p-2 rounded" style="background:var(--pk-surface-2); border:1px solid var(--pk-border);">
             <div style="display:flex; align-items:center; gap:8px; overflow:hidden;">
               <i class="bi bi-shield-check text-primary" style="font-size:16px;"></i>
               <div style="min-width:0;">
-                <div style="font-size:12px; font-weight:600; color:#fff; text-overflow:ellipsis; overflow:hidden; white-space:nowrap;">${LP.escHtml(k.deviceName)}</div>
+                <div style="font-size:12px; font-weight:600; color:var(--text-primary); text-overflow:ellipsis; overflow:hidden; white-space:nowrap;">${LP.escHtml(k.deviceName)}</div>
                 <small class="text-muted" style="font-size:10px;">Added: ${new Date(k.createdAt).toLocaleDateString()}</small>
               </div>
             </div>

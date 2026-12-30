@@ -2894,6 +2894,64 @@ pre.font-mono {
   color: #64748b !important;
 }
 
+/* Light-Mode: tables (.table-dark), collapsible detail rows, modals & inline dark blocks */
+:root.light-mode .table-dark {
+  --bs-table-color: #0f172a;
+  --bs-table-bg: transparent;
+  --bs-table-border-color: rgba(15, 23, 42, 0.1);
+  --bs-table-striped-color: #0f172a;
+  --bs-table-striped-bg: rgba(15, 23, 42, 0.03);
+  --bs-table-active-color: #0f172a;
+  --bs-table-active-bg: rgba(15, 23, 42, 0.06);
+  --bs-table-hover-color: #0f172a;
+  --bs-table-hover-bg: rgba(15, 23, 42, 0.05);
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+}
+
+:root.light-mode .threat-detail-row,
+:root.light-mode .xdr-detail-row,
+:root.light-mode tr[id*="Detail"],
+:root.light-mode tr[id*="detail"] {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+}
+
+:root.light-mode .threat-detail-row > td,
+:root.light-mode .xdr-detail-row > td,
+:root.light-mode tr[id*="Detail"] > td,
+:root.light-mode tr[id*="detail"] > td {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+}
+
+:root.light-mode .modal-header,
+:root.light-mode .modal-body,
+:root.light-mode .modal-footer {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+:root.light-mode [style*="background:rgba(15,23,42"]:not(.xterm):not(.xterm *):not(#wafWorldMapWrap):not(#wafWorldMapWrap *):not(.modal-backdrop):not([style*="100vw"]),
+:root.light-mode [style*="background: rgba(15,23,42"]:not(.xterm):not(.xterm *):not(#wafWorldMapWrap):not(#wafWorldMapWrap *):not(.modal-backdrop):not([style*="100vw"]),
+:root.light-mode [style*="background:#090d16"]:not(.xterm):not(.xterm *):not(#wafWorldMapWrap):not(#wafWorldMapWrap *):not(.modal-backdrop):not([style*="100vw"]),
+:root.light-mode [style*="background: #090d16"]:not(.xterm):not(.xterm *):not(#wafWorldMapWrap):not(#wafWorldMapWrap *):not(.modal-backdrop):not([style*="100vw"]),
+:root.light-mode [style*="background:#080c14"]:not(.xterm):not(.xterm *):not(#wafWorldMapWrap):not(#wafWorldMapWrap *):not(.modal-backdrop):not([style*="100vw"]),
+:root.light-mode [style*="background:#05070d"]:not(.xterm):not(.xterm *):not(#wafWorldMapWrap):not(#wafWorldMapWrap *):not(.modal-backdrop):not([style*="100vw"]),
+:root.light-mode [style*="background:#050810"]:not(.xterm):not(.xterm *):not(#wafWorldMapWrap):not(#wafWorldMapWrap *):not(.modal-backdrop):not([style*="100vw"]),
+:root.light-mode [style*="background:#050811"]:not(.xterm):not(.xterm *):not(#wafWorldMapWrap):not(#wafWorldMapWrap *):not(.modal-backdrop):not([style*="100vw"]),
+:root.light-mode [style*="background:rgba(0,0,0,0.2"]:not(.xterm):not(.xterm *):not(#wafWorldMapWrap):not(#wafWorldMapWrap *):not(.modal-backdrop):not([style*="100vw"]),
+:root.light-mode [style*="background: rgba(0,0,0,0.2"]:not(.xterm):not(.xterm *):not(#wafWorldMapWrap):not(#wafWorldMapWrap *):not(.modal-backdrop):not([style*="100vw"]),
+:root.light-mode [style*="background:rgba(0,0,0,0.3"]:not(.xterm):not(.xterm *):not(#wafWorldMapWrap):not(#wafWorldMapWrap *):not(.modal-backdrop):not([style*="100vw"]),
+:root.light-mode [style*="background: rgba(0,0,0,0.3"]:not(.xterm):not(.xterm *):not(#wafWorldMapWrap):not(#wafWorldMapWrap *):not(.modal-backdrop):not([style*="100vw"]),
+:root.light-mode [style*="background:rgba(0,0,0,0.4"]:not(.xterm):not(.xterm *):not(#wafWorldMapWrap):not(#wafWorldMapWrap *):not(.modal-backdrop):not([style*="100vw"]),
+:root.light-mode [style*="background: rgba(0,0,0,0.4"]:not(.xterm):not(.xterm *):not(#wafWorldMapWrap):not(#wafWorldMapWrap *):not(.modal-backdrop):not([style*="100vw"]) {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
 /* ==========================================================================
    Roadmap v7-1: High-Contrast WCAG AAA Theme
    ========================================================================== */

@@ -141,7 +141,7 @@ const AIRepairPage = {
               <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:2px;">
                 <span style="color:var(--text-secondary);">CPU</span><span style="color:${data.resources.cpu > 90 ? '#ef4444' : '#10b981'};font-family:monospace;">${data.resources.cpu || 0}%</span>
               </div>
-              <div class="progress" style="height:6px;background:rgba(0,0,0,0.2);">
+              <div class="progress" style="height:6px;background:var(--pk-surface-2);">
                 <div class="progress-bar ${data.resources.cpu > 90 ? 'bg-danger' : 'bg-success'}" style="width:${Math.min(data.resources.cpu || 0, 100)}%"></div>
               </div>
             </div>
@@ -149,7 +149,7 @@ const AIRepairPage = {
               <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:2px;">
                 <span style="color:var(--text-secondary);">RAM</span><span style="color:${data.resources.ram > 90 ? '#ef4444' : '#10b981'};font-family:monospace;">${data.resources.ram || 0}%</span>
               </div>
-              <div class="progress" style="height:6px;background:rgba(0,0,0,0.2);">
+              <div class="progress" style="height:6px;background:var(--pk-surface-2);">
                 <div class="progress-bar ${data.resources.ram > 90 ? 'bg-danger' : 'bg-success'}" style="width:${Math.min(data.resources.ram || 0, 100)}%"></div>
               </div>
             </div>
@@ -157,7 +157,7 @@ const AIRepairPage = {
               <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:2px;">
                 <span style="color:var(--text-secondary);">Disk</span><span style="color:${data.resources.disk > 90 ? '#ef4444' : '#10b981'};font-family:monospace;">${data.resources.disk || 0}%</span>
               </div>
-              <div class="progress" style="height:6px;background:rgba(0,0,0,0.2);">
+              <div class="progress" style="height:6px;background:var(--pk-surface-2);">
                 <div class="progress-bar ${data.resources.disk > 90 ? 'bg-danger' : 'bg-success'}" style="width:${Math.min(data.resources.disk || 0, 100)}%"></div>
               </div>
             </div>
@@ -445,7 +445,7 @@ const AIRepairPage = {
     let out = LP.escapeHtml(text);
     out = out.replace(/###\s(.+)/g, '<strong>$1</strong>');
     out = out.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-    out = out.replace(/`([^`]+)`/g, '<code style="background:rgba(0,0,0,0.2);padding:1px 4px;border-radius:3px;font-size:11px;">$1</code>');
+    out = out.replace(/`([^`]+)`/g, '<code style="background:var(--pk-surface-2);border:1px solid var(--pk-border);padding:1px 4px;border-radius:3px;font-size:11px;">$1</code>');
     out = out.replace(/\n/g, '<br>');
     return out;
   },

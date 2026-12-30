@@ -100,7 +100,7 @@ const CDN = (() => {
             <div>Status: ${s.active ? '<span class="text-success"><i class="bi bi-check-circle"></i> Active</span>' : '<span class="text-danger"><i class="bi bi-x-circle"></i> Inactive</span>'}</div>
             <div>Version: ${LP.escHtml(s.version || '—')}</div>
           </div>
-          ${s.stats ? '<pre style="font-size:11px;margin-top:10px;background:rgba(0,0,0,0.2);padding:10px;border-radius:8px;">' + Object.entries(s.stats).slice(0, 10).map(([k, v]) => LP.escHtml(k) + ': ' + LP.escHtml(v)).join('\n') + '</pre>' : ''}
+          ${s.stats ? '<pre style="font-size:11px;margin-top:10px;background:var(--pk-surface-2);border:1px solid var(--pk-border);padding:10px;border-radius:8px;">' + Object.entries(s.stats).slice(0, 10).map(([k, v]) => LP.escHtml(k) + ': ' + LP.escHtml(v)).join('\n') + '</pre>' : ''}
         `;
         document.getElementById('varnishControls').style.display = 'flex';
 

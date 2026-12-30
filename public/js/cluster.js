@@ -95,7 +95,7 @@ const ClusterPage = (() => {
 
       if (rows.length > 0) {
         metricsHtml = `
-          <div id="metrics-${node.id}" style="background:rgba(0,0,0,0.2); border-radius:10px; padding:12px 14px; margin-bottom:14px; display:grid; grid-template-columns: 1fr 1fr; gap:12px; border:1px solid var(--glass-border);">
+          <div id="metrics-${node.id}" style="background:var(--pk-surface-2); border-radius:10px; padding:12px 14px; margin-bottom:14px; display:grid; grid-template-columns: 1fr 1fr; gap:12px; border:1px solid var(--pk-border);">
             <!-- CPU in its own block -->
             <div style="grid-column: span 2; display:flex; flex-direction:column; gap:4px; padding-bottom: 6px; border-bottom: 1px solid rgba(255,255,255,0.04);">
               <div style="display:flex; justify-content:space-between; font-size:10px; color:var(--text-muted); font-family:monospace; font-weight:700;">
@@ -126,7 +126,7 @@ const ClusterPage = (() => {
     } else if (isOnline) {
       // Online but metrics not yet loaded — show loading skeleton
       metricsHtml = `
-        <div id="metrics-${node.id}" style="background:rgba(0,0,0,0.2); border-radius:10px; padding:12px 14px; margin-bottom:14px; border:1px solid var(--glass-border); display:flex; align-items:center; gap:8px; color:var(--text-muted); font-size:11px;">
+        <div id="metrics-${node.id}" style="background:var(--pk-surface-2); border-radius:10px; padding:12px 14px; margin-bottom:14px; border:1px solid var(--pk-border); display:flex; align-items:center; gap:8px; color:var(--text-muted); font-size:11px;">
           <span class="spinner-border spinner-border-sm" style="width:12px;height:12px;border-width:2px; border-color: var(--accent-primary) transparent var(--accent-primary) transparent;"></span> Mengambil metrics...
         </div>`;
     }
@@ -152,7 +152,7 @@ const ClusterPage = (() => {
           </div>
 
           <!-- Host row -->
-          <div class="mb-3" style="font-family:monospace; font-size:12px; color:var(--text-secondary); background:rgba(0,0,0,0.15); padding:9px 12px; border-radius:8px; border:1px solid var(--glass-border); display:flex; justify-content:space-between; align-items:center;">
+          <div class="mb-3" style="font-family:monospace; font-size:12px; color:var(--text-secondary); background:var(--pk-surface-2); padding:9px 12px; border-radius:8px; border:1px solid var(--pk-border); display:flex; justify-content:space-between; align-items:center;">
             <div style="display:flex; align-items:center; gap:7px;">
               <i class="bi bi-hdd-network" style="color:var(--text-muted);"></i>
               <span>${LP.escHtml(hostLabel)}</span>
@@ -689,9 +689,9 @@ const ClusterPage = (() => {
             : `<span class="badge bg-danger" style="font-size:10px;">FAILED (exit ${r.exitCode})</span>`;
 
           return `
-            <div class="p-3 rounded mb-3" style="background:rgba(0,0,0,0.4); border:1px solid ${isOk ? 'rgba(34,197,94,0.2)' : 'rgba(239,68,68,0.2)'};">
-              <div class="d-flex justify-content-between align-items-center mb-2 pb-2" style="border-bottom:1px solid rgba(255,255,255,0.06);">
-                <span style="font-weight:700; color:#fff; font-size:12.5px;">
+            <div class="p-3 rounded mb-3" style="background:var(--pk-surface-2); border:1px solid ${isOk ? 'rgba(34,197,94,0.3)' : 'rgba(239,68,68,0.3)'};">
+              <div class="d-flex justify-content-between align-items-center mb-2 pb-2" style="border-bottom:1px solid var(--pk-border);">
+                <span style="font-weight:700; color:var(--text-primary); font-size:12.5px;">
                   <i class="bi bi-hdd-network me-1 ${isOk ? 'text-success' : 'text-danger'}"></i> ${LP.escHtml(r.nodeName)}
                 </span>
                 <div class="d-flex align-items-center gap-2">

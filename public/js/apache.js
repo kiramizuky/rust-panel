@@ -180,7 +180,7 @@ const ApachePage = {
               ${v.aliases && v.aliases.length ? `<div style="font-size:11px;color:var(--text-muted)">${LP.escHtml(v.aliases.join(', '))}</div>` : ''}
             </td>
             <td>
-              <span class="lp-badge" style="background:rgba(0,0,0,0.2);border:1px solid var(--border-color);font-size:11px;">
+              <span class="lp-badge" style="background:var(--pk-surface-2);border:1px solid var(--pk-border);font-size:11px;">
                 <i class="${typeIcon} me-1"></i> ${typeLabel} :${v.port || 80}
               </span>
             </td>

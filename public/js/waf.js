@@ -151,7 +151,7 @@ const WAFPage = {
                   <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                     <span class="${sevBadge}" style="font-size:9px; text-transform:uppercase;">${LP.escHtml(f.severity)}</span>
                     <span class="badge bg-dark" style="font-size:9px; border:1px solid rgba(255,255,255,0.1);">${LP.escHtml(f.category || 'Security')}</span>
-                    <strong style="font-size:12.5px; color:#fff;">${LP.escHtml(f.title)}</strong>
+                    <strong style="font-size:12.5px; color:var(--text-primary);">${LP.escHtml(f.title)}</strong>
                   </div>
                   <small class="text-muted d-block" style="font-size:11px; margin-top:2px;">${LP.escHtml(f.description)}</small>
                   ${(f.recommendation || f.remediation) ? `<small class="text-info d-block" style="font-size:10.5px; margin-top:2px;"><i class="bi bi-lightbulb me-1"></i>${LP.escHtml(f.recommendation || f.remediation)}</small>` : ''}
@@ -680,12 +680,12 @@ const WAFPage = {
             </button>
           </td>
         </tr>
-        <tr id="threatDetail-${t.id}" class="threat-detail-row" style="display:${detailDisplay}; background:rgba(15,23,42,0.65); border-left:3px solid var(--danger-color, #ef4444);">
+        <tr id="threatDetail-${t.id}" class="threat-detail-row" style="display:${detailDisplay}; background:var(--pk-surface-2); border-left:3px solid var(--danger-color, #ef4444);">
           <td colspan="8" style="padding:16px 20px;">
             <div class="row g-3" style="font-size:11.5px;">
               <div class="col-12 col-md-4">
                 <div class="text-muted mb-1" style="font-size:10.5px; text-transform:uppercase; font-weight:600;"><i class="bi bi-clock me-1 text-info"></i> Timestamp</div>
-                <div class="font-mono text-white">${this._formatFullTimestamp(t.timestamp || t.lastSeen)}</div>
+                <div class="font-mono" style="color:var(--text-primary);">${this._formatFullTimestamp(t.timestamp || t.lastSeen)}</div>
                 <div class="text-muted" style="font-size:10.5px;">Relative: ${this._formatThreatTime(t.timestamp || t.lastSeen)}</div>
               </div>
               <div class="col-12 col-md-4">
@@ -695,12 +695,12 @@ const WAFPage = {
               </div>
               <div class="col-12 col-md-4">
                 <div class="text-muted mb-1" style="font-size:10.5px; text-transform:uppercase; font-weight:600;"><i class="bi bi-geo-alt me-1 text-danger"></i> Geo Origin &amp; Location</div>
-                <div class="text-white">${LP.escHtml(t.countryName)} (${LP.escHtml(t.countryCode)})</div>
+                <div style="color:var(--text-primary);">${LP.escHtml(t.countryName)} (${LP.escHtml(t.countryCode)})</div>
                 <div class="text-muted font-mono" style="font-size:10.5px;">Lat/Lng: ${t.lat}, ${t.lng}</div>
               </div>
               <div class="col-12 col-md-8">
                 <div class="text-muted mb-1" style="font-size:10.5px; text-transform:uppercase; font-weight:600;"><i class="bi bi-laptop me-1 text-secondary"></i> Client User-Agent</div>
-                <div class="font-mono" style="background:#090d16; padding:6px 10px; border-radius:6px; font-size:10.5px; color:#cbd5e1; border:1px solid rgba(255,255,255,0.08); word-break:break-all;">
+                <div class="font-mono" style="background:var(--pk-surface-1); padding:6px 10px; border-radius:6px; font-size:10.5px; color:var(--text-primary); border:1px solid var(--pk-border); word-break:break-all;">
                   ${LP.escHtml(t.userAgent || 'Unknown')}
                 </div>
               </div>
@@ -717,7 +717,7 @@ const WAFPage = {
               ${t.payload ? `
               <div class="col-12">
                 <div class="text-muted mb-1" style="font-size:10.5px; text-transform:uppercase; font-weight:600;"><i class="bi bi-file-earmark-code me-1 text-info"></i> Payload / Request Fragment</div>
-                <pre class="font-mono mb-0" style="background:#090d16; padding:8px 12px; border-radius:6px; font-size:11px; color:#f87171; border:1px solid rgba(255,255,255,0.08); overflow-x:auto;">${LP.escHtml(t.payload)}</pre>
+                <pre class="font-mono mb-0" style="background:var(--pk-surface-1); padding:8px 12px; border-radius:6px; font-size:11px; color:var(--accent-danger, #ef4444); border:1px solid var(--pk-border); overflow-x:auto;">${LP.escHtml(t.payload)}</pre>
               </div>` : ''}
             </div>
           </td>
@@ -957,7 +957,7 @@ const WAFPage = {
           tbody.innerHTML = hits.map(h => `
             <tr>
               <td class="font-mono" style="font-weight:600; color:var(--accent-danger);">${LP.escHtml(h.ip)}</td>
-              <td class="font-mono" style="font-weight:600; color:#fff;">${LP.escHtml(h.path)}</td>
+              <td class="font-mono" style="font-weight:600; color:var(--text-primary);">${LP.escHtml(h.path)}</td>
               <td style="font-size:11px; color:var(--text-muted); max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${LP.escHtml(h.user_agent || '')}">${LP.escHtml(h.user_agent || 'Unknown')}</td>
               <td><span class="lp-badge lp-badge-danger"><span class="lp-badge-dot"></span>AUTO-BANNED</span></td>
               <td style="font-size:11px; color:var(--text-muted);">${new Date(h.created_at).toLocaleString()}</td>

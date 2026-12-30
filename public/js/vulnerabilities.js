@@ -420,7 +420,7 @@ const VulnerabilitiesPage = {
       container.innerHTML = `
         <div class="lp-glass-card p-5 text-center" style="border: 1px dashed var(--glass-border);">
           <i class="bi bi-shield-check text-success" style="font-size: 48px; display: block; margin-bottom: 12px;"></i>
-          <h5 style="color: #fff; font-weight: 700; margin-bottom: 6px;">No Vulnerabilities Found</h5>
+          <h5 style="color: var(--text-primary); font-weight: 700; margin-bottom: 6px;">No Vulnerabilities Found</h5>
           <p style="color: var(--text-muted); font-size: 13px; max-width: 480px; margin: 0 auto;">
             This category has no active findings under the current filter. Run periodic scans to keep your system protected.
           </p>
@@ -479,15 +479,15 @@ const VulnerabilitiesPage = {
         </div>
 
         <!-- Title & Affected Component -->
-        <h5 style="color: #fff; font-weight: 700; margin: 4px 0 6px;">${this.escapeHtml(f.title)}</h5>
+        <h5 style="color: var(--text-primary); font-weight: 700; margin: 4px 0 6px;">${this.escapeHtml(f.title)}</h5>
         <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">
-          <i class="bi bi-hdd-network me-1"></i>Affected Component: <strong style="color: #e2e8f0;">${this.escapeHtml(f.component)}</strong>
-          ${f.installed_version ? ` &bull; Detected version: <span style="font-family: monospace; color: #cbd5e1;">${this.escapeHtml(f.installed_version)}</span>` : ''}
+          <i class="bi bi-hdd-network me-1"></i>Affected Component: <strong style="color: var(--text-primary);">${this.escapeHtml(f.component)}</strong>
+          ${f.installed_version ? ` &bull; Detected version: <span style="font-family: monospace; color: var(--text-secondary);">${this.escapeHtml(f.installed_version)}</span>` : ''}
           ${f.fixed_version ? ` &bull; Safe version: <span style="font-family: monospace; color: #10b981;">${this.escapeHtml(f.fixed_version)}</span>` : ''}
         </div>
 
         <!-- Description & Impact -->
-        <div style="font-size: 13px; color: #cbd5e1; line-height: 1.5; margin-bottom: 8px;">
+        <div style="font-size: 13px; color: var(--text-secondary); line-height: 1.5; margin-bottom: 8px;">
           ${this.escapeHtml(f.description)}
         </div>
         ${f.impact ? `
@@ -707,7 +707,7 @@ const VulnerabilitiesPage = {
       respArea.innerHTML = `
         <div class="mb-3">
           <strong style="color: #60a5fa;">Your Question:</strong>
-          <div style="color: #fff; margin-top: 4px;">${this.escapeHtml(question)}</div>
+          <div style="color: var(--text-primary); margin-top: 4px;">${this.escapeHtml(question)}</div>
         </div>
         <hr style="border-color: rgba(255,255,255,0.1);">
         <div style="color: var(--text-muted);">
@@ -735,7 +735,7 @@ const VulnerabilitiesPage = {
           respArea.innerHTML = `
             <div class="mb-3">
               <strong style="color: #60a5fa;">Question:</strong>
-              <div style="color: #fff; margin-top: 2px;">${this.escapeHtml(question)}</div>
+              <div style="color: var(--text-primary); margin-top: 2px;">${this.escapeHtml(question)}</div>
             </div>
             <hr style="border-color: rgba(255,255,255,0.1);">
             <div>${formatted}</div>
@@ -794,15 +794,15 @@ const VulnerabilitiesPage = {
 
     // Code blocks
     out = out.replace(/```(?:bash|sh)?\n([\s\S]*?)```/g, (m, code) => {
-      return `<pre style="background:#050810; padding:10px; border-radius:6px; color:#10b981; font-family:monospace; margin:8px 0; overflow-x:auto;">${code.trim()}</pre>`;
+      return `<pre style="background:var(--pk-surface-1); padding:10px; border-radius:6px; border:1px solid var(--pk-border); color:var(--accent-success, #10b981); font-family:monospace; margin:8px 0; overflow-x:auto;">${code.trim()}</pre>`;
     });
 
     // Inline code
     out = out.replace(/`([^`]+)`/g, '<code style="background:rgba(255,255,255,0.08); padding:2px 5px; border-radius:4px; color:#93c5fd;">$1</code>');
 
     // Headers
-    out = out.replace(/^### (.*$)/gim, '<h6 style="color:#fff; font-weight:700; margin-top:14px;">$1</h6>');
-    out = out.replace(/^## (.*$)/gim, '<h5 style="color:#fff; font-weight:700; margin-top:16px;">$1</h5>');
+    out = out.replace(/^### (.*$)/gim, '<h6 style="color:var(--text-primary); font-weight:700; margin-top:14px;">$1</h6>');
+    out = out.replace(/^## (.*$)/gim, '<h5 style="color:var(--text-primary); font-weight:700; margin-top:16px;">$1</h5>');
 
     // Bold
     out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');

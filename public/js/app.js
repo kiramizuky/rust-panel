@@ -1373,7 +1373,7 @@ const LP = {
                 <i class="bi bi-exclamation-triangle-fill fs-5 flex-shrink-0 mt-1"></i>
                 <div style="font-size: 13px;">
                   <strong style="font-size: 14px;">Automatic Installation Failed:</strong>
-                  <div style="margin-top: 6px; font-family: monospace; word-break: break-all; opacity: 0.95; font-size: 12px; background: rgba(0,0,0,0.2); padding: 8px 12px; border-radius: 6px;">${safeError}</div>
+                  <div style="margin-top: 6px; font-family: monospace; word-break: break-all; opacity: 0.95; font-size: 12px; background: var(--pk-surface-2); color: var(--text-primary); border: 1px solid var(--pk-border); padding: 8px 12px; border-radius: 6px;">${safeError}</div>
                 </div>
               </div>
 
@@ -1381,7 +1381,7 @@ const LP = {
                 You can install <strong>${safeName}</strong> manually by opening the <strong>Server Terminal</strong> (or SSH) and running the command below:
               </p>
 
-              <div style="position: relative; background: #0d1117; border: 1px solid #30363d; border-radius: 10px; padding: 16px; margin-bottom: 20px;">
+              <div style="position: relative; background: var(--pk-surface-2); border: 1px solid var(--pk-border); border-radius: 10px; padding: 16px; margin-bottom: 20px;">
                 <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="${modalId}_copyBtn" style="position: absolute; right: 12px; top: 12px; font-size: 11px; color: #58a6ff; background: rgba(88, 166, 255, 0.1); border: 1px solid rgba(88, 166, 255, 0.2); border-radius: 6px; padding: 4px 10px;">
                   <i class="bi bi-clipboard me-1"></i>Copy Command
                 </button>
@@ -1577,9 +1577,9 @@ const LP = {
         el.id = id;
         el.style.cssText = 'position:fixed;inset:0;z-index:2050;background:rgba(5,9,20,0.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;';
         el.innerHTML = `
-          <div class="lp-glass-card d-flex align-items-center gap-3 px-4 py-3" style="border-radius:14px;background:rgba(15,23,42,0.92);border:1px solid rgba(255,255,255,0.14);box-shadow:0 20px 40px rgba(0,0,0,0.45);">
+          <div class="lp-glass-card d-flex align-items-center gap-3 px-4 py-3" style="border-radius:14px;background:var(--pk-surface-1);border:1px solid var(--pk-border);box-shadow:0 20px 40px rgba(0,0,0,0.25);">
             <span class="spinner-border spinner-border-sm text-primary"></span>
-            <span class="lp-loading-text" style="font-size:13px;font-weight:600;color:#f8fafc;">${this.escHtml(text)}</span>
+            <span class="lp-loading-text" style="font-size:13px;font-weight:600;color:var(--text-primary);">${this.escHtml(text)}</span>
           </div>`;
         document.body.appendChild(el);
       } else {

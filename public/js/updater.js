@@ -274,7 +274,7 @@ const UpdaterPage = (() => {
     }).join('');
 
     const html = `
-      <div style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:rgba(0,0,0,0.15);border-radius:8px;margin-bottom:10px;">
+      <div style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--pk-surface-2);border:1px solid var(--pk-border);border-radius:8px;margin-bottom:10px;">
         <i class="bi ${overallIcon}" style="color:${overallColor};font-size:16px;"></i>
         <span style="font-weight:600;text-transform:uppercase;font-size:12px;color:${overallColor};">${data.overall}</span>
         <span style="font-size:11px;color:var(--text-muted);margin-left:auto;">${new Date(data.timestamp).toLocaleTimeString()}</span>
@@ -392,7 +392,7 @@ const UpdaterPage = (() => {
         ${entry.log ? `<div style="margin-top:4px;">
           <button class="btn-lp btn-lp-ghost btn-lp-sm" style="font-size:10px;padding:2px 6px;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { UpdaterPage.toggleHistoryLog(this)
     })}">Show Log</button>
-          <pre style="display:none;margin-top:6px;padding:8px;background:rgba(0,0,0,0.2);border-radius:6px;font-family:monospace;font-size:11px;color:var(--text-secondary);max-height:150px;overflow-y:auto;white-space:pre-wrap;">${LP.escHtml(entry.log)}</pre>
+          <pre style="display:none;margin-top:6px;padding:8px;background:var(--pk-surface-2);border:1px solid var(--pk-border);border-radius:6px;font-family:monospace;font-size:11px;color:var(--text-secondary);max-height:150px;overflow-y:auto;white-space:pre-wrap;">${LP.escHtml(entry.log)}</pre>
         </div>` : ''}
       </div>`;
     }).join('');

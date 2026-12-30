@@ -85,8 +85,8 @@ const MonitorPage = (() => {
       return `
         <div class="mb-3">
           <div class="d-flex justify-content-between mb-1" style="font-size:12px;">
-            <span class="font-mono" style="color: #cbd5e1;">${LP.escHtml(d.fs || d.mount)}</span>
-            <span style="color: #f8fafc;">${Math.round((usedPct || 0) * 10) / 10}% (${LP.formatBytes(used)} / ${LP.formatBytes(total)})</span>
+            <span class="font-mono" style="color: var(--text-secondary);">${LP.escHtml(d.fs || d.mount)}</span>
+            <span style="color: var(--text-primary);">${Math.round((usedPct || 0) * 10) / 10}% (${LP.formatBytes(used)} / ${LP.formatBytes(total)})</span>
           </div>
           <div class="progress" style="height:6px; background:rgba(255,255,255,0.1)">
             <div class="progress-bar ${usedPct > 80 ? 'bg-danger' : usedPct > 60 ? 'bg-warning' : 'bg-primary'}" style="width:${usedPct}%"></div>
@@ -114,10 +114,10 @@ const MonitorPage = (() => {
           <div>
             <div class="d-flex align-items-center gap-2">
               <i class="bi bi-ethernet text-info" style="font-size:14px;"></i>
-              <strong style="color:#f8fafc; font-size:13.5px;">${LP.escHtml(n.iface)}</strong>
+              <strong style="color:var(--text-primary); font-size:13.5px;">${LP.escHtml(n.iface)}</strong>
               ${stateBadge}
             </div>
-            <div class="font-mono" style="font-size:11px; color:#cbd5e1; margin-top:2px;">
+            <div class="font-mono" style="font-size:11px; color:var(--text-secondary); margin-top:2px;">
               IP: ${LP.escHtml(n.ip4 || 'No IP')} ${n.mac ? `<span style="opacity:0.6;">(${LP.escHtml(n.mac)})</span>` : ''}
             </div>
           </div>

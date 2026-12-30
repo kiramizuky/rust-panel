@@ -723,7 +723,7 @@ services:
       const portsHtml = (s.exposedPorts || []).length > 0 ? (
         `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;">` +
         s.exposedPorts.map(ep => `
-          <div class="d-flex align-items-center gap-2 p-1 px-2 rounded" style="background:rgba(0,0,0,0.3); border:1px solid var(--glass-border); font-size:11px;">
+          <div class="d-flex align-items-center gap-2 p-1 px-2 rounded" style="background:var(--pk-surface-2); border:1px solid var(--pk-border); font-size:11px;">
             <span class="font-mono" style="color:var(--accent-info); font-weight:600;"><i class="bi bi-hdd-network me-1"></i>${ep.hostPort} &rarr; ${ep.containerPort}</span>
             <button class="btn-lp btn-lp-primary btn-lp-sm" style="padding: 1px 6px; font-size:10px; height:20px; line-height:1;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('DockerPage.openAutoProxyModal', (LP.encJsArg(s.name)), (LP.encJsArg(ep.service)), (ep.hostPort))
     })}" title="Map to Domain with SSL">
@@ -962,7 +962,7 @@ services:
     if (countEl) countEl.textContent = composeStudioServices.length;
 
     container.innerHTML = composeStudioServices.map((svc, sIdx) => `
-      <div class="studio-service-card lp-glass-card p-3" style="background:rgba(15,23,42,0.6); border:1px solid var(--glass-border); border-radius:12px;">
+      <div class="studio-service-card lp-glass-card p-3" style="background:var(--pk-surface-2); border:1px solid var(--pk-border); border-radius:12px;">
         <div class="d-flex justify-content-between align-items-center mb-3 pb-2" style="border-bottom:1px solid rgba(255,255,255,0.06);">
           <div class="d-flex align-items-center gap-2">
             <span style="width:24px; height:24px; border-radius:6px; background:rgba(99,102,241,0.2); color:var(--accent-primary); display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700;">${sIdx + 1}</span>
@@ -999,7 +999,7 @@ services:
         </div>
 
         <!-- Port Mappings -->
-        <div class="mb-3 p-2 rounded" style="background:rgba(0,0,0,0.2);">
+        <div class="mb-3 p-2 rounded" style="background:var(--pk-surface-1); border:1px solid var(--pk-border);">
           <div class="d-flex justify-content-between align-items-center mb-1">
             <label class="lp-label mb-0" style="font-size:10px; font-weight:700;"><i class="bi bi-hdd-network me-1 text-primary"></i>Port Bindings (Host : Container)</label>
             <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm py-0" style="font-size:10px;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { DockerPage.addVisualPort((sIdx))
@@ -1019,7 +1019,7 @@ services:
         </div>
 
         <!-- Environment Variables -->
-        <div class="mb-3 p-2 rounded" style="background:rgba(0,0,0,0.2);">
+        <div class="mb-3 p-2 rounded" style="background:var(--pk-surface-1); border:1px solid var(--pk-border);">
           <div class="d-flex justify-content-between align-items-center mb-1">
             <label class="lp-label mb-0" style="font-size:10px; font-weight:700;"><i class="bi bi-key me-1 text-warning"></i>Environment Variables (KEY = VALUE)</label>
             <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm py-0" style="font-size:10px;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { DockerPage.addVisualEnv((sIdx))
@@ -1039,7 +1039,7 @@ services:
         </div>
 
         <!-- Volumes -->
-        <div class="p-2 rounded" style="background:rgba(0,0,0,0.2);">
+        <div class="p-2 rounded" style="background:var(--pk-surface-1); border:1px solid var(--pk-border);">
           <div class="d-flex justify-content-between align-items-center mb-1">
             <label class="lp-label mb-0" style="font-size:10px; font-weight:700;"><i class="bi bi-folder2-open me-1 text-success"></i>Volume Mounts (Host Path : Container Path)</label>
             <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm py-0" style="font-size:10px;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { DockerPage.addVisualVolume((sIdx))

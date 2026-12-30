@@ -179,7 +179,7 @@ const PasswordPolicyPage = {
       const complexity = ['requireUppercase','requireLowercase','requireNumber','requireSpecial'].filter(k => d[k]).join(', ') || 'none';
 
       resultContainer.innerHTML = `
-        <div style="background:rgba(0,0,0,0.2); border-radius:10px; padding:12px 16px; margin-top:12px; border:1px solid var(--glass-border);">
+        <div style="background:var(--pk-surface-2); border-radius:10px; padding:12px 16px; margin-top:12px; border:1px solid var(--pk-border);">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
             <div>
               <span class="lp-badge lp-badge-success" style="font-size:9px;">Fetched</span>

@@ -104,21 +104,21 @@ const SecurityCenter = {
         const evidenceHtml = hasEvidence
           ? evList.slice(0, 8).map(ev => {
               const txt = typeof ev === 'string' ? ev : JSON.stringify(ev);
-              return `<div class="font-monospace small text-light py-1 px-2 rounded mb-1" style="background:rgba(0,0,0,0.35); border-left:2px solid #38bdf8; word-break:break-all;">${LP.escHtml(txt)}</div>`;
+              return `<div class="font-monospace small py-1 px-2 rounded mb-1" style="background:var(--pk-surface-1); color:var(--text-primary); border:1px solid var(--pk-border); border-left:2px solid #38bdf8; word-break:break-all;">${LP.escHtml(txt)}</div>`;
             }).join('')
           : '<div class="small text-muted fst-italic">Tidak ada payload evidence tambahan pada alert ini.</div>';
 
         const remList = Array.isArray(a.remediation) && a.remediation.length > 0
           ? a.remediation
           : ['Periksa log sistem terkait dan blokir IP sumber di Edge Gateway bila terbukti berbahaya.'];
-        const remediationHtml = `<ol class="mb-0 ps-3 small text-light" style="line-height:1.6;">${remList.map(step => `<li>${LP.escHtml(step)}</li>`).join('')}</ol>`;
+        const remediationHtml = `<ol class="mb-0 ps-3 small" style="line-height:1.6; color:var(--text-primary);">${remList.map(step => `<li>${LP.escHtml(step)}</li>`).join('')}</ol>`;
 
         const canBlockIp = a.srcIp && a.srcIp !== 'host';
         const btnBlockIp = canBlockIp
           ? LP.registerInlineHandler('click', () => SecurityCenter.quickBlockAlertIp(a.srcIp, a.ruleId))
           : '';
 
-        return `<tr style="border-bottom:1px solid rgba(255,255,255,0.05); font-size:12.5px;">
+        return `<tr style="border-bottom:1px solid var(--pk-border); font-size:12.5px;">
           <td class="text-center">
             <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" data-lp-on-click="${btnToggle}" title="Detail &amp; Saran Penanganan">
               <i id="${chevId}" class="bi bi-chevron-right"></i>
@@ -141,7 +141,7 @@ const SecurityCenter = {
             </div>
           </td>
         </tr>
-        <tr id="${detailRowId}" class="d-none" style="background:rgba(15,23,42,0.65); border-bottom:1px solid rgba(255,255,255,0.08);">
+        <tr id="${detailRowId}" class="d-none xdr-detail-row" style="background:var(--pk-surface-2); border-bottom:1px solid var(--pk-border);">
           <td colspan="8" class="p-3">
             <div class="row g-3">
               <div class="col-12 col-lg-6">
@@ -649,7 +649,7 @@ const SecurityCenter = {
       const res = await this._req('GET', '/api/hijack/ssh-ca');
       const d = res?.data || {};
       wrap.innerHTML = d.initialized
-        ? `<div class="text-success mb-1"><i class="bi bi-check-circle me-1"></i>CA Ready (add to <code>TrustedUserCAKeys</code>)</div><code class="d-block p-2 rounded" style="background:rgba(0,0,0,0.25); font-size:10px; word-break:break-all;">${LP.escHtml(d.publicKey || '')}</code>`
+        ? `<div class="text-success mb-1"><i class="bi bi-check-circle me-1"></i>CA Ready (add to <code>TrustedUserCAKeys</code>)</div><code class="d-block p-2 rounded" style="background:var(--pk-surface-2); color:var(--text-primary); border:1px solid var(--pk-border); font-size:10px; word-break:break-all;">${LP.escHtml(d.publicKey || '')}</code>`
         : '<span class="text-warning">SSH CA not initialized yet. Click Init CA.</span>';
       const certs = LP.asArray(d.certs);
       if (!certs.length) {
@@ -1314,7 +1314,7 @@ const SecurityCenter = {
       }
       box.innerHTML = items.map(it => {
         const sevColor = it.severity === 'critical' ? '#ef4444' : it.severity === 'high' ? '#f59e0b' : it.severity === 'medium' ? '#38bdf8' : '#94a3b8';
-        return `<div class="d-flex gap-3 p-2 mb-2 rounded" style="background:rgba(0,0,0,0.22); border-left:3px solid ${sevColor};">
+        return `<div class="d-flex gap-3 p-2 mb-2 rounded" style="background:var(--pk-surface-2); border-left:3px solid ${sevColor};">
           <div class="font-mono small text-muted" style="min-width:140px; flex-shrink:0;">${LP.escHtml(String(it.timestamp || '').replace('T', ' ').slice(0, 19))}</div>
           <div class="flex-grow-1" style="min-width:0;">
             <div class="d-flex align-items-center gap-2 flex-wrap">
@@ -1408,12 +1408,12 @@ const SecurityCenter = {
       const d = res?.data || {};
       const matches = LP.asArray(d.matches);
       out.style.display = 'block';
-      out.innerHTML = `<div class="p-2 rounded" style="background:rgba(0,0,0,0.3); border:1px solid var(--glass-border);">
+      out.innerHTML = `<div class="p-2 rounded" style="background:var(--pk-surface-2); border:1px solid var(--pk-border);">
         <div class="d-flex justify-content-between small mb-2">
           <span><strong>Dry-Run Result:</strong> scanned ${Number(d.scanned || 0)} events, <span class="text-warning">${Number(d.matchedCount || 0)} match(es)</span></span>
         </div>
-        <pre class="small font-mono text-info p-2 rounded mb-2" style="background:#050811; max-height:130px; overflow:auto;">${LP.escHtml(d.generatedYaml || '')}</pre>
-        ${matches.slice(0, 5).map(m => `<div class="small font-mono text-light text-truncate py-1" style="border-top:1px solid rgba(255,255,255,0.06);">[${LP.escHtml(m.source)}] ${LP.escHtml(m.srcIp)} — ${LP.escHtml(m.preview)}</div>`).join('')}
+        <pre class="small font-mono text-info p-2 rounded mb-2" style="background:var(--pk-surface-1); color:var(--text-primary); border:1px solid var(--pk-border); max-height:130px; overflow:auto;">${LP.escHtml(d.generatedYaml || '')}</pre>
+        ${matches.slice(0, 5).map(m => `<div class="small font-mono text-truncate py-1" style="color:var(--text-primary); border-top:1px solid var(--pk-border);">[${LP.escHtml(m.source)}] ${LP.escHtml(m.srcIp)} — ${LP.escHtml(m.preview)}</div>`).join('')}
       </div>`;
     } catch (err) {
       LP.toast(err.message || 'Dry-run failed', 'error');
@@ -1530,7 +1530,7 @@ const SecurityCenter = {
       listEl.innerHTML = sessions.map(s => {
         const hOpen = LP.registerInlineHandler('click', () => SecurityCenter.openRecording(s.id));
         const hDel = LP.registerInlineHandler('click', (e) => { e.stopPropagation(); SecurityCenter.deleteRecording(s.id, s.username); });
-        return `<div class="p-2 mb-2 rounded" style="background:rgba(0,0,0,0.22); border:1px solid var(--glass-border); cursor:pointer;" data-lp-on-click="${hOpen}">
+        return `<div class="p-2 mb-2 rounded" style="background:var(--pk-surface-2); border:1px solid var(--pk-border); cursor:pointer;" data-lp-on-click="${hOpen}">
           <div class="d-flex justify-content-between align-items-center">
             <strong class="small text-light"><i class="bi bi-person-circle me-1 text-info"></i>${LP.escHtml(s.username)}</strong>
             <button class="btn btn-sm btn-outline-danger py-0 px-1" style="font-size:10px;" data-lp-on-click="${hDel}" title="Delete"><i class="bi bi-trash"></i></button>
