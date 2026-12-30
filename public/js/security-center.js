@@ -182,14 +182,32 @@ const SecurityCenter = {
   },
 
   async quickBlockAlertIp(ip, ruleId) {
-    if (!(await LP.confirm(`Blokir IP ${ip} di Edge Gateway?`, 'Blokir IP Penyerang'))) return;
+    const targets = String(ip || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(s => s && s !== 'host');
+    if (!targets.length) {
+      LP.warning('Tidak ada IP publik valid untuk diblokir.');
+      return;
+    }
+    const label = targets.length === 1 ? `IP ${targets[0]}` : `${targets.length} IP (${targets.join(', ')})`;
+    if (!(await LP.confirm(`Blokir ${label} di Edge Gateway?`, 'Blokir IP Penyerang'))) return;
     try {
-      await this._req('POST', '/api/gateway/block', {
-        ip,
-        reason: `Blocked from XDR Alert ${ruleId || ''}`.trim(),
-      });
-      LP.success(`IP ${ip} berhasil diblokir.`);
-      await Promise.all([this.loadOverview(), this.loadGatewayBlocked?.()]);
+      const reason = `Blocked from XDR Alert ${ruleId || ''}`.trim();
+      const results = await Promise.allSettled(
+        targets.map(target => this._req('POST', '/api/gateway/blocklist', { target, reason, hours: 24 }))
+      );
+      const okCount = results.filter(r => r.status === 'fulfilled').length;
+      const failCount = results.length - okCount;
+      if (okCount > 0 && failCount === 0) {
+        LP.success(`${label} berhasil diblokir.`);
+      } else if (okCount > 0) {
+        LP.warning(`${okCount} IP berhasil diblokir, ${failCount} gagal.`);
+      } else {
+        const firstErr = results[0]?.reason?.message || results[0]?.reason || 'Request failed';
+        throw new Error(firstErr);
+      }
+      await Promise.all([this.loadOverview(), this.loadBlocklist(), this.loadGatewayStatus()]);
     } catch (err) {
       LP.error('Gagal memblokir IP: ' + (err.message || err));
     }

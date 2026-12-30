@@ -57,6 +57,8 @@ const LPCommandPalette = (() => {
     document.querySelectorAll('#lpDesktopSidebar a.lp-side-link, #mobileSidebar a.lp-nav-link').forEach((a) => {
       const href = a.getAttribute('href');
       if (!href || href === '#' || seen.has(href)) return;
+      if (a.style.display === 'none') return;
+      if (typeof window.LP?.canAccessPath === 'function' && !window.LP.canAccessPath(href)) return;
       seen.add(href);
       const iconEl = a.querySelector('i');
       const iconClass = iconEl ? iconEl.className : 'bi bi-arrow-right-circle';
@@ -82,6 +84,7 @@ const LPCommandPalette = (() => {
         if (!Array.isArray(hub?.items)) return;
         hub.items.forEach((it) => {
           if (!it?.href || seen.has(it.href)) return;
+          if (typeof window.LP?.canAccessPath === 'function' && !window.LP.canAccessPath(it.href)) return;
           seen.add(it.href);
           const icon = it.icon ? `bi ${it.icon}` : 'bi bi-grid';
           collected.push({

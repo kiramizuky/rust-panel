@@ -102,6 +102,8 @@ const LP = {
         try {
           await this.fetchProfile();
           this.updateUserUI();
+          this.applyRbacNavigation();
+          this.enforceRouteRbac();
           this.startSessionKeepAlive();
           this.initGlobalSocket();
           this.checkPanelUpdateDaily().catch(() => {});
@@ -493,6 +495,203 @@ const LP = {
     },
   ],
 
+  ROUTE_PERMISSIONS: {
+    '/dashboard': ['dashboard'],
+    '/monitor': ['monitor'],
+    '/analytics': ['analytics'],
+    '/terminal': ['terminal'],
+    '/filemanager': ['filemanager'],
+    '/system': ['system'],
+    '/power': ['system'],
+    '/gpu': ['system'],
+    '/iot': ['system'],
+    '/tailscale': ['system'],
+    '/cloudflare': ['system'],
+    '/cron': ['cron'],
+    '/n8n': ['cron'],
+    '/websites': ['websites'],
+    '/caddy': ['websites'],
+    '/deploy': ['websites'],
+    '/cdn': ['websites'],
+    '/apache': ['apache'],
+    '/ssl': ['ssl'],
+    '/docker': ['docker'],
+    '/nodejs': ['nodejs'],
+    '/python': ['python'],
+    '/dns': ['dns'],
+    '/database': ['database'],
+    '/mongodb': ['mongodb'],
+    '/redis-manager': ['redis'],
+    '/backup': ['backup'],
+    '/security-center': ['security', 'vulnerabilities'],
+    '/waf': ['waf'],
+    '/vulnerabilities': ['vulnerabilities'],
+    '/firewall': ['firewall'],
+    '/autoheal': ['autoheal'],
+    '/ai-repair': ['autoheal'],
+    '/alerts': ['alerts'],
+    '/whatsapp': ['alerts'],
+    '/mail': ['alerts'],
+    '/cluster': ['cluster'],
+    '/plugins': ['plugins'],
+    '/updater': ['updater'],
+    '/settings/users': ['users'],
+    '/settings/roles': ['roles'],
+    '/settings/audit': ['system'],
+    '/settings/password-policy': ['settings'],
+    '/settings/auth': ['settings'],
+    '/settings/profile': null,
+    '/settings/themes': null,
+    '/settings/changelog': null,
+    '/api-docs': null,
+  },
+
+  hasPermission(resource, action = 'read') {
+    const user = this.state.user;
+    if (!user) return true;
+    if (user.isSuperAdmin === true) return true;
+    const rawPerms = user.role?.permissions;
+    const perms = Array.isArray(rawPerms) ? rawPerms : [];
+    for (const p of perms) {
+      if (typeof p === 'string') {
+        const s = p.trim();
+        if (s === '*' || s === `${resource}:*` || s === `${resource}:${action}`) return true;
+        if (action === 'manage' && ['create', 'update', 'delete', 'execute'].some(a => s === `${resource}:${a}`)) {
+          return true;
+        }
+      } else if (p && typeof p === 'object' && p.resource === resource && Array.isArray(p.actions)) {
+        if (p.actions.includes('*') || p.actions.includes(action)) return true;
+        if (action === 'manage' && ['create', 'update', 'delete', 'execute'].some(a => p.actions.includes(a))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  },
+
+  getRouteResources(path) {
+    const p = String(path || '/').split('?')[0].split('#')[0];
+    let bestPrefix = '';
+    let matched = undefined;
+    for (const [prefix, resources] of Object.entries(this.ROUTE_PERMISSIONS)) {
+      if (p === prefix || p.startsWith(prefix + '/')) {
+        if (prefix.length > bestPrefix.length) {
+          bestPrefix = prefix;
+          matched = resources;
+        }
+      }
+    }
+    return matched === undefined ? null : matched;
+  },
+
+  canAccessPath(path) {
+    const resources = this.getRouteResources(path);
+    if (resources === null) return true;
+    return resources.some(r => this.hasPermission(r, 'read'));
+  },
+
+  getFirstAllowedPath() {
+    const candidates = [
+      '/dashboard',
+      '/monitor',
+      '/websites',
+      '/docker',
+      '/database',
+      '/security-center',
+      '/settings/profile',
+    ];
+    for (const c of candidates) {
+      if (this.canAccessPath(c)) return c;
+    }
+    return '/settings/profile';
+  },
+
+  applyRbacNavigation() {
+    if (!this.state.user) return;
+    const hubs = Array.isArray(this.MODULE_HUBS) ? this.MODULE_HUBS : [];
+
+    document.querySelectorAll('#lpDesktopSidebar a.lp-side-link, #mobileNavDrawer a.lp-nav-link, .offcanvas-body a.lp-nav-link').forEach(a => {
+      const href = a.getAttribute('href');
+      if (!href || href === '#') return;
+      const hub = hubs.find(h => h.parent === href);
+      if (hub && !this.canAccessPath(href)) {
+        const firstAllowed = (hub.items || []).find(it => this.canAccessPath(it.href));
+        if (firstAllowed) {
+          a.setAttribute('href', firstAllowed.href);
+          a.style.display = '';
+        } else {
+          a.style.display = 'none';
+        }
+      } else if (!this.canAccessPath(href)) {
+        a.style.display = 'none';
+      } else {
+        a.style.display = '';
+      }
+    });
+
+    document.querySelectorAll('#lpDesktopSidebar .lp-side-group').forEach(group => {
+      const links = Array.from(group.querySelectorAll('a.lp-side-link'));
+      if (links.length === 0) return;
+      const anyVisible = links.some(l => l.style.display !== 'none');
+      group.style.display = anyVisible ? '' : 'none';
+    });
+
+    document.querySelectorAll('#lpMobileDock a[href], #lpQuickSheet a[href], .settings-nav a[href]').forEach(a => {
+      const href = a.getAttribute('href');
+      if (!href || href === '#') return;
+      if (!this.canAccessPath(href)) {
+        a.style.display = 'none';
+      } else {
+        a.style.display = '';
+      }
+    });
+
+    this.renderModuleHubBar(window.location.pathname);
+  },
+
+  enforceRouteRbac() {
+    if (!this.state.user) return true;
+    const path = window.location.pathname;
+    if (this.canAccessPath(path)) return true;
+
+    this.state.routeAccessDenied = true;
+    const resources = this.getRouteResources(path) || [];
+    const reqLabel = resources.map(r => `${r}:read`).join(' atau ');
+    const roleName = this.state.user.role?.name || 'User';
+    const fallback = this.getFirstAllowedPath();
+
+    const hubBar = document.getElementById('lpModuleHubBar');
+    if (hubBar) {
+      hubBar.style.display = 'none';
+      hubBar.innerHTML = '';
+    }
+
+    const container = document.querySelector('.lp-container');
+    if (container) {
+      container.innerHTML = `
+        <div class="lp-glass-card mx-auto my-5 p-4 p-md-5 text-center" style="max-width:540px; border:1px solid var(--pk-border); background:var(--pk-surface-1); border-radius:16px;">
+          <div class="mx-auto mb-3 d-flex align-items-center justify-content-center" style="width:64px; height:64px; border-radius:16px; background:rgba(239,68,68,0.12); color:#ef4444; border:1px solid rgba(239,68,68,0.28);">
+            <i class="bi bi-shield-lock-fill" style="font-size:28px;"></i>
+          </div>
+          <div class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 mb-2">403 Forbidden</div>
+          <h4 class="fw-bold mb-2" style="color:var(--text-primary);">Akses Ditolak</h4>
+          <p class="mb-3" style="color:var(--text-secondary); font-size:13.5px;">
+            Role Anda (<strong>${this.escHtml(roleName)}</strong>) tidak memiliki izin untuk membuka halaman ini.
+          </p>
+          <div class="p-2 px-3 rounded mb-4 font-mono" style="display:inline-block; font-size:12px; background:var(--pk-surface-2); border:1px solid var(--pk-border); color:var(--text-secondary);">
+            Required: <strong>${this.escHtml(reqLabel)}</strong>
+          </div>
+          <div>
+            <a href="${this.escHtml(fallback)}" class="btn-lp btn-lp-primary" style="text-decoration:none;">
+              <i class="bi bi-arrow-left me-1"></i>Kembali ke Halaman yang Diizinkan
+            </a>
+          </div>
+        </div>
+      `;
+    }
+    return false;
+  },
+
   renderModuleHubBar(path) {
     const bar = document.getElementById('lpModuleHubBar');
     if (!bar) return null;
@@ -504,12 +703,18 @@ const LP = {
       bar.innerHTML = '';
       return null;
     }
+    const visibleItems = hub.items.filter(it => this.canAccessPath(it.href));
+    if (visibleItems.length <= 1) {
+      bar.style.display = 'none';
+      bar.innerHTML = '';
+      return hub.parent;
+    }
     bar.style.display = 'block';
     bar.innerHTML = `
       <div class="lp-glass-card d-flex align-items-center gap-2 flex-wrap px-3 py-2" style="border-radius:12px;">
         <span class="small text-muted fw-semibold me-1" style="font-size:11px; text-transform:uppercase; letter-spacing:0.4px;">${this.escHtml(hub.label)}</span>
         <div class="d-flex align-items-center gap-1 flex-wrap">
-          ${hub.items.map(it => {
+          ${visibleItems.map(it => {
             const active = path === it.href || path.startsWith(it.href + '/');
             return `<a href="${it.href}" class="btn-lp ${active ? 'btn-lp-primary' : 'btn-lp-ghost'} btn-lp-sm" style="padding:5px 12px; font-size:12px; text-decoration:none;"><i class="bi ${it.icon} me-1"></i>${this.escHtml(it.label)}</a>`;
           }).join('')}
