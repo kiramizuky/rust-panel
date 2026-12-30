@@ -2,7 +2,7 @@
 {% block body %}
 <div class="row g-4 align-items-start">
   <!-- Left Side: Navigation -->
-  <div class="col-12 col-lg-4">
+  <div class="col-12 col-lg-3">
     <div class="settings-sidebar">
       <div class="settings-sidebar-header">
         <div style="position:relative;display:inline-block;">
@@ -14,10 +14,14 @@
         <p class="settings-sidebar-sub">Customize panel appearance</p>
       </div>
       <div class="settings-nav">
+        <div class="settings-nav-group">Account</div>
         <a href="/settings/profile" class="settings-nav-item"><i class="bi bi-person"></i> My Profile</a>
+        <div class="settings-nav-group">Access &amp; Identity</div>
         <a href="/settings/users" class="settings-nav-item"><i class="bi bi-people"></i> Users</a>
-        <a href="/settings/roles" class="settings-nav-item"><i class="bi bi-shield-lock"></i> Roles &amp; Permissions</a>
-        <a href="/settings/password-policy" class="settings-nav-item"><i class="bi bi-lock-fill"></i> Password Policy</a>
+        <a href="/settings/roles" class="settings-nav-item"><i class="bi bi-shield-lock"></i> Roles &amp; RBAC</a>
+        <a href="/settings/auth" class="settings-nav-item"><i class="bi bi-key"></i> SSO / LDAP / OIDC</a>
+        <a href="/settings/password-policy" class="settings-nav-item"><i class="bi bi-lock"></i> Password Policy</a>
+        <div class="settings-nav-group">Appearance &amp; System</div>
         <a href="/settings/themes" class="settings-nav-item active"><i class="bi bi-palette"></i> Themes</a>
         <a href="/settings/audit" class="settings-nav-item"><i class="bi bi-journal-text"></i> Audit Log</a>
         <a href="/settings/changelog" class="settings-nav-item"><i class="bi bi-file-earmark-text"></i> Changelog</a>
@@ -26,7 +30,7 @@
   </div>
 
   <!-- Right Side: Themes -->
-  <div class="col-12 col-lg-8">
+  <div class="col-12 col-lg-9">
     <!-- Built-in Themes -->
     <div class="lp-glass-card mb-3">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
@@ -65,6 +69,13 @@
             <div style="width:36px;height:36px;border-radius:50%;background:#282a36;border:2px solid #bd93f9;margin:0 auto 8px;"></div>
             <div style="font-weight:600;font-size:13px;">Dracula</div>
             <div style="font-size:10px;color:var(--text-muted);">Purple accent</div>
+          </div>
+        </div>
+        <div class="col-6 col-md-3">
+          <div class="lp-glass-card theme-option" data-theme="high-contrast" data-lp-click="ThemesPage.selectBuiltin" data-lp-arg="high-contrast" style="padding:16px;text-align:center;cursor:pointer;">
+            <div style="width:36px;height:36px;border-radius:50%;background:#000000;border:2px solid #fde047;margin:0 auto 8px;"></div>
+            <div style="font-weight:600;font-size:13px;">High Contrast</div>
+            <div style="font-size:10px;color:var(--text-muted);">WCAG AAA</div>
           </div>
         </div>
       </div>

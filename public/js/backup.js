@@ -47,6 +47,8 @@ const BackupPage = {
 
     if (tabId === 'snapshots') {
       this.loadSnapshots();
+    } else if (tabId === 's3') {
+      this.loadDrDrillHistory();
     }
   },
 
@@ -1215,6 +1217,88 @@ const BackupPage = {
     } catch (err) {
       LP.loading(false);
       LP.toast(err.message || 'Rollback error', 'error');
+    }
+  },
+
+  applyS3Preset(provider) {
+    const presets = {
+      aws: { endpoint: '', region: 'us-east-1', label: 'AWS S3' },
+      r2: { endpoint: 'https://<ACCOUNT_ID>.r2.cloudflarestorage.com', region: 'auto', label: 'Cloudflare R2' },
+      b2: { endpoint: 'https://s3.us-west-004.backblazeb2.com', region: 'us-west-004', label: 'Backblaze B2' },
+      minio: { endpoint: 'http://127.0.0.1:9000', region: 'us-east-1', label: 'MinIO' },
+    };
+    const p = presets[provider];
+    if (!p) return;
+    const ep = document.getElementById('s3Endpoint');
+    const rg = document.getElementById('s3Region');
+    if (ep) ep.value = p.endpoint;
+    if (rg) rg.value = p.region;
+    LP.toast(`Preset applied: ${p.label}`, 'info');
+  },
+
+  async syncOffsiteNow() {
+    try {
+      const res = await LP.post('/backup/sync', {});
+      if (res?.success) {
+        LP.toast(res.message || 'Offsite backup sync started', 'success');
+      } else {
+        LP.toast(res?.message || 'Failed to start offsite sync', 'error');
+      }
+    } catch (err) {
+      LP.toast(err.message || 'Sync error', 'error');
+    }
+  },
+
+  async runDrDrill() {
+    const btn = document.getElementById('btnRunDrDrill');
+    const orig = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Verifying...';
+    }
+    try {
+      const res = await LP.post('/backup/dr-drill', {});
+      if (res?.success) {
+        const d = res.data || {};
+        LP.toast(`DR Drill ${d.passed === false ? 'FAILED' : 'PASSED'} (${d.durationMs ?? 0}ms)`, d.passed === false ? 'error' : 'success');
+        await this.loadDrDrillHistory();
+      } else {
+        LP.toast(res?.message || 'DR Drill failed', 'error');
+      }
+    } catch (err) {
+      LP.toast(err.message || 'DR Drill error', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = orig;
+      }
+    }
+  },
+
+  async loadDrDrillHistory() {
+    const el = document.getElementById('drDrillHistoryList');
+    if (!el) return;
+    try {
+      const res = await LP.get('/backup/dr-drill/history');
+      const items = LP.asArray(res?.data, 'history');
+      if (!items.length) {
+        el.innerHTML = '<div style="padding:6px;text-align:center;color:var(--text-muted);">No drill history yet.</div>';
+        return;
+      }
+      el.innerHTML = items.slice(0, 5).map(item => {
+        const ok = item.passed !== false && item.status !== 'failed';
+        const badge = ok
+          ? '<span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25">PASS</span>'
+          : '<span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25">FAIL</span>';
+        const ts = item.ranAt || item.createdAt || item.timestamp || '';
+        const dur = item.durationMs ? `${item.durationMs}ms` : '';
+        return `<div class="d-flex justify-content-between align-items-center py-1" style="border-bottom:1px solid var(--pk-border);">
+          <span>${badge} <span class="font-mono ms-1">${LP.escHtml(item.archive || item.file || 'snapshot')}</span></span>
+          <span class="text-muted font-mono" style="font-size:10.5px;">${LP.escHtml(dur)} ${ts ? '· ' + LP.escHtml(String(ts).slice(0, 10)) : ''}</span>
+        </div>`;
+      }).join('');
+    } catch {
+      el.innerHTML = '<div style="padding:6px;text-align:center;color:var(--text-muted);">Unable to load drill history.</div>';
     }
   },
 

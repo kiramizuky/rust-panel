@@ -470,13 +470,130 @@ pub async fn install_rclone(
     Ok(ok(json!({ "processId": process_id }), "Instalasi Rclone dimulai"))
 }
 
-pub async fn test_remote(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn test_remote(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+) -> Result<impl IntoResponse, AppError> {
     user.require_permission("backup", "read")?;
     let rclone_ok = panelku_core::guard::run_safe_command("which", &["rclone"], 2000).await.ok;
     let aws_ok = panelku_core::guard::run_safe_command("which", &["aws"], 2000).await.ok;
+    let s3_raw: Option<Option<String>> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'backup_remote_s3'")
+            .fetch_optional(&ctx.db)
+            .await
+            .ok()
+            .flatten();
+    let meta: Value = s3_raw
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+    let bucket = meta["bucketOrRemote"].as_str().unwrap_or("");
+    let endpoint = meta["endpoint"].as_str().unwrap_or("");
+    let configured = !bucket.trim().is_empty();
+    let encryption_enabled = meta["encryptedSecret"].as_str().is_some();
+
     Ok(ok(
-        json!({ "rcloneInstalled": rclone_ok, "awsCliInstalled": aws_ok }),
+        json!({
+            "rcloneInstalled": rclone_ok,
+            "awsCliInstalled": aws_ok,
+            "configured": configured,
+            "provider": "s3",
+            "bucket": bucket,
+            "endpoint": endpoint,
+            "encryptionEnabled": encryption_enabled,
+        }),
         "Status remote backup tool diperiksa",
+    ))
+}
+
+pub async fn encrypt_snapshot(
+    user: AuthUser,
+    State(ctx): State<DataCtx>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("backup", "manage")?;
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT snapshot_path FROM backup_snapshots WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(&ctx.db)
+            .await?;
+    let (src_path,) = row.ok_or_else(|| AppError::NotFound("Snapshot tidak ditemukan".into()))?;
+    if src_path.ends_with(".enc") {
+        return Err(AppError::BadRequest("Snapshot sudah terenkripsi (.enc)".into()));
+    }
+    if !tokio::fs::try_exists(&src_path).await.unwrap_or(false) {
+        return Err(AppError::NotFound("File snapshot tidak ditemukan di disk".into()));
+    }
+
+    let enc_key_plain = format!("pk-snap-{}", id);
+    let derived_key = panelku_core::audit::sha256_hex(
+        ctx.vault
+            .encrypt(&enc_key_plain)
+            .unwrap_or_else(|_| enc_key_plain.clone())
+            .as_bytes(),
+    );
+    let dst_path = format!("{src_path}.enc");
+
+    let output = tokio::process::Command::new("openssl")
+        .args([
+            "enc",
+            "-aes-256-cbc",
+            "-pbkdf2",
+            "-salt",
+            "-in",
+            &src_path,
+            "-out",
+            &dst_path,
+            "-pass",
+            "env:PANELKU_ENC_KEY",
+        ])
+        .env("PANELKU_ENC_KEY", &derived_key)
+        .output()
+        .await
+        .map_err(|e| AppError::Internal(format!("Gagal menjalankan openssl: {e}")))?;
+
+    if !output.status.success() {
+        let _ = tokio::fs::remove_file(&dst_path).await;
+        return Err(AppError::Internal(format!(
+            "Enkripsi snapshot gagal: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+
+    let bytes = tokio::fs::read(&dst_path)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let sha = panelku_core::audit::sha256_hex(&bytes);
+    let size_bytes = bytes.len() as i64;
+
+    sqlx::query(
+        "UPDATE backup_snapshots SET snapshot_path = ?1, size_bytes = ?2 WHERE id = ?3",
+    )
+    .bind(&dst_path)
+    .bind(size_bytes)
+    .bind(&id)
+    .execute(&ctx.db)
+    .await?;
+
+    let _ = tokio::fs::remove_file(&src_path).await;
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "backup.encrypt_snapshot",
+        "backup",
+        Some(dst_path.clone()),
+        None,
+    );
+
+    Ok(ok(
+        json!({
+            "id": id,
+            "encryptedPath": dst_path,
+            "sha256": sha,
+            "sizeBytes": size_bytes,
+        }),
+        "Snapshot berhasil dienkripsi (AES-256-CBC PBKDF2)",
     ))
 }
 

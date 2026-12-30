@@ -2894,6 +2894,125 @@ pre.font-mono {
   color: #64748b !important;
 }
 
+/* ==========================================================================
+   Roadmap v7-1: High-Contrast WCAG AAA Theme
+   ========================================================================== */
+:root.high-contrast,
+:root[data-theme="high-contrast"] {
+  --bg-primary: #000000;
+  --bg-secondary: #0a0a0a;
+  --pk-canvas: #000000;
+  --pk-surface-1: #0a0a0a;
+  --pk-surface-2: #141414;
+  --pk-surface-3: #1f1f1f;
+  --pk-border: #ffffff;
+  --pk-border-strong: #fde047;
+  --glass-border: #94a3b8;
+  --text-primary: #ffffff;
+  --text-secondary: #f1f5f9;
+  --text-muted: #e5e7eb;
+  --accent-primary: #fde047;
+  --accent-success: #4ade80;
+  --accent-warning: #facc15;
+  --accent-danger: #ff6b6b;
+  --accent-info: #38bdf8;
+}
+
+:root.high-contrast body,
+:root[data-theme="high-contrast"] body {
+  background: #000000 !important;
+  color: #ffffff !important;
+}
+
+:root.high-contrast .lp-glass-card,
+:root.high-contrast .pk-stat-card,
+:root.high-contrast .pk-cockpit-strip,
+:root.high-contrast .settings-sidebar,
+:root.high-contrast .settings-section,
+:root.high-contrast .modal-content,
+:root.high-contrast .lp-sidebar {
+  background: #0a0a0a !important;
+  border: 2px solid #e5e7eb !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+
+:root.high-contrast .btn-lp-primary {
+  background: #fde047 !important;
+  color: #000000 !important;
+  border: 2px solid #fde047 !important;
+  font-weight: 700 !important;
+}
+
+:root.high-contrast .btn-lp-ghost {
+  background: #141414 !important;
+  color: #ffffff !important;
+  border: 1.5px solid #e5e7eb !important;
+}
+
+:root.high-contrast a:focus-visible,
+:root.high-contrast button:focus-visible,
+:root.high-contrast input:focus-visible,
+:root.high-contrast select:focus-visible,
+:root.high-contrast textarea:focus-visible {
+  outline: 3px solid #fde047 !important;
+  outline-offset: 2px !important;
+}
+
+:root.high-contrast .lp-input,
+:root.high-contrast .form-control,
+:root.high-contrast .form-select {
+  background: #000000 !important;
+  color: #ffffff !important;
+  border: 2px solid #e5e7eb !important;
+}
+
+/* Dashboard preset helper */
+.pk-widget-muted {
+  opacity: 0.48;
+  transition: opacity 0.2s ease;
+}
+.pk-widget-muted:hover {
+  opacity: 1;
+}
+
+/* ==========================================================================
+   Settings Shell v7: Sticky Grouped Sidebar & Uniform Spacing
+   ========================================================================== */
+@media (min-width: 992px) {
+  .settings-sidebar {
+    position: sticky;
+    top: 82px;
+  }
+  .settings-sidebar-header {
+    padding: 18px 16px;
+  }
+}
+
+.settings-nav-group {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 10px 12px 4px;
+}
+
+.settings-nav-group:first-child {
+  padding-top: 4px;
+}
+
+@media (max-width: 991.98px) {
+  .settings-nav-group {
+    display: none;
+  }
+}
+
+.settings-content .lp-glass-card,
+.settings-section {
+  border-radius: var(--pk-radius-lg);
+}
+
 
 
 

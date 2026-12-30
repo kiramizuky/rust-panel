@@ -199,6 +199,7 @@
   </div>
 </div>
 
+<script src="/js/plugin-ui-sdk.js?v={{ assetVersion }}"></script>
 <script>
   const PluginDetailPage = (() => {
     const rootEl = document.getElementById('pluginDetailRoot');
@@ -281,6 +282,14 @@
       const editor = document.getElementById('plConfigFileEditor');
       if (pathLbl) pathLbl.textContent = ws.configFilePath || 'Stored in panel database (no flat config file)';
       if (editor) editor.value = ws.configFileContent || '';
+
+      // Declarative Plugin UI SDK v1.0 support
+      if (ws.uiManifest && window.PanelKuPluginUI) {
+        window.PanelKuPluginUI.render(box, ws.uiManifest, (action) => {
+          runAction(action);
+        });
+        return;
+      }
 
       if (mode === 'adguard') {
         const upstreams = LP.asArray(d.upstreamDns).join('\n') || '1.1.1.1\n8.8.8.8\nhttps://dns.cloudflare.com/dns-query';

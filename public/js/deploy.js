@@ -91,6 +91,22 @@ const DeployPage = (() => {
       document.getElementById('gitopsHealthUrl').value = d.healthUrl || '';
       document.getElementById('gitopsNotifyUrl').value = d.notifyWebhookUrl || '';
 
+      const stratEl = document.getElementById('gitopsStrategy');
+      if (stratEl) stratEl.value = d.strategy || 'rolling';
+      const blueEl = document.getElementById('gitopsBluePort');
+      if (blueEl) blueEl.value = d.bluePort || 3001;
+      const greenEl = document.getElementById('gitopsGreenPort');
+      if (greenEl) greenEl.value = d.greenPort || 3002;
+      const slot = (d.activeSlot || 'blue').toUpperCase();
+      const slotBadge = document.getElementById('gitopsActiveSlotBadge');
+      if (slotBadge) {
+        slotBadge.textContent = `Active: ${slot}`;
+        slotBadge.dataset.slot = (d.activeSlot || 'blue').toLowerCase();
+      }
+      const slider = document.getElementById('gitopsCanarySlider');
+      if (slider) slider.value = d.canaryWeight || 0;
+      updateCanaryReadout();
+
       const whInput = document.getElementById('gitopsWebhookUrl');
       if (whInput) {
         whInput.value = `${window.location.origin}${d.webhookEndpoint || `/api/gitops/webhook/${_siteId}`}`;
@@ -133,6 +149,9 @@ const DeployPage = (() => {
       buildCommand: document.getElementById('gitopsBuildCmd')?.value || '',
       healthUrl: document.getElementById('gitopsHealthUrl')?.value.trim() || '',
       notifyWebhookUrl: document.getElementById('gitopsNotifyUrl')?.value.trim() || '',
+      strategy: document.getElementById('gitopsStrategy')?.value || 'rolling',
+      bluePort: parseInt(document.getElementById('gitopsBluePort')?.value || '3001', 10),
+      greenPort: parseInt(document.getElementById('gitopsGreenPort')?.value || '3002', 10),
     };
     try {
       const res = await LP.post(`/websites/${encodeURIComponent(_siteId)}/gitops`, payload);
@@ -485,11 +504,62 @@ const DeployPage = (() => {
     }
   }
 
+  function updateCanaryReadout() {
+    const slider = document.getElementById('gitopsCanarySlider');
+    const readout = document.getElementById('gitopsCanaryReadout');
+    if (!slider || !readout) return;
+    const standby = parseInt(slider.value || '0', 10);
+    readout.textContent = `${standby}% standby / ${100 - standby}% active`;
+  }
+
+  async function _switchTraffic(payload, okMsg) {
+    if (!_siteId) return;
+    try {
+      const res = await LP.post(`/websites/${encodeURIComponent(_siteId)}/gitops/traffic`, payload);
+      if (res?.success) {
+        LP.toast(okMsg || res.message || 'Traffic updated', 'success');
+        await loadConfig();
+      } else {
+        LP.toast(res?.message || 'Traffic switch failed', 'error');
+      }
+    } catch (err) {
+      LP.toast('Traffic switch error: ' + (err?.message || err), 'error');
+    }
+  }
+
+  async function applyTrafficSplit() {
+    const slotBadge = document.getElementById('gitopsActiveSlotBadge');
+    const activeSlot = slotBadge?.dataset.slot || 'blue';
+    const canaryWeight = parseInt(document.getElementById('gitopsCanarySlider')?.value || '0', 10);
+    const bluePort = parseInt(document.getElementById('gitopsBluePort')?.value || '3001', 10);
+    const greenPort = parseInt(document.getElementById('gitopsGreenPort')?.value || '3002', 10);
+    const verifyHealth = !!document.getElementById('gitopsVerifyHealth')?.checked;
+    await _switchTraffic({ activeSlot, canaryWeight, bluePort, greenPort, verifyHealth }, `Canary split applied (${canaryWeight}% standby)`);
+  }
+
+  async function promoteStandbySlot() {
+    const slotBadge = document.getElementById('gitopsActiveSlotBadge');
+    const current = slotBadge?.dataset.slot || 'blue';
+    const next = current === 'blue' ? 'green' : 'blue';
+    const bluePort = parseInt(document.getElementById('gitopsBluePort')?.value || '3001', 10);
+    const greenPort = parseInt(document.getElementById('gitopsGreenPort')?.value || '3002', 10);
+    const verifyHealth = !!document.getElementById('gitopsVerifyHealth')?.checked;
+    await _switchTraffic({ activeSlot: next, canaryWeight: 0, bluePort, greenPort, verifyHealth }, `Promoted ${next.toUpperCase()} slot to 100%`);
+  }
+
+  async function rollbackSlot() {
+    await promoteStandbySlot();
+  }
+
   return {
     init,
     onSiteChange,
     refreshAll,
     saveConfig,
+    updateCanaryReadout,
+    applyTrafficSplit,
+    promoteStandbySlot,
+    rollbackSlot,
     rotateSecret,
     copyWebhookUrl,
     copyNewSecret,

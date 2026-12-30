@@ -78,6 +78,24 @@
                   </select>
                 </div>
               </div>
+              <div class="row g-2 mb-3">
+                <div class="col-md-4">
+                  <label class="form-label" for="gitopsStrategy">Deploy Strategy</label>
+                  <select class="lp-input w-100" id="gitopsStrategy">
+                    <option value="rolling">Rolling (Standard)</option>
+                    <option value="blue-green">Blue-Green (Zero-Downtime)</option>
+                    <option value="canary">Canary (Weighted Split)</option>
+                  </select>
+                </div>
+                <div class="col-6 col-md-4">
+                  <label class="form-label" for="gitopsBluePort">Blue Slot Port</label>
+                  <input type="number" class="lp-input w-100 font-mono" id="gitopsBluePort" min="1024" max="65535" value="3001">
+                </div>
+                <div class="col-6 col-md-4">
+                  <label class="form-label" for="gitopsGreenPort">Green Slot Port</label>
+                  <input type="number" class="lp-input w-100 font-mono" id="gitopsGreenPort" min="1024" max="65535" value="3002">
+                </div>
+              </div>
               <div class="mb-3">
                 <label class="form-label" for="gitopsHealthUrl">Pre-Deploy Health Check URL (optional)</label>
                 <input type="text" class="lp-input w-100" id="gitopsHealthUrl" placeholder="http://127.0.0.1:3000/health">
@@ -117,6 +135,29 @@
                 <input type="text" class="lp-input font-mono flex-fill" id="gitopsNewSecretVal" readonly style="font-size:11.5px;">
                 <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="DeployPage.copyNewSecret"><i class="bi bi-clipboard"></i></button>
               </div>
+            </div>
+          </div>
+
+          <div class="lp-glass-card mb-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <h6 class="m-0"><i class="bi bi-signpost-split me-2 text-primary"></i>Blue-Green / Canary Traffic</h6>
+              <span class="lp-badge lp-badge-primary" id="gitopsActiveSlotBadge">Active: BLUE</span>
+            </div>
+            <div class="mb-2">
+              <div class="d-flex justify-content-between align-items-center" style="font-size:11.5px;">
+                <span class="text-muted">Canary Traffic to Standby</span>
+                <strong class="font-mono" id="gitopsCanaryReadout">0% standby / 100% active</strong>
+              </div>
+              <input type="range" class="form-range mt-1" id="gitopsCanarySlider" min="0" max="100" step="5" value="0" data-lp-input="DeployPage.updateCanaryReadout">
+            </div>
+            <div class="form-check form-switch mb-3" style="font-size:12px;">
+              <input class="form-check-input" type="checkbox" id="gitopsVerifyHealth" checked>
+              <label class="form-check-label text-muted" for="gitopsVerifyHealth">Verify TCP health before switching traffic</label>
+            </div>
+            <div class="d-flex gap-2 flex-wrap">
+              <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm flex-fill" data-lp-click="DeployPage.applyTrafficSplit"><i class="bi bi-sliders me-1"></i>Apply Split</button>
+              <button type="button" class="btn-lp btn-lp-primary btn-lp-sm flex-fill" data-lp-click="DeployPage.promoteStandbySlot"><i class="bi bi-arrow-left-right me-1"></i>Promote (100%)</button>
+              <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-warning" data-lp-click="DeployPage.rollbackSlot" title="Instant slot rollback"><i class="bi bi-arrow-counterclockwise"></i></button>
             </div>
           </div>
 

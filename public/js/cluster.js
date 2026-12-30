@@ -743,26 +743,26 @@ const ClusterPage = (() => {
         k8sEl.innerHTML = `
           <div class="row g-3 mb-4">
             <div class="col-4">
-              <div class="p-3 rounded text-center" style="background:rgba(0,0,0,0.25); border:1px solid var(--glass-border);">
+              <div class="p-3 rounded text-center" style="background:var(--pk-surface-2); border:1px solid var(--pk-border);">
                 <small class="text-muted d-block font-mono" style="font-size:10px;">ENGINE</small>
-                <strong class="text-primary font-mono" style="font-size:16px;">${LP.escHtml(k.engine.toUpperCase())}</strong>
+                <strong class="text-primary font-mono" style="font-size:16px;">${LP.escHtml((k.engine || 'k8s').toUpperCase())}</strong>
               </div>
             </div>
             <div class="col-4">
-              <div class="p-3 rounded text-center" style="background:rgba(0,0,0,0.25); border:1px solid var(--glass-border);">
+              <div class="p-3 rounded text-center" style="background:var(--pk-surface-2); border:1px solid var(--pk-border);">
                 <small class="text-muted d-block font-mono" style="font-size:10px;">NODES</small>
-                <strong class="text-white font-mono" style="font-size:16px;">${k.nodeCount || 0}</strong>
+                <strong class="font-mono" style="font-size:16px; color:var(--text-primary);">${k.nodeCount || 0}</strong>
               </div>
             </div>
             <div class="col-4">
-              <div class="p-3 rounded text-center" style="background:rgba(0,0,0,0.25); border:1px solid var(--glass-border);">
+              <div class="p-3 rounded text-center" style="background:var(--pk-surface-2); border:1px solid var(--pk-border);">
                 <small class="text-muted d-block font-mono" style="font-size:10px;">ACTIVE PODS</small>
                 <strong class="text-success font-mono" style="font-size:16px;">${k.podCount || 0}</strong>
               </div>
             </div>
           </div>
 
-          <h6 class="text-white font-mono mb-2" style="font-size:12px; font-weight:700;">Cluster Nodes:</h6>
+          <h6 class="font-mono mb-2" style="font-size:12px; font-weight:700; color:var(--text-primary);">Cluster Nodes:</h6>
           <div class="table-responsive mb-4">
             <table class="lp-table" style="font-size:12px;">
               <thead>
@@ -777,16 +777,52 @@ const ClusterPage = (() => {
               <tbody>
                 ${LP.asArray(k.nodes).map(n => `
                   <tr>
-                    <td class="font-mono text-white font-weight-bold">${LP.escHtml(n.name)}</td>
-                    <td><span class="lp-badge lp-badge-success">${LP.escHtml(n.status)}</span></td>
+                    <td class="font-mono fw-bold" style="color:var(--text-primary);">${LP.escHtml(n.name)}</td>
+                    <td><span class="lp-badge ${n.status === 'Ready' ? 'lp-badge-success' : 'lp-badge-warning'}">${LP.escHtml(n.status)}</span></td>
                     <td class="font-mono text-muted">${LP.escHtml(n.roles)}</td>
                     <td class="font-mono">${LP.escHtml(n.kubeletVersion || '-')}</td>
                     <td class="text-muted">${LP.escHtml(n.osImage || '-')}</td>
                   </tr>
-                `).join('')}
+                `).join('') || '<tr><td colspan="5" class="text-center text-muted py-2">No nodes reported</td></tr>'}
               </tbody>
             </table>
           </div>
+
+          ${LP.asArray(k.deployments).length ? `
+          <h6 class="font-mono mb-2" style="font-size:12px; font-weight:700; color:var(--text-primary);">Deployments (${k.deploymentCount || 0}):</h6>
+          <div class="table-responsive mb-4">
+            <table class="lp-table" style="font-size:12px;">
+              <thead><tr><th>Namespace</th><th>Deployment</th><th>Replicas</th><th style="text-align:right;">Action</th></tr></thead>
+              <tbody>
+                ${LP.asArray(k.deployments).map(d => {
+                  const h = LP.registerInlineHandler('click', () => ClusterPage.k8sRolloutRestart(d.namespace, d.name));
+                  return `<tr>
+                    <td class="font-mono text-muted">${LP.escHtml(d.namespace)}</td>
+                    <td class="font-mono fw-semibold">${LP.escHtml(d.name)}</td>
+                    <td class="font-mono">${d.readyReplicas ?? 0}/${d.replicas ?? 0}</td>
+                    <td style="text-align:right;"><button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-on-click="${h}"><i class="bi bi-arrow-repeat me-1"></i>Restart</button></td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>` : ''}
+
+          ${LP.asArray(k.pods).length ? `
+          <h6 class="font-mono mb-2" style="font-size:12px; font-weight:700; color:var(--text-primary);">Pods (${k.podCount || 0}):</h6>
+          <div class="table-responsive" style="max-height:260px;overflow-y:auto;">
+            <table class="lp-table" style="font-size:11.5px;">
+              <thead><tr><th>Namespace</th><th>Pod</th><th>Status</th><th>Restarts</th><th>Node</th></tr></thead>
+              <tbody>
+                ${LP.asArray(k.pods).map(p => `<tr>
+                  <td class="font-mono text-muted">${LP.escHtml(p.namespace)}</td>
+                  <td class="font-mono">${LP.escHtml(p.name)}</td>
+                  <td><span class="lp-badge ${p.status === 'Running' ? 'lp-badge-success' : 'lp-badge-warning'}">${LP.escHtml(p.status)}</span></td>
+                  <td class="font-mono">${p.restarts ?? 0}</td>
+                  <td class="font-mono text-muted">${LP.escHtml(p.nodeName || '-')}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>` : ''}
         `;
       }
     } catch (err) {
@@ -797,6 +833,46 @@ const ClusterPage = (() => {
   async function refreshAll() {
     await loadFleetSummary();
     await loadNodes();
+  }
+
+  async function syncBlocklist() {
+    const btn = document.getElementById('btnSyncFleetBlocklist');
+    const origHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Syncing...';
+    }
+    try {
+      const res = await LP.post('/cluster/sync-blocklist', {});
+      if (res?.success && res.data) {
+        const d = res.data;
+        LP.toast(`Synced ${d.rulesCount ?? 0} rule(s) to ${d.synced ?? 0}/${d.totalNodes ?? 0} node(s)`, d.failed > 0 ? 'warning' : 'success');
+      } else {
+        LP.toast(res?.message || 'Failed to sync fleet blocklist', 'error');
+      }
+    } catch (err) {
+      LP.toast(err.message || 'Sync error', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+      }
+    }
+  }
+
+  async function k8sRolloutRestart(namespace, deployment) {
+    if (!(await LP.confirm(`Rollout restart deployment ${namespace}/${deployment}?`, 'K8s Rollout Restart'))) return;
+    try {
+      const res = await LP.post('/cluster/k8s/rollout-restart', { namespace, deployment });
+      if (res?.success) {
+        LP.toast(`Restarted ${namespace}/${deployment}`, 'success');
+        await loadK8sSummary();
+      } else {
+        LP.toast(res?.message || 'Rollout restart failed', 'error');
+      }
+    } catch (err) {
+      LP.toast(err.message || 'Rollout error', 'error');
+    }
   }
 
   return {
@@ -817,7 +893,9 @@ const ClusterPage = (() => {
     clearExecConsole,
     dispatchRemoteCommand,
     loadK8sSummary,
+    k8sRolloutRestart,
     refreshAll,
+    syncBlocklist,
   };
 })();
 

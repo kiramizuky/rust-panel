@@ -152,6 +152,7 @@ page_route!(page_cdn, "cdn/index.html", "CDN Manager");
 page_route!(page_iot, "iot/index.html", "IoT Manager");
 page_route!(page_security_center, "security-center/index.html", "Security Center v5");
 page_route!(page_deploy, "deploy/index.html", "GitOps Deploy");
+page_route!(page_topology, "topology/index.html", "Infrastructure Topology");
 
 async fn page_plugin_view(
     State(ctx): State<UiCtx>,
@@ -276,4 +277,5 @@ where
         .route("/iot", get(page_iot))
         .route("/security-center", get(page_security_center))
         .route("/deploy", get(page_deploy))
+        .route("/topology", get(page_topology))
 }

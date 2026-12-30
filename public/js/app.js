@@ -93,6 +93,7 @@ const LP = {
       this.initToasts();
       this.highlightActiveNav();
       this.initTheme();
+      this.initLocale();
       this.initServiceWorker();
 
       // Try to restore session
@@ -429,6 +430,7 @@ const LP = {
       items: [
         { href: '/monitor', label: 'Live Monitor', icon: 'bi-cpu' },
         { href: '/analytics', label: 'Analytics', icon: 'bi-bar-chart-fill' },
+        { href: '/topology', label: 'Topology Map', icon: 'bi-diagram-3' },
       ],
     },
     {
@@ -499,6 +501,7 @@ const LP = {
     '/dashboard': ['dashboard'],
     '/monitor': ['monitor'],
     '/analytics': ['analytics'],
+    '/topology': ['monitor', 'system'],
     '/terminal': ['terminal'],
     '/filemanager': ['filemanager'],
     '/system': ['system'],
@@ -794,12 +797,16 @@ const LP = {
   },
 
   applyTheme(theme) {
-    document.documentElement.classList.remove('light-mode');
+    document.documentElement.classList.remove('light-mode', 'high-contrast');
 
     if (theme === 'light') {
       document.documentElement.classList.add('light-mode');
       document.documentElement.style.colorScheme = 'light';
       document.documentElement.setAttribute('data-bs-theme', 'light');
+    } else if (theme === 'high-contrast') {
+      document.documentElement.classList.add('high-contrast');
+      document.documentElement.style.colorScheme = 'dark';
+      document.documentElement.setAttribute('data-bs-theme', 'dark');
     } else {
       document.documentElement.style.colorScheme = 'dark';
       document.documentElement.setAttribute('data-bs-theme', 'dark');
@@ -825,6 +832,91 @@ const LP = {
     const newTheme = current === 'light' ? 'dark' : 'light';
     localStorage.setItem('lp_theme', newTheme);
     this.applyTheme(newTheme);
+  },
+
+  // ── Lightweight i18n (EN / ID) ────────────────────────
+  I18N: {
+    en: {
+      '/dashboard': 'Dashboard',
+      '/monitor': 'Monitoring',
+      '/terminal': 'Terminal',
+      '/filemanager': 'File Manager',
+      '/system': 'System & Vault',
+      '/cron': 'Cron & Automation',
+      '/websites': 'Web Servers',
+      '/docker': 'Docker',
+      '/nodejs': 'App Runtimes',
+      '/dns': 'DNS Manager',
+      '/database': 'Databases',
+      '/backup': 'Backups',
+      '/security-center': 'Security Center',
+      '/firewall': 'Firewall',
+      '/tailscale': 'Tunnels & VPN',
+      '/autoheal': 'Alerts & Auto-Heal',
+      '/cluster': 'Cluster & Fleet',
+      '/plugins': 'Plugins',
+      '/updater': 'Updater',
+      '/settings/profile': 'Settings',
+      '/api-docs': 'API Docs',
+    },
+    id: {
+      '/dashboard': 'Dasbor',
+      '/monitor': 'Pemantauan',
+      '/terminal': 'Terminal',
+      '/filemanager': 'Manajer File',
+      '/system': 'Sistem & Vault',
+      '/cron': 'Cron & Otomasi',
+      '/websites': 'Web Server',
+      '/docker': 'Docker',
+      '/nodejs': 'Runtime App',
+      '/dns': 'Manajer DNS',
+      '/database': 'Basis Data',
+      '/backup': 'Cadangan',
+      '/security-center': 'Pusat Keamanan',
+      '/firewall': 'Firewall',
+      '/tailscale': 'Tunnel & VPN',
+      '/autoheal': 'Alert & Auto-Heal',
+      '/cluster': 'Cluster & Fleet',
+      '/plugins': 'Plugin',
+      '/updater': 'Pembaruan',
+      '/settings/profile': 'Pengaturan',
+      '/api-docs': 'Dok. API',
+    },
+  },
+
+  initLocale() {
+    const saved = localStorage.getItem('lp_locale') || 'en';
+    this.applyLocale(saved);
+  },
+
+  setLocale(lang) {
+    const locale = lang === 'id' ? 'id' : 'en';
+    localStorage.setItem('lp_locale', locale);
+    this.applyLocale(locale);
+    this.toast(locale === 'id' ? 'Bahasa diubah ke Indonesia' : 'Language switched to English', 'success');
+  },
+
+  toggleLocale() {
+    const current = localStorage.getItem('lp_locale') || 'en';
+    this.setLocale(current === 'id' ? 'en' : 'id');
+  },
+
+  t(key, fallback = '') {
+    const locale = localStorage.getItem('lp_locale') || 'en';
+    return this.I18N[locale]?.[key] || this.I18N.en[key] || fallback || key;
+  },
+
+  applyLocale(locale) {
+    const dict = this.I18N[locale === 'id' ? 'id' : 'en'];
+    if (!dict) return;
+    document.documentElement.setAttribute('lang', locale === 'id' ? 'id' : 'en');
+    document.querySelectorAll('#lpDesktopSidebar a.lp-side-link').forEach(a => {
+      const href = a.getAttribute('href');
+      const labelEl = a.querySelector('.lp-side-label');
+      if (href && labelEl && dict[href]) {
+        labelEl.textContent = dict[href];
+      }
+    });
   },
 
   // ── HTML/Js String Escape ────────────────────────────────

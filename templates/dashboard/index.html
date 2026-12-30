@@ -166,6 +166,12 @@
     <a href="/monitor?action=cleaner" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-stars text-info me-1"></i>Clean RAM</a>
     <a href="/vulnerabilities" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-shield-exclamation text-danger me-1"></i>Scan</a>
     <a href="/backup" class="btn-lp btn-lp-ghost btn-lp-sm" style="text-decoration:none;"><i class="bi bi-cloud-arrow-up text-success me-1"></i>Backup</a>
+    <select id="dashPresetSelect" class="lp-input" style="width:auto;padding:4px 8px;font-size:11.5px;height:30px;" title="Dashboard Layout Preset" aria-label="Dashboard Layout Preset">
+      <option value="default">Layout: Default</option>
+      <option value="devops">Layout: DevOps</option>
+      <option value="secops">Layout: SecOps</option>
+      <option value="dba">Layout: DBA</option>
+    </select>
     <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="LPCommandPalette.open"><i class="bi bi-search me-1"></i>Ctrl+K</button>
     <div class="pk-clock-pill d-none d-xl-inline-flex">
       <span id="currentTime" style="font-size: 14px; font-weight: 700; color: var(--text-primary);">--:--</span>
@@ -175,7 +181,7 @@
 </section>
 
 <!-- 2. KPI Telemetry Row (4 Cards) -->
-<section class="pk-kpi-grid" aria-label="Key Telemetry">
+<section class="pk-kpi-grid" data-dash-widget="kpi" aria-label="Key Telemetry">
   <div class="pk-stat-card">
     <div class="d-flex justify-content-between align-items-center">
       <span class="pk-stat-label"><i class="bi bi-cpu text-primary me-1"></i>CPU Usage</span>
@@ -221,7 +227,7 @@
 
 <!-- 3. Telemetry Chart + Security Posture -->
 <div class="row g-3 mb-3">
-  <div class="col-12 col-lg-8">
+  <div class="col-12 col-lg-8" data-dash-widget="chart">
     <div class="lp-glass-card h-100" style="padding: 18px;">
       <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <div>
@@ -240,7 +246,7 @@
     </div>
   </div>
 
-  <div class="col-12 col-lg-4">
+  <div class="col-12 col-lg-4" data-dash-widget="security">
     <div class="lp-glass-card h-100 d-flex flex-column" id="dashSecurityCard" style="padding: 18px;">
       <div class="d-flex justify-content-between align-items-center mb-2">
         <div style="font-weight: 600; font-size: 14px; color: var(--text-primary);"><i class="bi bi-shield-check text-success me-2"></i>Security Posture</div>
@@ -273,7 +279,7 @@
 
 <!-- 4. Core Services & Recent Activity -->
 <div class="row g-3 mb-3">
-  <div class="col-12 col-lg-5">
+  <div class="col-12 col-lg-5" data-dash-widget="services">
     <div class="lp-glass-card h-100" style="padding: 18px;">
       <div class="d-flex justify-content-between align-items-center mb-3">
         <div style="font-weight: 600; font-size: 14px; color: var(--text-primary);"><i class="bi bi-hdd-stack text-info me-2"></i>Core Services</div>
@@ -746,8 +752,34 @@
     });
   }
 
+  function applyDashPreset(preset) {
+    const p = preset || 'default';
+    const focus = {
+      default: ['kpi', 'chart', 'security', 'services'],
+      devops: ['kpi', 'chart', 'services'],
+      secops: ['security', 'kpi'],
+      dba: ['kpi', 'chart', 'services'],
+    }[p] || ['kpi', 'chart', 'security', 'services'];
+    document.querySelectorAll('[data-dash-widget]').forEach(el => {
+      const key = el.getAttribute('data-dash-widget');
+      el.classList.toggle('pk-widget-muted', !focus.includes(key));
+    });
+    const sel = document.getElementById('dashPresetSelect');
+    if (sel) sel.value = p;
+  }
+
   document.addEventListener('DOMContentLoaded', async () => {
     await LP.init();
+    const presetSel = document.getElementById('dashPresetSelect');
+    const savedPreset = localStorage.getItem('lp_dash_preset') || 'default';
+    applyDashPreset(savedPreset);
+    if (presetSel) {
+      presetSel.addEventListener('change', () => {
+        localStorage.setItem('lp_dash_preset', presetSel.value);
+        applyDashPreset(presetSel.value);
+        LP.toast(`Dashboard preset: ${presetSel.value.toUpperCase()}`, 'success');
+      });
+    }
     initPerformanceChart();
     initAppSortingAndFilter();
     updateTime();

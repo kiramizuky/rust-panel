@@ -132,6 +132,8 @@ where
         .route("/api/mail/control", post(modules_extra::mail_control))
         .route("/api/mail/logs", get(modules_extra::mail_logs))
         .route("/api/mail/dns-helper", get(modules_extra::mail_dns_helper))
+        .route("/api/mail/deliverability", get(modules_extra::mail_check_deliverability))
+        .route("/api/mail/dkim/generate", post(modules_extra::mail_generate_dkim))
         .route(
             "/api/mail/domains",
             get(modules_extra::mail_list_domains)

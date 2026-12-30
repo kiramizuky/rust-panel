@@ -505,60 +505,86 @@ pub async fn exec_cluster(
     }
 
     let payload = json!({ "command": program, "args": args });
-    let mut results = Vec::new();
+    let mut set = tokio::task::JoinSet::new();
 
     for (node_id, node_name, ip, port, encrypted_key) in targets {
-        let t0 = std::time::Instant::now();
-        let res = call_remote_agent(
-            &ctx,
-            &node_id,
-            &ip,
-            port,
-            &encrypted_key,
-            "POST",
-            "/api/agent/exec",
-            Some(&payload),
-        )
-        .await;
-        let duration_ms = t0.elapsed().as_millis() as u64;
+        let ctx_c = ctx.clone();
+        let payload_c = payload.clone();
+        set.spawn(async move {
+            let t0 = std::time::Instant::now();
+            let res = call_remote_agent(
+                &ctx_c,
+                &node_id,
+                &ip,
+                port,
+                &encrypted_key,
+                "POST",
+                "/api/agent/exec",
+                Some(&payload_c),
+            )
+            .await;
+            let duration_ms = t0.elapsed().as_millis() as u64;
 
-        match res {
-            Ok(data) => {
-                let exec_ok = data["ok"].as_bool().unwrap_or(false);
-                let exit_code = data["exitCode"]
-                    .as_i64()
-                    .unwrap_or(if exec_ok { 0 } else { 1 });
-                results.push(json!({
-                    "nodeId": node_id,
-                    "nodeName": node_name,
-                    "status": if exec_ok && exit_code == 0 { "success" } else { "failed" },
-                    "ok": exec_ok,
-                    "exitCode": exit_code,
-                    "stdout": data["stdout"].as_str().unwrap_or(""),
-                    "stderr": data["stderr"].as_str().unwrap_or(""),
-                    "durationMs": duration_ms,
-                    "error": Value::Null,
-                }));
+            match res {
+                Ok(data) => {
+                    let exec_ok = data["ok"].as_bool().unwrap_or(false);
+                    let exit_code = data["exitCode"]
+                        .as_i64()
+                        .unwrap_or(if exec_ok { 0 } else { 1 });
+                    (
+                        node_name.clone(),
+                        json!({
+                            "nodeId": node_id,
+                            "nodeName": node_name,
+                            "status": if exec_ok && exit_code == 0 { "success" } else { "failed" },
+                            "ok": exec_ok,
+                            "exitCode": exit_code,
+                            "stdout": data["stdout"].as_str().unwrap_or(""),
+                            "stderr": data["stderr"].as_str().unwrap_or(""),
+                            "durationMs": duration_ms,
+                            "error": Value::Null,
+                        }),
+                    )
+                }
+                Err(err_msg) => (
+                    node_name.clone(),
+                    json!({
+                        "nodeId": node_id,
+                        "nodeName": node_name,
+                        "status": "failed",
+                        "ok": false,
+                        "exitCode": -1,
+                        "stdout": "",
+                        "stderr": err_msg.clone(),
+                        "durationMs": duration_ms,
+                        "error": err_msg,
+                    }),
+                ),
             }
-            Err(err_msg) => {
-                results.push(json!({
-                    "nodeId": node_id,
-                    "nodeName": node_name,
-                    "status": "failed",
-                    "ok": false,
-                    "exitCode": -1,
-                    "stdout": "",
-                    "stderr": err_msg.clone(),
-                    "durationMs": duration_ms,
-                    "error": err_msg,
-                }));
-            }
-        }
+        });
     }
 
+    let mut pairs: Vec<(String, Value)> = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok(pair) = joined {
+            pairs.push(pair);
+        }
+    }
+    pairs.sort_by_key(|a| a.0.clone());
+    let results: Vec<Value> = pairs.into_iter().map(|(_, v)| v).collect();
+    let succeeded = results.iter().filter(|r| r["status"] == "success").count();
+    let failed = results.len().saturating_sub(succeeded);
+
     Ok(ok(
-        json!({ "results": results }),
-        "Cluster command dispatched",
+        json!({
+            "results": results,
+            "summary": {
+                "total": results.len(),
+                "succeeded": succeeded,
+                "failed": failed,
+            }
+        }),
+        "Cluster command dispatched in parallel",
     ))
 }
 
@@ -621,27 +647,459 @@ pub async fn fleet_summary(
     ))
 }
 
+async fn load_pairing_tokens(db: &sqlx::SqlitePool) -> Vec<Value> {
+    let raw: Option<Option<String>> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'cluster_pairing_tokens'")
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+    let now_ts = chrono::Utc::now().timestamp();
+    raw.flatten()
+        .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| e["expiresAtTs"].as_i64().unwrap_or(0) > now_ts)
+        .collect()
+}
+
+async fn save_pairing_tokens(db: &sqlx::SqlitePool, tokens: &[Value]) -> Result<(), AppError> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let val = serde_json::to_string(tokens).unwrap_or_else(|_| "[]".into());
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'cluster_pairing_tokens', ?2, 'json', 'cluster', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(&val)
+    .bind(&now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 pub async fn create_pairing_token(
     user: AuthUser,
-    State(_ctx): State<SecurityCtx>,
+    State(ctx): State<SecurityCtx>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("cluster", "manage")?;
-    let token = uuid::Uuid::new_v4().to_string();
+    let token = format!(
+        "pk_pair_{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let token_hash = panelku_core::audit::sha256_hex(token.as_bytes());
+    let now = chrono::Utc::now();
+    let exp = now + chrono::Duration::minutes(15);
+
+    let mut tokens = load_pairing_tokens(&ctx.db).await;
+    tokens.push(json!({
+        "hash": token_hash,
+        "createdAt": now.to_rfc3339(),
+        "expiresAt": exp.to_rfc3339(),
+        "expiresAtTs": exp.timestamp(),
+        "createdBy": user.username,
+    }));
+    if tokens.len() > 20 {
+        let drop_n = tokens.len() - 20;
+        tokens.drain(0..drop_n);
+    }
+    save_pairing_tokens(&ctx.db, &tokens).await?;
+
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "cluster.pairing_token",
+        "cluster",
+        None,
+        None,
+    );
+
     Ok(ok(
         json!({
             "token": token,
-            "command": format!("curl -sSL https://dl.panleku.fun/agent.sh | sudo bash -s -- --token {token}"),
+            "expiresAt": exp.to_rfc3339(),
+            "ttlMinutes": 15,
+            "enrollEndpoint": "/api/cluster/enroll",
+            "command": format!("curl -fsSL https://dl.panelku.fun/install.sh | sudo bash -s -- --enroll-token {token}"),
         }),
-        "Pairing token generated",
+        "Single-use pairing token generated (valid 15m)",
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnrollNodeBody {
+    pub token: String,
+    pub name: String,
+    pub ip_address: String,
+    pub port: Option<i64>,
+    pub api_key: Option<String>,
+    pub role: Option<String>,
+    pub tags: Option<Vec<String>>,
+}
+
+pub async fn enroll_node(
+    State(ctx): State<SecurityCtx>,
+    Json(body): Json<EnrollNodeBody>,
+) -> Result<impl IntoResponse, AppError> {
+    let raw_token = body.token.trim();
+    let name = body.name.trim();
+    let ip = body.ip_address.trim();
+    if raw_token.is_empty() || name.is_empty() || ip.is_empty() {
+        return Err(AppError::BadRequest(
+            "token, name, and ipAddress are required".into(),
+        ));
+    }
+
+    let token_hash = panelku_core::audit::sha256_hex(raw_token.as_bytes());
+    let mut tokens = load_pairing_tokens(&ctx.db).await;
+    let Some(idx) = tokens
+        .iter()
+        .position(|e| e["hash"].as_str() == Some(token_hash.as_str()))
+    else {
+        return Err(AppError::Unauthorized(
+            "Invalid or expired pairing token".into(),
+        ));
+    };
+    // Single-use: consume token immediately
+    tokens.remove(idx);
+    save_pairing_tokens(&ctx.db, &tokens).await?;
+
+    let api_key_plain = body
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| format!("pk_agent_{}", uuid::Uuid::new_v4().simple()));
+    let encrypted_key = ctx.vault.encrypt(&api_key_plain)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let port = body.port.unwrap_or(54321).clamp(1, 65535);
+
+    sqlx::query(
+        "INSERT INTO cluster_nodes (id, name, ip_address, port, api_key, status, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'online', ?6, ?6)",
+    )
+    .bind(&id)
+    .bind(name)
+    .bind(ip)
+    .bind(port)
+    .bind(&encrypted_key)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    panelku_core::record_audit(
+        &ctx.db,
+        "cluster-enroll",
+        "pairing-token",
+        "cluster.enroll",
+        "cluster",
+        Some(name.to_string()),
+        None,
+    );
+
+    Ok(ok(
+        json!({
+            "nodeId": id,
+            "name": name,
+            "ipAddress": ip,
+            "port": port,
+            "enrolled": true,
+            "role": body.role.unwrap_or_else(|| "worker".into()),
+            "tags": body.tags.unwrap_or_default(),
+        }),
+        "Node enrolled into fleet mesh",
+    ))
+}
+
+pub async fn sync_blocklist_to_fleet(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("cluster", "manage")?;
+
+    let rules: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT ip, cidr, reason FROM gateway_blocked_ips ORDER BY created_at DESC LIMIT 200",
+    )
+    .fetch_all(&ctx.db)
+    .await
+    .unwrap_or_default();
+
+    let nodes: Vec<(String, String, String, i64, String)> = sqlx::query_as(
+        "SELECT id, name, ip_address, port, api_key FROM cluster_nodes ORDER BY name ASC",
+    )
+    .fetch_all(&ctx.db)
+    .await?;
+
+    let rules_json: Vec<Value> = rules
+        .iter()
+        .map(|(ip, cidr, reason)| {
+            let target = if !cidr.is_empty() { cidr.as_str() } else { ip.as_str() };
+            json!({
+                "target": target,
+                "reason": reason.as_deref().unwrap_or("Fleet mesh sync"),
+            })
+        })
+        .collect();
+    let payload = json!({ "rules": rules_json, "source": "fleet-mesh-sync" });
+    let mut set = tokio::task::JoinSet::new();
+
+    for (node_id, node_name, ip, port, encrypted_key) in nodes {
+        let ctx_c = ctx.clone();
+        let payload_c = payload.clone();
+        set.spawn(async move {
+            let t0 = std::time::Instant::now();
+            let res = call_remote_agent(
+                &ctx_c,
+                &node_id,
+                &ip,
+                port,
+                &encrypted_key,
+                "POST",
+                "/api/fleet/mesh-ban",
+                Some(&payload_c),
+            )
+            .await;
+            let duration_ms = t0.elapsed().as_millis() as u64;
+            match res {
+                Ok(_) => json!({ "nodeId": node_id, "nodeName": node_name, "synced": true, "durationMs": duration_ms }),
+                Err(e) => json!({ "nodeId": node_id, "nodeName": node_name, "synced": false, "error": e, "durationMs": duration_ms }),
+            }
+        });
+    }
+
+    let mut results = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok(r) = joined {
+            results.push(r);
+        }
+    }
+    let synced = results.iter().filter(|r| r["synced"] == true).count();
+    let failed = results.len().saturating_sub(synced);
+
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "cluster.sync_blocklist",
+        "cluster",
+        Some(format!("{} rules -> {}/{} nodes", rules_json.len(), synced, results.len())),
+        None,
+    );
+
+    Ok(ok(
+        json!({
+            "totalNodes": results.len(),
+            "synced": synced,
+            "failed": failed,
+            "rulesCount": rules_json.len(),
+            "results": results,
+        }),
+        "Fleet blocklist sync completed",
+    ))
+}
+
+async fn detect_k8s_cmd() -> Option<(&'static str, &'static str, Vec<&'static str>)> {
+    if panelku_core::guard::run_safe_command("which", &["k3s"], 1500).await.ok {
+        return Some(("k3s", "k3s", vec!["kubectl"]));
+    }
+    if panelku_core::guard::run_safe_command("which", &["microk8s"], 1500).await.ok {
+        return Some(("microk8s", "microk8s", vec!["kubectl"]));
+    }
+    if panelku_core::guard::run_safe_command("which", &["kubectl"], 1500).await.ok {
+        return Some(("kubernetes", "kubectl", vec![]));
+    }
+    None
+}
+
+fn is_valid_k8s_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 63
+        && !s.starts_with('-')
+        && !s.ends_with('-')
+        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 pub async fn k8s_summary(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("cluster", "read")?;
-    let installed = panelku_core::guard::run_safe_command("which", &["kubectl"], 2000).await.ok;
+    let Some((engine, bin, prefix)) = detect_k8s_cmd().await else {
+        return Ok(ok(
+            json!({
+                "installed": false,
+                "engine": "none",
+                "nodeCount": 0,
+                "podCount": 0,
+                "deploymentCount": 0,
+                "nodes": [],
+                "pods": [],
+                "deployments": [],
+                "message": "K3s, MicroK8s, or kubectl is not installed on this host.",
+            }),
+            "Kubernetes not installed",
+        ));
+    };
+
+    let mut nodes_args = prefix.clone();
+    nodes_args.extend(["get", "nodes", "-o", "json"]);
+    let nodes_out = panelku_core::guard::run_safe_command(bin, &nodes_args, 4000).await;
+    let nodes: Vec<Value> = if nodes_out.ok {
+        serde_json::from_str::<Value>(&nodes_out.stdout)
+            .ok()
+            .and_then(|v| v["items"].as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|n| {
+                let name = n["metadata"]["name"].as_str().unwrap_or("").to_string();
+                let ready = n["status"]["conditions"]
+                    .as_array()
+                    .and_then(|arr| arr.iter().find(|c| c["type"] == "Ready"))
+                    .and_then(|c| c["status"].as_str())
+                    .unwrap_or("Unknown");
+                let labels = n["metadata"]["labels"].as_object();
+                let mut roles = Vec::new();
+                if let Some(lbls) = labels {
+                    for k in lbls.keys() {
+                        if let Some(r) = k.strip_prefix("node-role.kubernetes.io/") {
+                            roles.push(r.to_string());
+                        }
+                    }
+                }
+                let roles_str = if roles.is_empty() { "worker".into() } else { roles.join(",") };
+                json!({
+                    "name": name,
+                    "status": if ready == "True" { "Ready" } else { "NotReady" },
+                    "roles": roles_str,
+                    "kubeletVersion": n["status"]["nodeInfo"]["kubeletVersion"].as_str().unwrap_or(""),
+                    "osImage": n["status"]["nodeInfo"]["osImage"].as_str().unwrap_or(""),
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut pods_args = prefix.clone();
+    pods_args.extend(["get", "pods", "-A", "-o", "json"]);
+    let pods_out = panelku_core::guard::run_safe_command(bin, &pods_args, 4000).await;
+    let pods: Vec<Value> = if pods_out.ok {
+        serde_json::from_str::<Value>(&pods_out.stdout)
+            .ok()
+            .and_then(|v| v["items"].as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .take(100)
+            .map(|p| {
+                let restarts: i64 = p["status"]["containerStatuses"]
+                    .as_array()
+                    .map(|arr| arr.iter().filter_map(|c| c["restartCount"].as_i64()).sum())
+                    .unwrap_or(0);
+                json!({
+                    "name": p["metadata"]["name"].as_str().unwrap_or(""),
+                    "namespace": p["metadata"]["namespace"].as_str().unwrap_or("default"),
+                    "status": p["status"]["phase"].as_str().unwrap_or("Unknown"),
+                    "nodeName": p["spec"]["nodeName"].as_str().unwrap_or(""),
+                    "restarts": restarts,
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut dep_args = prefix.clone();
+    dep_args.extend(["get", "deployments", "-A", "-o", "json"]);
+    let dep_out = panelku_core::guard::run_safe_command(bin, &dep_args, 4000).await;
+    let deployments: Vec<Value> = if dep_out.ok {
+        serde_json::from_str::<Value>(&dep_out.stdout)
+            .ok()
+            .and_then(|v| v["items"].as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .take(60)
+            .map(|d| {
+                json!({
+                    "name": d["metadata"]["name"].as_str().unwrap_or(""),
+                    "namespace": d["metadata"]["namespace"].as_str().unwrap_or("default"),
+                    "readyReplicas": d["status"]["readyReplicas"].as_i64().unwrap_or(0),
+                    "replicas": d["spec"]["replicas"].as_i64().unwrap_or(0),
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     Ok(ok(
-        json!({ "installed": installed, "nodes": [], "pods": [] }),
+        json!({
+            "installed": true,
+            "engine": engine,
+            "nodeCount": nodes.len(),
+            "podCount": pods.len(),
+            "deploymentCount": deployments.len(),
+            "nodes": nodes,
+            "pods": pods,
+            "deployments": deployments,
+        }),
         "Kubernetes summary retrieved",
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct K8sRolloutBody {
+    pub namespace: String,
+    pub deployment: String,
+}
+
+pub async fn k8s_rollout_restart(
+    user: AuthUser,
+    State(ctx): State<SecurityCtx>,
+    Json(body): Json<K8sRolloutBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("cluster", "manage")?;
+    let ns = body.namespace.trim();
+    let dep = body.deployment.trim();
+    if !is_valid_k8s_name(ns) || !is_valid_k8s_name(dep) {
+        return Err(AppError::BadRequest(
+            "Invalid Kubernetes namespace or deployment name".into(),
+        ));
+    }
+    let Some((_engine, bin, prefix)) = detect_k8s_cmd().await else {
+        return Err(AppError::BadRequest("Kubernetes CLI not installed".into()));
+    };
+    let target = format!("deployment/{dep}");
+    let mut args = prefix;
+    args.extend(["rollout", "restart", &target, "-n", ns]);
+    let out = panelku_core::guard::run_safe_command(bin, &args, 10000).await;
+    if !out.ok {
+        return Err(AppError::Internal(format!(
+            "Rollout restart failed: {}",
+            out.stderr.trim()
+        )));
+    }
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "k8s.rollout_restart",
+        "cluster",
+        Some(format!("{ns}/{dep}")),
+        None,
+    );
+    Ok(ok(
+        json!({
+            "namespace": ns,
+            "deployment": dep,
+            "restarted": true,
+            "output": out.stdout.trim(),
+        }),
+        "Kubernetes deployment rollout restarted",
     ))
 }
 

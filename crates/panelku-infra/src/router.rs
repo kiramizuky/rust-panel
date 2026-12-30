@@ -77,6 +77,7 @@ where
         .route("/api/docker/appstore", get(docker::list_appstore))
         .route("/api/docker/appstore/install", post(docker::install_appstore))
         .route("/api/docker/compose", post(docker::deploy_compose))
+        .route("/api/docker/podman/action", post(docker::podman_container_action))
         .route("/api/docker/compose/proxy", post(docker::compose_proxy))
         .route(
             "/api/docker/compose/stacks",
@@ -149,6 +150,10 @@ where
         .route(
             "/api/websites/{id}/gitops/deploy",
             post(websites::run_gitops_deploy),
+        )
+        .route(
+            "/api/websites/{id}/gitops/traffic",
+            post(websites::switch_gitops_traffic),
         )
         .route(
             "/api/websites/{id}/gitops/rollback",

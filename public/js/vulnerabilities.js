@@ -23,6 +23,46 @@ const VulnerabilitiesPage = {
     await this.loadFindings();
   },
 
+  async loadCisBenchmark() {
+    const body = document.getElementById('cisBenchmarkBody');
+    const badge = document.getElementById('cisScoreBadge');
+    if (body) {
+      body.innerHTML = '<div class="text-muted py-2"><span class="spinner-border spinner-border-sm me-2"></span>Running CIS Linux benchmark checks...</div>';
+    }
+    try {
+      const res = await LP.get('/secops/compliance/cis');
+      if (!res?.success || !res.data) {
+        if (body) body.innerHTML = `<div class="text-danger">${LP.escHtml(res?.message || 'Failed to run CIS benchmark')}</div>`;
+        return;
+      }
+      const d = res.data;
+      const checks = Array.isArray(d.checks) ? d.checks : [];
+      const passed = d.passed ?? checks.filter(c => c.passed || c.status === 'pass').length;
+      const total = d.total ?? checks.length;
+      const pct = d.scorePercent ?? d.score ?? (total > 0 ? Math.round((passed / total) * 100) : 0);
+      if (badge) {
+        badge.className = `lp-badge ${pct >= 80 ? 'lp-badge-success' : (pct >= 50 ? 'lp-badge-warning' : 'lp-badge-danger')}`;
+        badge.textContent = `${pct}% (${passed}/${total} Pass)`;
+      }
+      if (body) {
+        body.innerHTML = `<div class="table-responsive"><table class="lp-table" style="font-size:12px;">
+          <thead><tr><th>ID</th><th>Control</th><th>Status</th><th>Detail / Remediation</th></tr></thead>
+          <tbody>${checks.map(c => {
+            const ok = c.passed === true || c.status === 'pass';
+            return `<tr>
+              <td class="font-mono fw-semibold">${LP.escHtml(c.id || '')}</td>
+              <td><div style="font-weight:600;color:var(--text-primary);">${LP.escHtml(c.title || '')}</div><div class="text-muted" style="font-size:11px;">${LP.escHtml(c.category || '')}</div></td>
+              <td><span class="lp-badge ${ok ? 'lp-badge-success' : 'lp-badge-danger'}">${ok ? 'PASS' : 'FAIL'}</span></td>
+              <td class="font-mono" style="font-size:11px;"><div>${LP.escHtml(c.detail || '')}</div>${!ok && c.remediation ? `<div class="text-warning mt-1">Fix: ${LP.escHtml(c.remediation)}</div>` : ''}</td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table></div>`;
+      }
+    } catch (err) {
+      if (body) body.innerHTML = `<div class="text-danger">Error: ${LP.escHtml(err.message)}</div>`;
+    }
+  },
+
   async exportFormalReport(method) {
     LP.loading(true);
     try {

@@ -1815,6 +1815,63 @@ pub async fn scan_image_trivy(
     ))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PodmanActionBody {
+    pub container_id: String,
+    pub action: String,
+}
+
+pub async fn podman_container_action(
+    user: AuthUser,
+    State(ctx): State<InfraCtx>,
+    axum::Json(body): axum::Json<PodmanActionBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("docker", "manage")?;
+    let cid = body.container_id.trim();
+    if cid.is_empty()
+        || cid.len() > 128
+        || cid.starts_with('-')
+        || !cid
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    {
+        return Err(AppError::BadRequest("Invalid Podman container ID or name".into()));
+    }
+    let action = body.action.trim().to_lowercase();
+    let args: Vec<&str> = match action.as_str() {
+        "start" => vec!["start", cid],
+        "stop" => vec!["stop", cid],
+        "restart" => vec!["restart", cid],
+        "rm" => vec!["rm", "-f", cid],
+        _ => {
+            return Err(AppError::BadRequest(
+                "Unsupported Podman action (use start, stop, restart, rm)".into(),
+            ));
+        }
+    };
+    let out = run_safe_command("podman", &args, 15000).await;
+    if !out.ok {
+        return Err(AppError::Internal(format!(
+            "Podman {action} failed: {}",
+            out.stderr.trim()
+        )));
+    }
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        format!("podman.{action}"),
+        "docker",
+        Some(cid.to_string()),
+        None,
+    );
+    Ok(ok(
+        json!({ "containerId": cid, "action": action, "output": out.stdout.trim() }),
+        format!("Podman container {action} completed"),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

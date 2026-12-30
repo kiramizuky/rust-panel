@@ -2,7 +2,7 @@
 {% block body %}
 <div class="row g-4 align-items-start">
   <!-- Left Side: Navigation -->
-  <div class="col-12 col-lg-4">
+  <div class="col-12 col-lg-3">
     <div class="settings-sidebar">
       <div class="settings-sidebar-header">
         <div style="position:relative; display:inline-block;">
@@ -16,36 +16,23 @@
 
       <!-- Navigation List -->
       <div class="settings-nav">
-        <a href="/settings/profile" class="settings-nav-item">
-          <i class="bi bi-person-fill"></i> My Profile
-        </a>
-        <a href="/settings/users" class="settings-nav-item">
-          <i class="bi bi-people"></i> Users
-        </a>
-        <a href="/settings/roles" class="settings-nav-item">
-          <i class="bi bi-shield-lock"></i> Roles &amp; Permissions
-        </a>
-        <a href="/settings/auth" class="settings-nav-item active">
-          <i class="bi bi-key-fill"></i> SSO / LDAP
-        </a>
-        <a href="/settings/password-policy" class="settings-nav-item">
-          <i class="bi bi-lock-fill"></i> Password Policy
-        </a>
-        <a href="/settings/themes" class="settings-nav-item">
-          <i class="bi bi-palette"></i> Themes
-        </a>
-        <a href="/settings/audit" class="settings-nav-item">
-          <i class="bi bi-journal-text"></i> Audit Log
-        </a>
-        <a href="/settings/changelog" class="settings-nav-item">
-          <i class="bi bi-file-earmark-text"></i> Changelog
-        </a>
+        <div class="settings-nav-group">Account</div>
+        <a href="/settings/profile" class="settings-nav-item"><i class="bi bi-person"></i> My Profile</a>
+        <div class="settings-nav-group">Access &amp; Identity</div>
+        <a href="/settings/users" class="settings-nav-item"><i class="bi bi-people"></i> Users</a>
+        <a href="/settings/roles" class="settings-nav-item"><i class="bi bi-shield-lock"></i> Roles &amp; RBAC</a>
+        <a href="/settings/auth" class="settings-nav-item active"><i class="bi bi-key"></i> SSO / LDAP / OIDC</a>
+        <a href="/settings/password-policy" class="settings-nav-item"><i class="bi bi-lock"></i> Password Policy</a>
+        <div class="settings-nav-group">Appearance &amp; System</div>
+        <a href="/settings/themes" class="settings-nav-item"><i class="bi bi-palette"></i> Themes</a>
+        <a href="/settings/audit" class="settings-nav-item"><i class="bi bi-journal-text"></i> Audit Log</a>
+        <a href="/settings/changelog" class="settings-nav-item"><i class="bi bi-file-earmark-text"></i> Changelog</a>
       </div>
     </div>
   </div>
 
   <!-- Right Side: SSO & LDAP Configuration -->
-  <div class="col-12 col-lg-8">
+  <div class="col-12 col-lg-9">
     <!-- Tabs Navigation -->
     <ul class="nav nav-tabs lp-tabs mb-4" id="authTabs" role="tablist" style="border-bottom: 1px solid var(--glass-border);">
       <li class="nav-item" role="presentation">
@@ -56,6 +43,11 @@
       <li class="nav-item" role="presentation">
         <button class="nav-link" id="ldap-tab" data-bs-toggle="tab" data-bs-target="#ldap-panel" type="button" role="tab">
           <i class="bi bi-building me-1"></i> LDAP / Enterprise
+        </button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link" id="enterprise-tab" data-bs-toggle="tab" data-bs-target="#enterprise-panel" type="button" role="tab">
+          <i class="bi bi-shield-lock me-1"></i> OIDC &amp; Passkey Policy
         </button>
       </li>
     </ul>
@@ -278,6 +270,66 @@
               <i class="bi bi-arrow-clockwise"></i>
             </button>
           </div>
+        </div>
+      </div>
+
+      <!-- ── Enterprise OIDC & Passkey Policy Panel ── -->
+      <div class="tab-pane fade" id="enterprise-panel" role="tabpanel">
+        <div class="lp-glass-card" style="border-radius:16px; padding:25px;">
+          <h5 style="font-weight:700; margin:0 0 6px; color:var(--text-primary); font-size:15px;">
+            <i class="bi bi-shield-check text-primary me-1"></i> Enterprise Identity &amp; Passkey Policy
+          </h5>
+          <p style="color:var(--text-muted); margin:0 0 20px; font-size:12px;">
+            Enforce MFA/Passkeys for privileged roles, cap API token lifetimes, and configure generic OIDC SSO (Authentik, Keycloak, Google Workspace).
+          </p>
+
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="entRequireMfaAdmins">
+            <label class="form-check-label" for="entRequireMfaAdmins">Require 2FA / TOTP for Admin roles</label>
+          </div>
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="entRequirePasskeySuper">
+            <label class="form-check-label" for="entRequirePasskeySuper">Require Passkey (WebAuthn) for Super Admins</label>
+          </div>
+
+          <div class="row g-3 mb-3">
+            <div class="col-12 col-md-4">
+              <label class="lp-label" style="font-size:11px;">Max API Token TTL (Days)</label>
+              <input type="number" id="entMaxTokenDays" class="lp-input font-mono" min="1" max="365" value="90">
+            </div>
+            <div class="col-12 col-md-8">
+              <label class="lp-label" style="font-size:11px;">Allowed Email Domains (comma-separated, optional)</label>
+              <input type="text" id="entAllowedDomains" class="lp-input font-mono" placeholder="example.com, corp.org">
+            </div>
+          </div>
+
+          <hr style="border-color:var(--glass-border);">
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="entOidcEnabled">
+            <label class="form-check-label" for="entOidcEnabled">Enable Generic OIDC Provider</label>
+          </div>
+          <div class="row g-3 mb-3">
+            <div class="col-12 col-md-6">
+              <label class="lp-label" style="font-size:11px;">Provider Name</label>
+              <input type="text" id="entOidcProviderName" class="lp-input" placeholder="Keycloak / Authentik">
+            </div>
+            <div class="col-12 col-md-6">
+              <label class="lp-label" style="font-size:11px;">Issuer URL (HTTPS)</label>
+              <input type="url" id="entOidcIssuerUrl" class="lp-input font-mono" placeholder="https://sso.example.com/realms/main">
+            </div>
+            <div class="col-12 col-md-6">
+              <label class="lp-label" style="font-size:11px;">Client ID</label>
+              <input type="text" id="entOidcClientId" class="lp-input font-mono">
+            </div>
+            <div class="col-12 col-md-6">
+              <label class="lp-label" style="font-size:11px;">Client Secret</label>
+              <input type="password" id="entOidcClientSecret" class="lp-input font-mono" placeholder="Leave blank to keep existing">
+            </div>
+          </div>
+
+          <button type="button" id="btnSaveEnterprisePolicy" class="btn-lp btn-lp-primary w-100" data-lp-click="AuthConfig.saveEnterprisePolicy" style="padding:10px; font-weight:600; font-size:13px;">
+            <i class="bi bi-check2-circle me-1"></i> Save Enterprise Policy
+          </button>
         </div>
       </div>
     </div>

@@ -2287,3 +2287,109 @@ pub async fn revoke_scoped_token(
 
     Ok(ok(json!({ "id": id, "revoked": true }), "Scoped API token dicabut"))
 }
+
+pub async fn get_enterprise_policy(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "read")?;
+    let raw: Option<Option<String>> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'enterprise_auth_policy'")
+            .fetch_optional(&ctx.db)
+            .await
+            .ok()
+            .flatten();
+    let cfg: Value = raw
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+
+    Ok(ok(
+        json!({
+            "requireMfaForAdmins": cfg["requireMfaForAdmins"].as_bool().unwrap_or(false),
+            "requirePasskeyForSuperAdmin": cfg["requirePasskeyForSuperAdmin"].as_bool().unwrap_or(false),
+            "oidcEnabled": cfg["oidcEnabled"].as_bool().unwrap_or(false),
+            "oidcProviderName": cfg["oidcProviderName"].as_str().unwrap_or("Generic OIDC"),
+            "oidcIssuerUrl": cfg["oidcIssuerUrl"].as_str().unwrap_or(""),
+            "oidcClientId": cfg["oidcClientId"].as_str().unwrap_or(""),
+            "hasOidcSecret": cfg["encryptedOidcSecret"].as_str().is_some_and(|s| !s.is_empty()),
+            "maxApiTokenDays": cfg["maxApiTokenDays"].as_i64().unwrap_or(90),
+            "allowedEmailDomains": cfg["allowedEmailDomains"].as_str().unwrap_or(""),
+        }),
+        "Enterprise identity policy retrieved",
+    ))
+}
+
+pub async fn save_enterprise_policy(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "manage")?;
+
+    let oidc_enabled = body["oidcEnabled"].as_bool().unwrap_or(false);
+    let issuer = body["oidcIssuerUrl"].as_str().unwrap_or("").trim().to_string();
+    if oidc_enabled && !issuer.is_empty() {
+        panelku_core::http::validate_public_url(&issuer)
+            .await
+            .map_err(|e| AppError::BadRequest(format!("Invalid OIDC Issuer URL: {e}")))?;
+    }
+
+    let prev_raw: Option<Option<String>> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'enterprise_auth_policy'")
+            .fetch_optional(&ctx.db)
+            .await
+            .ok()
+            .flatten();
+    let prev: Value = prev_raw
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+
+    let encrypted_secret = match body["oidcClientSecret"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(sec) => ctx.vault.encrypt(sec)?,
+        None => prev["encryptedOidcSecret"].as_str().unwrap_or("").to_string(),
+    };
+
+    let max_days = body["maxApiTokenDays"].as_i64().unwrap_or(90).clamp(1, 365);
+    let now = Utc::now().to_rfc3339();
+    let payload = json!({
+        "requireMfaForAdmins": body["requireMfaForAdmins"].as_bool().unwrap_or(false),
+        "requirePasskeyForSuperAdmin": body["requirePasskeyForSuperAdmin"].as_bool().unwrap_or(false),
+        "oidcEnabled": oidc_enabled,
+        "oidcProviderName": body["oidcProviderName"].as_str().unwrap_or("Generic OIDC").trim(),
+        "oidcIssuerUrl": issuer,
+        "oidcClientId": body["oidcClientId"].as_str().unwrap_or("").trim(),
+        "encryptedOidcSecret": encrypted_secret,
+        "maxApiTokenDays": max_days,
+        "allowedEmailDomains": body["allowedEmailDomains"].as_str().unwrap_or("").trim(),
+        "updatedAt": now,
+    });
+
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'enterprise_auth_policy', ?2, 'json', 'auth', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(payload.to_string())
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "auth.enterprise_policy.update",
+        "settings",
+        Some("enterprise_auth_policy".into()),
+        None,
+    );
+
+    Ok(ok(json!({ "saved": true }), "Enterprise identity policy saved"))
+}

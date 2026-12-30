@@ -199,6 +199,159 @@ pub async fn mail_dns_helper(
     ))
 }
 
+pub async fn mail_check_deliverability(
+    user: AuthUser,
+    Query(q): Query<MailDomainQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("plugins", "read")?;
+    let domain = q
+        .domain
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| valid_domain(d))
+        .ok_or_else(|| AppError::BadRequest("Valid domain query parameter is required".into()))?;
+
+    let mx_out = run_safe_command("dig", &["+short", "MX", domain], 3000).await;
+    let mx_ok = mx_out.ok && !mx_out.stdout.trim().is_empty();
+
+    let txt_out = run_safe_command("dig", &["+short", "TXT", domain], 3000).await;
+    let spf_line = txt_out
+        .stdout
+        .lines()
+        .find(|l| l.to_lowercase().contains("v=spf1"))
+        .map(|s| s.trim().to_string());
+    let spf_ok = spf_line.is_some();
+
+    let dmarc_host = format!("_dmarc.{domain}");
+    let dmarc_out = run_safe_command("dig", &["+short", "TXT", &dmarc_host], 3000).await;
+    let dmarc_line = dmarc_out
+        .stdout
+        .lines()
+        .find(|l| l.to_lowercase().contains("v=dmarc1"))
+        .map(|s| s.trim().to_string());
+    let dmarc_ok = dmarc_line.is_some();
+
+    let dkim_host = format!("default._domainkey.{domain}");
+    let dkim_out = run_safe_command("dig", &["+short", "TXT", &dkim_host], 3000).await;
+    let dkim_line = dkim_out
+        .stdout
+        .lines()
+        .find(|l| l.to_lowercase().contains("v=dkim1") || l.contains("p="))
+        .map(|s| s.trim().to_string());
+    let dkim_ok = dkim_line.is_some();
+
+    let mail_a_host = format!("mail.{domain}");
+    let a_out = run_safe_command("dig", &["+short", "A", &mail_a_host], 3000).await;
+    let mail_ip = a_out.stdout.lines().next().map(str::trim).unwrap_or("").to_string();
+    let ptr_val = if !mail_ip.is_empty() {
+        let p = run_safe_command("dig", &["+short", "-x", &mail_ip], 3000).await;
+        p.stdout.trim().to_string()
+    } else {
+        String::new()
+    };
+    let ptr_ok = !ptr_val.is_empty();
+
+    let checks = vec![
+        json!({
+            "name": "MX Record",
+            "status": if mx_ok { "pass" } else { "fail" },
+            "found": mx_out.stdout.trim(),
+            "recommendation": if mx_ok { "OK" } else { format!("Add MX 10 mail.{domain}.") }
+        }),
+        json!({
+            "name": "SPF (TXT)",
+            "status": if spf_ok { "pass" } else { "fail" },
+            "found": spf_line.unwrap_or_default(),
+            "recommendation": if spf_ok { "OK" } else { "Add TXT: v=spf1 a mx ~all" }
+        }),
+        json!({
+            "name": "DMARC (TXT)",
+            "status": if dmarc_ok { "pass" } else { "fail" },
+            "found": dmarc_line.unwrap_or_default(),
+            "recommendation": if dmarc_ok { "OK" } else { format!("Add _dmarc.{domain} TXT: v=DMARC1; p=quarantine;") }
+        }),
+        json!({
+            "name": "DKIM (default._domainkey)",
+            "status": if dkim_ok { "pass" } else { "fail" },
+            "found": dkim_line.unwrap_or_default(),
+            "recommendation": if dkim_ok { "OK" } else { "Generate DKIM key and publish TXT record" }
+        }),
+        json!({
+            "name": "PTR / Reverse DNS",
+            "status": if ptr_ok { "pass" } else { "warn" },
+            "found": if ptr_ok { format!("{mail_ip} -> {ptr_val}") } else { mail_ip },
+            "recommendation": if ptr_ok { "OK" } else { "Set PTR in your VPS/hosting dashboard" }
+        }),
+    ];
+
+    let score = [mx_ok, spf_ok, dmarc_ok, dkim_ok, ptr_ok]
+        .iter()
+        .filter(|&&ok| ok)
+        .count() as u32
+        * 20;
+    let grade = match score {
+        100 => "A",
+        80 => "B",
+        60 => "C",
+        _ => "D",
+    };
+
+    Ok(ok(
+        json!({
+            "domain": domain,
+            "score": score,
+            "grade": grade,
+            "checks": checks,
+        }),
+        "Mail deliverability check completed",
+    ))
+}
+
+pub async fn mail_generate_dkim(
+    user: AuthUser,
+    Json(body): Json<Value>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("plugins", "manage")?;
+    let domain = body["domain"]
+        .as_str()
+        .map(str::trim)
+        .filter(|d| valid_domain(d))
+        .ok_or_else(|| AppError::BadRequest("Valid domain is required".into()))?;
+
+    let key_dir = format!("/etc/opendkim/keys/{domain}");
+    tokio::fs::create_dir_all(&key_dir)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed creating DKIM dir: {e}")))?;
+
+    let out = run_safe_command(
+        "opendkim-genkey",
+        &["-s", "default", "-d", domain, "-D", &key_dir],
+        10000,
+    )
+    .await;
+    if !out.ok {
+        return Err(AppError::Internal(format!(
+            "opendkim-genkey failed (install opendkim-tools): {}",
+            out.stderr.trim()
+        )));
+    }
+
+    let txt_path = format!("{key_dir}/default.txt");
+    let txt_record = tokio::fs::read_to_string(&txt_path)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed reading generated DKIM record: {e}")))?;
+
+    Ok(ok(
+        json!({
+            "domain": domain,
+            "selector": "default",
+            "recordName": format!("default._domainkey.{domain}"),
+            "txtRecord": txt_record.trim(),
+        }),
+        "DKIM key generated successfully",
+    ))
+}
+
 pub async fn mail_list_domains(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("plugins", "read")?;
     let raw = tokio::fs::read_to_string("/etc/postfix/virtual_mailbox_domains")

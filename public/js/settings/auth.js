@@ -8,6 +8,7 @@ const AuthConfig = (() => {
     await LP.init();
     await loadSSO();
     await loadLDAP();
+    await loadEnterprisePolicy();
 
     // Toggle show/hide config fields based on enabled state
     document.querySelectorAll('[data-provider]').forEach(chk => {
@@ -196,8 +197,52 @@ const AuthConfig = (() => {
     }
   }
 
+  async function loadEnterprisePolicy() {
+    try {
+      const res = await LP.get('/auth/enterprise-policy');
+      if (!res?.success || !res.data) return;
+      const d = res.data;
+      const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = !!v; };
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+      setChk('entRequireMfaAdmins', d.requireMfaForAdmins);
+      setChk('entRequirePasskeySuper', d.requirePasskeyForSuperAdmin);
+      setChk('entOidcEnabled', d.oidcEnabled);
+      setVal('entOidcProviderName', d.oidcProviderName || 'Generic OIDC');
+      setVal('entOidcIssuerUrl', d.oidcIssuerUrl || '');
+      setVal('entOidcClientId', d.oidcClientId || '');
+      setVal('entMaxTokenDays', d.maxApiTokenDays || 90);
+      setVal('entAllowedDomains', d.allowedEmailDomains || '');
+    } catch (_) {}
+  }
+
+  async function saveEnterprisePolicy() {
+    const payload = {
+      requireMfaForAdmins: !!document.getElementById('entRequireMfaAdmins')?.checked,
+      requirePasskeyForSuperAdmin: !!document.getElementById('entRequirePasskeySuper')?.checked,
+      oidcEnabled: !!document.getElementById('entOidcEnabled')?.checked,
+      oidcProviderName: document.getElementById('entOidcProviderName')?.value.trim() || 'Generic OIDC',
+      oidcIssuerUrl: document.getElementById('entOidcIssuerUrl')?.value.trim() || '',
+      oidcClientId: document.getElementById('entOidcClientId')?.value.trim() || '',
+      oidcClientSecret: document.getElementById('entOidcClientSecret')?.value.trim() || '',
+      maxApiTokenDays: parseInt(document.getElementById('entMaxTokenDays')?.value || '90', 10),
+      allowedEmailDomains: document.getElementById('entAllowedDomains')?.value.trim() || '',
+    };
+    try {
+      const res = await LP.put('/auth/enterprise-policy', payload);
+      if (res?.success) {
+        LP.toast('Enterprise identity policy saved!', 'success');
+        const sec = document.getElementById('entOidcClientSecret');
+        if (sec) sec.value = '';
+      } else {
+        LP.toast(res?.message || 'Failed to save enterprise policy', 'error');
+      }
+    } catch (err) {
+      LP.toast(err.message || 'Error saving enterprise policy', 'error');
+    }
+  }
+
   // ── Public API ────────────────────────────────────────
-  return { init, loadSSO, saveSSO, loadLDAP, saveLDAP, testLDAP };
+  return { init, loadSSO, saveSSO, loadLDAP, saveLDAP, testLDAP, loadEnterprisePolicy, saveEnterprisePolicy };
 })();
 
 document.addEventListener('DOMContentLoaded', () => {

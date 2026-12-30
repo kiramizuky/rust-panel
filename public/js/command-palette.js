@@ -165,6 +165,34 @@ const LPCommandPalette = (() => {
         run: () => window.LP?.toggleTheme?.(),
       },
       {
+        key: 'action:high-contrast',
+        type: 'action',
+        label: 'Enable High-Contrast Theme (WCAG AAA)',
+        group: 'Quick Actions',
+        iconClass: 'bi bi-contrast',
+        run: () => {
+          localStorage.setItem('lp_theme', 'high-contrast');
+          window.LP?.applyTheme?.('high-contrast');
+          window.LP?.toast?.('High-Contrast WCAG AAA theme enabled', 'success');
+        },
+      },
+      {
+        key: 'action:locale',
+        type: 'action',
+        label: 'Switch Language (Indonesia / English)',
+        group: 'Quick Actions',
+        iconClass: 'bi bi-translate',
+        run: () => window.LP?.toggleLocale?.(),
+      },
+      {
+        key: 'action:shortcuts',
+        type: 'action',
+        label: 'Show Keyboard Shortcuts (?)',
+        group: 'Quick Actions',
+        iconClass: 'bi bi-keyboard',
+        run: () => showShortcutsHelp(),
+      },
+      {
         key: 'action:sidebar',
         type: 'action',
         label: 'Toggle Sidebar Collapse',
@@ -525,13 +553,77 @@ const LPCommandPalette = (() => {
       });
     }
 
+    const CHORD_ROUTES = {
+      d: '/dashboard',
+      m: '/monitor',
+      t: '/terminal',
+      f: '/filemanager',
+      s: '/security-center',
+      k: '/docker',
+      b: '/database',
+      w: '/websites',
+      r: '/settings/roles',
+    };
+    let pendingG = false;
+    let pendingGTimer = null;
+
+    function isTypingTarget(el) {
+      if (!el) return false;
+      const tag = (el.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) return true;
+      return Boolean(el.closest && el.closest('.xterm, .CodeMirror, [contenteditable="true"]'));
+    }
+
+    function showShortcutsHelp() {
+      const html = `
+        <div class="font-mono" style="font-size:12px;line-height:1.9;">
+          <div><strong>Ctrl+K</strong> — Command Palette</div>
+          <div><strong>g d</strong> — Dashboard &nbsp;|&nbsp; <strong>g m</strong> — Monitoring</div>
+          <div><strong>g t</strong> — Terminal &nbsp;|&nbsp; <strong>g f</strong> — File Manager</div>
+          <div><strong>g s</strong> — Security Center &nbsp;|&nbsp; <strong>g k</strong> — Docker</div>
+          <div><strong>g b</strong> — Databases &nbsp;|&nbsp; <strong>g w</strong> — Web Servers</div>
+          <div><strong>g r</strong> — Roles &amp; RBAC &nbsp;|&nbsp; <strong>?</strong> — Shortcuts Help</div>
+        </div>`;
+      if (window.LP?.alert) window.LP.alert(html, 'Keyboard Shortcuts');
+    }
+
     document.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         if (modalEl?.classList.contains('open')) close();
         else open();
-      } else if (e.key === 'Escape' && modalEl?.classList.contains('open')) {
+        return;
+      }
+      if (e.key === 'Escape' && modalEl?.classList.contains('open')) {
         close();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || modalEl?.classList.contains('open')) return;
+      if (isTypingTarget(e.target)) return;
+
+      const k = e.key.toLowerCase();
+      if (e.key === '?') {
+        e.preventDefault();
+        showShortcutsHelp();
+        return;
+      }
+      if (pendingG) {
+        pendingG = false;
+        if (pendingGTimer) { clearTimeout(pendingGTimer); pendingGTimer = null; }
+        const target = CHORD_ROUTES[k];
+        if (target) {
+          e.preventDefault();
+          if (typeof window.LP?.canAccessPath === 'function' && !window.LP.canAccessPath(target)) {
+            window.LP?.toast?.('Akses ditolak untuk menu ini', 'warning');
+          } else {
+            window.location.href = target;
+          }
+        }
+        return;
+      }
+      if (k === 'g') {
+        pendingG = true;
+        pendingGTimer = setTimeout(() => { pendingG = false; pendingGTimer = null; }, 900);
       }
     });
   }

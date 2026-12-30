@@ -167,6 +167,7 @@ where
         .route("/api/backup/snapshots/{id}", delete(backup::delete_snapshot))
         .route("/api/backup/snapshots/{id}/lock", post(backup::toggle_lock))
         .route("/api/backup/snapshots/{id}/verify", post(backup::verify_snapshot))
+        .route("/api/backup/snapshots/{id}/encrypt", post(backup::encrypt_snapshot))
         .route("/api/backup/snapshots/{id}/rollback", post(backup::rollback_snapshot))
         .route(
             "/api/backup/remote",

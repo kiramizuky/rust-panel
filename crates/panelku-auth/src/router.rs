@@ -45,6 +45,10 @@ where
         .route("/api/auth/ldap/config", get(parity::get_ldap_config).post(parity::save_ldap_config))
         .route("/api/auth/ldap/test", post(parity::test_ldap))
         .route("/api/auth/ldap/login", post(parity::ldap_login))
+        .route(
+            "/api/auth/enterprise-policy",
+            get(parity::get_enterprise_policy).put(parity::save_enterprise_policy),
+        )
         // Scoped API Tokens
         .route(
             "/api/auth/tokens",

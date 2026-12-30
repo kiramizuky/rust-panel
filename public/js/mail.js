@@ -740,7 +740,67 @@ const MAIL = (() => {
     requeue,
     deleteFromQueue,
     updateSpamScore,
-    copySnippet
+    copySnippet,
+    verifyDeliverability: async function () {
+      const domain = (document.getElementById('mailDnsDomainInput')?.value || document.getElementById('mailDnsDomainSelect')?.value || '').trim();
+      if (!domain) {
+        LP.toast('Select or enter a domain first', 'warning');
+        return;
+      }
+      const box = document.getElementById('mailDeliverabilityResult');
+      if (box) {
+        box.style.display = 'block';
+        box.innerHTML = '<div class="p-3 rounded text-muted" style="background:var(--pk-surface-2);border:1px solid var(--pk-border);font-size:12px;"><span class="spinner-border spinner-border-sm me-2"></span>Checking live MX, SPF, DMARC, DKIM &amp; PTR records...</div>';
+      }
+      try {
+        const res = await LP.get(`/mail/deliverability?domain=${encodeURIComponent(domain)}`);
+        if (!res?.success || !res.data) {
+          if (box) box.innerHTML = `<div class="p-3 rounded text-danger" style="background:var(--pk-surface-2);border:1px solid var(--pk-border);font-size:12px;">${LP.escHtml(res?.message || 'Deliverability check failed')}</div>`;
+          return;
+        }
+        const d = res.data;
+        const scoreColor = d.score >= 80 ? 'success' : (d.score >= 60 ? 'warning' : 'danger');
+        const rows = (d.checks || []).map(c => {
+          const b = c.status === 'pass'
+            ? '<span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25">PASS</span>'
+            : (c.status === 'warn'
+              ? '<span class="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25">WARN</span>'
+              : '<span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25">FAIL</span>');
+          return `<div class="d-flex justify-content-between align-items-start gap-2 py-1" style="border-bottom:1px solid var(--pk-border);font-size:12px;">
+            <div>${b} <strong class="ms-1">${LP.escHtml(c.name)}</strong><div class="text-muted font-mono" style="font-size:11px;">${LP.escHtml(c.found || c.recommendation || '')}</div></div>
+          </div>`;
+        }).join('');
+        if (box) {
+          box.innerHTML = `<div class="p-3 rounded" style="background:var(--pk-surface-2);border:1px solid var(--pk-border);">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <strong style="font-size:13px;color:var(--text-primary);">Deliverability Audit: ${LP.escHtml(d.domain)}</strong>
+              <span class="badge bg-${scoreColor} fs-6">${LP.escHtml(String(d.score))}/100 (Grade ${LP.escHtml(d.grade)})</span>
+            </div>
+            ${rows}
+          </div>`;
+        }
+      } catch (err) {
+        if (box) box.innerHTML = `<div class="p-3 rounded text-danger" style="background:var(--pk-surface-2);border:1px solid var(--pk-border);font-size:12px;">Error: ${LP.escHtml(err.message)}</div>`;
+      }
+    },
+    generateDkim: async function () {
+      const domain = (document.getElementById('mailDnsDomainInput')?.value || document.getElementById('mailDnsDomainSelect')?.value || '').trim();
+      if (!domain) {
+        LP.toast('Select or enter a domain first', 'warning');
+        return;
+      }
+      try {
+        const res = await LP.post('/mail/dkim/generate', { domain });
+        if (res?.success) {
+          LP.toast('DKIM key generated! Refreshing DNS records...', 'success');
+          if (typeof MAIL.loadDnsHelper === 'function') await MAIL.loadDnsHelper();
+        } else {
+          LP.toast(res?.message || 'Failed to generate DKIM key', 'error');
+        }
+      } catch (err) {
+        LP.toast(err.message || 'DKIM generation error', 'error');
+      }
+    }
   };
 })();
 

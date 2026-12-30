@@ -6,7 +6,7 @@ use panelku_core::guard::run_safe_command;
 use panelku_core::response::ok;
 use panelku_core::AppError;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::router::OpsCtx;
 
@@ -1373,4 +1373,258 @@ pub async fn save_php_config(
     let _ = panelku_core::distro::service_control(&svc, "reload").await;
 
     Ok(ok(json!({ "version": ver, "saved": true }), "PHP-FPM configuration saved"))
+}
+
+async fn unit_is_active(candidates: &[&str]) -> (bool, Option<String>) {
+    for unit in candidates {
+        let out = run_safe_command("systemctl", &["is-active", unit], 1500).await;
+        let state = out.stdout.trim();
+        if state == "active" {
+            return (true, Some((*unit).to_string()));
+        }
+    }
+    (false, None)
+}
+
+pub async fn get_topology(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    if user.require_permission("monitor", "read").is_err() {
+        user.require_permission("system", "read")?;
+    }
+
+    let mut nodes: Vec<Value> = Vec::new();
+    let mut edges: Vec<Value> = Vec::new();
+
+    // Tier 0: Edge & Ingress
+    nodes.push(json!({
+        "id": "edge-internet",
+        "label": "Public Internet",
+        "sub": "HTTPS / Clients",
+        "tier": "edge",
+        "icon": "bi-globe",
+        "status": "healthy",
+        "href": "/waf"
+    }));
+
+    let (cf_active, _) = unit_is_active(&["cloudflared"]).await;
+    if cf_active {
+        nodes.push(json!({
+            "id": "edge-cf",
+            "label": "Cloudflare Tunnel",
+            "sub": "cloudflared",
+            "tier": "edge",
+            "icon": "bi-cloud-fill",
+            "status": "healthy",
+            "href": "/cloudflare"
+        }));
+        edges.push(json!({ "from": "edge-internet", "to": "edge-cf", "label": "QUIC/TLS" }));
+    }
+
+    let (ts_active, _) = unit_is_active(&["tailscaled"]).await;
+    if ts_active {
+        nodes.push(json!({
+            "id": "edge-ts",
+            "label": "Tailscale VPN",
+            "sub": "WireGuard Mesh",
+            "tier": "edge",
+            "icon": "bi-shield-shaded",
+            "status": "healthy",
+            "href": "/tailscale"
+        }));
+        edges.push(json!({ "from": "edge-internet", "to": "edge-ts", "label": "Mesh" }));
+    }
+
+    let (fw_active, fw_unit) = unit_is_active(&["ufw", "nftables", "firewalld"]).await;
+    nodes.push(json!({
+        "id": "edge-fw",
+        "label": "Edge Shield & FW",
+        "sub": fw_unit.unwrap_or_else(|| "WAF / Tarpit".into()),
+        "tier": "edge",
+        "icon": "bi-shield-fill-check",
+        "status": if fw_active { "healthy" } else { "degraded" },
+        "href": "/security-center"
+    }));
+    edges.push(json!({ "from": "edge-internet", "to": "edge-fw", "label": "HTTP/S" }));
+    if cf_active {
+        edges.push(json!({ "from": "edge-cf", "to": "edge-fw", "label": "Ingress" }));
+    }
+
+    // Tier 1: Reverse Proxies & Domains
+    let mut primary_proxy_id: Option<String> = None;
+    for (id, label, units, href) in [
+        ("proxy-nginx", "Nginx", &["nginx"][..], "/websites"),
+        ("proxy-caddy", "Caddy", &["caddy"][..], "/caddy"),
+        ("proxy-apache", "Apache", &["apache2", "httpd"][..], "/apache"),
+    ] {
+        let (active, _) = unit_is_active(units).await;
+        if active {
+            if primary_proxy_id.is_none() {
+                primary_proxy_id = Some(id.to_string());
+            }
+            nodes.push(json!({
+                "id": id,
+                "label": label,
+                "sub": "Reverse Proxy",
+                "tier": "proxy",
+                "icon": "bi-signpost-split",
+                "status": "healthy",
+                "href": href
+            }));
+            edges.push(json!({ "from": "edge-fw", "to": id, "label": "80/443" }));
+        }
+    }
+
+    let web_rows: Vec<(String, String, String, Option<i64>, Option<String>)> = sqlx::query_as(
+        "SELECT id, domain, target_host, port, status FROM websites ORDER BY created_at DESC LIMIT 16",
+    )
+    .fetch_all(&ctx.db)
+    .await
+    .unwrap_or_default();
+
+    let mut website_ports: Vec<(String, String)> = Vec::new();
+    for (wid, domain, target_host, port_opt, status) in web_rows {
+        let nid = format!("site-{wid}");
+        let st = match status.as_deref().unwrap_or("active").to_lowercase().as_str() {
+            "active" | "running" | "enabled" => "healthy",
+            "stopped" | "disabled" => "stopped",
+            _ => "degraded",
+        };
+        let sub = match port_opt {
+            Some(p) if p > 0 => format!("{target_host}:{p}"),
+            _ => "Static / Vhost".into(),
+        };
+        nodes.push(json!({
+            "id": nid,
+            "label": domain,
+            "sub": sub,
+            "tier": "proxy",
+            "icon": "bi-globe2",
+            "status": st,
+            "href": "/websites"
+        }));
+        let from_id = primary_proxy_id.as_deref().unwrap_or("edge-fw");
+        edges.push(json!({ "from": from_id, "to": nid, "label": "vhost" }));
+        if let Some(p) = port_opt {
+            if p > 0 {
+                website_ports.push((nid, p.to_string()));
+            }
+        }
+    }
+
+    // Tier 2: Compute (PanelKu Core + Docker Containers)
+    nodes.push(json!({
+        "id": "compute-panel",
+        "label": "PanelKu Core",
+        "sub": format!("Rust v{}", env!("CARGO_PKG_VERSION")),
+        "tier": "compute",
+        "icon": "bi-speedometer2",
+        "status": "healthy",
+        "href": "/dashboard"
+    }));
+    edges.push(json!({
+        "from": primary_proxy_id.as_deref().unwrap_or("edge-fw"),
+        "to": "compute-panel",
+        "label": "Control API"
+    }));
+
+    let docker_out = run_safe_command(
+        "docker",
+        &[
+            "ps",
+            "-a",
+            "--format",
+            "{{.ID}}|{{.Names}}|{{.Image}}|{{.State}}|{{.Ports}}",
+        ],
+        2500,
+    )
+    .await;
+    if docker_out.ok {
+        for line in docker_out.stdout.lines().take(20) {
+            let parts: Vec<&str> = line.splitn(5, '|').collect();
+            if parts.len() < 4 {
+                continue;
+            }
+            let cid = parts[0].trim();
+            let name = parts[1].trim();
+            let image = parts[2].trim();
+            let state = parts[3].trim().to_lowercase();
+            let ports = parts.get(4).copied().unwrap_or("").trim();
+            let nid = format!("ctr-{cid}");
+            let st = if state == "running" { "healthy" } else { "stopped" };
+            nodes.push(json!({
+                "id": nid,
+                "label": name,
+                "sub": image,
+                "tier": "compute",
+                "icon": "bi-box-seam",
+                "status": st,
+                "ports": ports,
+                "href": "/docker"
+            }));
+            let mut matched_site = false;
+            for (site_id, port) in &website_ports {
+                if ports.contains(&format!(":{port}->")) || ports.contains(&format!(":{port}/")) {
+                    edges.push(json!({ "from": site_id, "to": nid, "label": format!(":{port}") }));
+                    matched_site = true;
+                }
+            }
+            if !matched_site {
+                edges.push(json!({ "from": "compute-panel", "to": nid, "label": "Docker" }));
+            }
+        }
+    }
+
+    // Tier 3: Data Layer
+    nodes.push(json!({
+        "id": "data-sqlite",
+        "label": "PanelKu SQLite",
+        "sub": "Embedded DB",
+        "tier": "data",
+        "icon": "bi-database-fill",
+        "status": "healthy",
+        "href": "/database"
+    }));
+    edges.push(json!({ "from": "compute-panel", "to": "data-sqlite", "label": "SQLx" }));
+
+    for (id, label, units, href) in [
+        ("data-postgres", "PostgreSQL", &["postgresql", "postgresql@16", "postgresql@15"][..], "/database"),
+        ("data-mysql", "MySQL / MariaDB", &["mysql", "mariadb"][..], "/database"),
+        ("data-mongo", "MongoDB", &["mongod", "mongodb"][..], "/mongodb"),
+        ("data-redis", "Redis", &["redis-server", "redis"][..], "/redis-manager"),
+    ] {
+        let (active, unit) = unit_is_active(units).await;
+        if active {
+            nodes.push(json!({
+                "id": id,
+                "label": label,
+                "sub": unit.unwrap_or_else(|| "active".into()),
+                "tier": "data",
+                "icon": "bi-database",
+                "status": "healthy",
+                "href": href
+            }));
+            edges.push(json!({ "from": "compute-panel", "to": id, "label": "TCP" }));
+        }
+    }
+
+    let healthy = nodes.iter().filter(|n| n["status"] == "healthy").count();
+    let degraded = nodes.iter().filter(|n| n["status"] == "degraded").count();
+    let stopped = nodes.iter().filter(|n| n["status"] == "stopped").count();
+
+    Ok(ok(
+        json!({
+            "nodes": nodes,
+            "edges": edges,
+            "summary": {
+                "totalNodes": nodes.len(),
+                "healthy": healthy,
+                "degraded": degraded,
+                "stopped": stopped,
+                "edgeCount": edges.len(),
+            }
+        }),
+        "Infrastructure topology retrieved",
+    ))
 }

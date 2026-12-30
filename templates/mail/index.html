@@ -193,10 +193,14 @@
             </select>
             <input type="text" id="mailDnsDomainInput" class="lp-input" placeholder="yourdomain.com" style="width:160px;font-size:12px;">
             <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="MAIL.loadDnsHelper"><i class="bi bi-arrow-repeat"></i> Generate</button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm text-success" data-lp-click="MAIL.verifyDeliverability"><i class="bi bi-patch-check"></i> Verify Score</button>
+            <button class="btn-lp btn-lp-ghost btn-lp-sm text-primary" data-lp-click="MAIL.generateDkim"><i class="bi bi-key"></i> Generate DKIM</button>
             <button class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-click="MAIL.copyAllDnsRecords" title="Copy all records as text for easy setup"><i class="bi bi-clipboard-check"></i> Copy All DNS</button>
             <button class="btn-lp btn-lp-ghost btn-lp-sm text-warning" data-lp-click="MAIL.copyClientConfig" title="Copy email client IMAP & SMTP setup"><i class="bi bi-gear"></i> Copy Client Settings</button>
           </div>
         </div>
+
+        <div id="mailDeliverabilityResult" class="mb-3" style="display:none;"></div>
 
         <div class="table-responsive">
           <table class="lp-table" style="font-size:12px;">
@@ -260,6 +264,8 @@
       </div>
 
       <div class="lp-glass-card" style="padding:0;overflow:hidden;margin-bottom:16px;">
+        <div id="mailDeliverabilityResult" class="mb-3" style="display:none;"></div>
+
         <div class="table-responsive">
           <table class="lp-table" style="font-size:12px;">
             <thead>

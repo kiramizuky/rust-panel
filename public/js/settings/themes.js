@@ -24,7 +24,7 @@ const ThemesPage = {
   },
 
   _themeName(theme) {
-    const names = { dark: 'Dark', light: 'Light', midnight: 'Midnight', dracula: 'Dracula' };
+    const names = { dark: 'Dark', light: 'Light', midnight: 'Midnight', dracula: 'Dracula', 'high-contrast': 'High Contrast (AAA)' };
     return names[theme] || theme;
   },
 

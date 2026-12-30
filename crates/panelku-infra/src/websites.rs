@@ -1340,6 +1340,21 @@ pub struct SaveGitopsConfigBody {
     pub health_url: Option<String>,
     pub webhook_secret: Option<String>,
     pub notify_webhook_url: Option<String>,
+    pub strategy: Option<String>,
+    pub blue_port: Option<u16>,
+    pub green_port: Option<u16>,
+    pub active_slot: Option<String>,
+    pub canary_weight: Option<u8>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchGitopsTrafficBody {
+    pub active_slot: Option<String>,
+    pub canary_weight: Option<u8>,
+    pub blue_port: Option<u16>,
+    pub green_port: Option<u16>,
+    pub verify_health: Option<bool>,
 }
 
 fn validate_git_branch(raw: &str) -> Result<String, AppError> {
@@ -1426,6 +1441,12 @@ pub async fn get_gitops_config(
             "notifyWebhookUrl": saved.get("notifyWebhookUrl").and_then(|v| v.as_str()).unwrap_or(""),
             "hasWebhookSecret": saved.get("encryptedSecret").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()),
             "webhookEndpoint": format!("/api/gitops/webhook/{id}"),
+            "strategy": saved.get("strategy").and_then(|v| v.as_str()).unwrap_or("rolling"),
+            "bluePort": saved.get("bluePort").and_then(|v| v.as_u64()).unwrap_or(3001),
+            "greenPort": saved.get("greenPort").and_then(|v| v.as_u64()).unwrap_or(3002),
+            "activeSlot": saved.get("activeSlot").and_then(|v| v.as_str()).unwrap_or("blue"),
+            "canaryWeight": saved.get("canaryWeight").and_then(|v| v.as_u64()).unwrap_or(0),
+            "lastSwitchAt": saved.get("lastSwitchAt").cloned().unwrap_or(serde_json::Value::Null),
             "lastDeploy": saved.get("lastDeploy").cloned().unwrap_or(serde_json::Value::Null),
         }),
         "Konfigurasi GitOps website diambil",
@@ -1491,6 +1512,21 @@ pub async fn save_gitops_config(
 
     let now = Utc::now().to_rfc3339();
     let repo_url = body.repo_url.as_deref().unwrap_or("").trim().to_string();
+    let strategy = match body.strategy.as_deref().unwrap_or_else(|| prev.get("strategy").and_then(|v| v.as_str()).unwrap_or("rolling")) {
+        "blue-green" => "blue-green",
+        "canary" => "canary",
+        _ => "rolling",
+    };
+    let blue_port = body.blue_port.unwrap_or_else(|| prev.get("bluePort").and_then(|v| v.as_u64()).unwrap_or(3001) as u16);
+    let green_port = body.green_port.unwrap_or_else(|| prev.get("greenPort").and_then(|v| v.as_u64()).unwrap_or(3002) as u16);
+    if (strategy == "blue-green" || strategy == "canary") && (blue_port < 1024 || green_port < 1024 || blue_port == green_port) {
+        return Err(AppError::BadRequest("Blue and Green ports must be distinct ports >= 1024".into()));
+    }
+    let active_slot = match body.active_slot.as_deref().unwrap_or_else(|| prev.get("activeSlot").and_then(|v| v.as_str()).unwrap_or("blue")) {
+        "green" => "green",
+        _ => "blue",
+    };
+    let canary_weight = body.canary_weight.unwrap_or_else(|| prev.get("canaryWeight").and_then(|v| v.as_u64()).unwrap_or(0) as u8).min(100);
     let payload = json!({
         "enabled": body.enabled.unwrap_or(true),
         "repoUrl": repo_url,
@@ -1498,6 +1534,12 @@ pub async fn save_gitops_config(
         "buildCommand": build_cmd,
         "healthUrl": health_url,
         "notifyWebhookUrl": notify_url,
+        "strategy": strategy,
+        "bluePort": blue_port,
+        "greenPort": green_port,
+        "activeSlot": active_slot,
+        "canaryWeight": canary_weight,
+        "lastSwitchAt": prev.get("lastSwitchAt").cloned().unwrap_or(serde_json::Value::Null),
         "encryptedSecret": encrypted_secret,
         "lastDeploy": prev.get("lastDeploy").cloned().unwrap_or(serde_json::Value::Null),
         "updatedAt": now,
@@ -2220,6 +2262,165 @@ pub async fn run_gitops_deploy(
             "deployedAt": now,
         }),
         "Deploy GitOps berhasil dijalankan",
+    ))
+}
+
+pub async fn switch_gitops_traffic(
+    State(ctx): State<InfraCtx>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    axum::Json(body): axum::Json<SwitchGitopsTrafficBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "manage")?;
+
+    let row: Option<(String,)> = sqlx::query_as("SELECT domain FROM websites WHERE id = ?1")
+        .bind(&id)
+        .fetch_optional(&ctx.db)
+        .await?;
+    let (domain,) = row.ok_or_else(|| AppError::NotFound("Website not found".into()))?;
+
+    let key = format!("website_gitops_{id}");
+    let mut cfg: serde_json::Value = sqlx::query_as::<_, (Option<String>,)>(
+        "SELECT value FROM settings WHERE key = ?1",
+    )
+    .bind(&key)
+    .fetch_optional(&ctx.db)
+    .await?
+    .and_then(|(v,)| v)
+    .and_then(|s| serde_json::from_str(&s).ok())
+    .unwrap_or_else(|| json!({}));
+
+    let active_slot = match body
+        .active_slot
+        .as_deref()
+        .unwrap_or_else(|| cfg.get("activeSlot").and_then(|v| v.as_str()).unwrap_or("blue"))
+    {
+        "green" => "green",
+        "blue" => "blue",
+        _ => return Err(AppError::BadRequest("activeSlot must be 'blue' or 'green'".into())),
+    };
+    let standby_slot = if active_slot == "blue" { "green" } else { "blue" };
+    let canary_weight = body
+        .canary_weight
+        .unwrap_or_else(|| cfg.get("canaryWeight").and_then(|v| v.as_u64()).unwrap_or(0) as u8)
+        .min(100);
+    let blue_port = body
+        .blue_port
+        .unwrap_or_else(|| cfg.get("bluePort").and_then(|v| v.as_u64()).unwrap_or(3001) as u16);
+    let green_port = body
+        .green_port
+        .unwrap_or_else(|| cfg.get("greenPort").and_then(|v| v.as_u64()).unwrap_or(3002) as u16);
+    if blue_port < 1024 || green_port < 1024 || blue_port == green_port {
+        return Err(AppError::BadRequest(
+            "Blue and Green ports must be distinct ports >= 1024".into(),
+        ));
+    }
+
+    let target_port = if active_slot == "blue" { blue_port } else { green_port };
+    let standby_port = if active_slot == "blue" { green_port } else { blue_port };
+    if body.verify_health.unwrap_or(false) {
+        let probe_port = if canary_weight > 0 { standby_port } else { target_port };
+        let ok_tcp = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            tokio::net::TcpStream::connect(("127.0.0.1", probe_port)),
+        )
+        .await
+        .map(|r| r.is_ok())
+        .unwrap_or(false);
+        if !ok_tcp {
+            return Err(AppError::BadRequest(format!(
+                "Health check failed: target slot port {probe_port} is not listening on 127.0.0.1"
+            )));
+        }
+    }
+
+    let safe_domain: String = domain
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+    let active_weight = 100 - canary_weight;
+    let mut upstream_lines = vec![format!("upstream panelku_bg_{safe_domain} {{")];
+    if active_weight > 0 {
+        upstream_lines.push(format!("    server 127.0.0.1:{target_port} weight={active_weight};"));
+    }
+    if canary_weight > 0 {
+        upstream_lines.push(format!("    server 127.0.0.1:{standby_port} weight={canary_weight};"));
+    }
+    upstream_lines.push("}".to_string());
+    let upstream_conf = upstream_lines.join("\n") + "\n";
+
+    let mut nginx_reloaded = false;
+    let conf_dir = std::path::Path::new("/etc/nginx/conf.d");
+    if conf_dir.exists() {
+        let conf_path = conf_dir.join(format!("panelku_upstream_{safe_domain}.conf"));
+        let prev_conf = tokio::fs::read_to_string(&conf_path).await.ok();
+        tokio::fs::write(&conf_path, &upstream_conf)
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed writing upstream config: {e}")))?;
+        let test_out = run_safe_command("nginx", &["-t"], 5000).await;
+        if test_out.ok {
+            let reload_out = run_safe_command("systemctl", &["reload", "nginx"], 5000).await;
+            nginx_reloaded = reload_out.ok;
+        } else {
+            // Roll back config on nginx -t failure so traffic is never dropped
+            if let Some(old) = prev_conf {
+                let _ = tokio::fs::write(&conf_path, old).await;
+            } else {
+                let _ = tokio::fs::remove_file(&conf_path).await;
+            }
+            return Err(AppError::Internal(format!(
+                "nginx -t failed; traffic config reverted: {}",
+                test_out.stderr
+            )));
+        }
+    }
+
+    let now = Utc::now().to_rfc3339();
+    if let Some(obj) = cfg.as_object_mut() {
+        obj.insert("activeSlot".into(), json!(active_slot));
+        obj.insert("canaryWeight".into(), json!(canary_weight));
+        obj.insert("bluePort".into(), json!(blue_port));
+        obj.insert("greenPort".into(), json!(green_port));
+        obj.insert("lastSwitchAt".into(), json!(now));
+        obj.insert("updatedAt".into(), json!(now));
+    }
+
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'json', 'gitops', ?4, ?4)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&key)
+    .bind(cfg.to_string())
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "gitops.traffic_switch",
+        "websites",
+        Some(format!("{domain} -> {active_slot} (canary {canary_weight}%)")),
+        None,
+    );
+
+    Ok(ok(
+        json!({
+            "websiteId": id,
+            "domain": domain,
+            "activeSlot": active_slot,
+            "standbySlot": standby_slot,
+            "canaryWeight": canary_weight,
+            "bluePort": blue_port,
+            "greenPort": green_port,
+            "nginxReloaded": nginx_reloaded,
+            "upstreamConf": upstream_conf,
+            "switchedAt": now,
+        }),
+        "GitOps traffic routing updated",
     ))
 }
 
