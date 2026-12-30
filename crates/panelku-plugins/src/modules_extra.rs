@@ -256,7 +256,7 @@ pub async fn mail_check_deliverability(
             "name": "MX Record",
             "status": if mx_ok { "pass" } else { "fail" },
             "found": mx_out.stdout.trim(),
-            "recommendation": if mx_ok { "OK" } else { format!("Add MX 10 mail.{domain}.") }
+            "recommendation": if mx_ok { "OK".to_string() } else { format!("Add MX 10 mail.{domain}.") }
         }),
         json!({
             "name": "SPF (TXT)",
@@ -268,7 +268,7 @@ pub async fn mail_check_deliverability(
             "name": "DMARC (TXT)",
             "status": if dmarc_ok { "pass" } else { "fail" },
             "found": dmarc_line.unwrap_or_default(),
-            "recommendation": if dmarc_ok { "OK" } else { format!("Add _dmarc.{domain} TXT: v=DMARC1; p=quarantine;") }
+            "recommendation": if dmarc_ok { "OK".to_string() } else { format!("Add _dmarc.{domain} TXT: v=DMARC1; p=quarantine;") }
         }),
         json!({
             "name": "DKIM (default._domainkey)",
