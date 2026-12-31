@@ -24,6 +24,7 @@ pub struct LoginRequest {
 #[serde(rename_all = "camelCase")]
 pub struct TwoFactorVerifyRequest {
     pub temp_token: String,
+    #[serde(alias = "otp")]
     pub code: String,
 }
 
@@ -35,12 +36,14 @@ pub struct RefreshRequest {
 
 #[derive(Deserialize)]
 pub struct TwoFactorCodeRequest {
+    #[serde(alias = "otp")]
     pub code: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateProfileRequest {
+    pub username: Option<String>,
     pub first_name: Option<String>,
     pub last_name: Option<String>,
     pub email: Option<String>,
@@ -574,6 +577,7 @@ pub async fn enable_2fa(
 pub struct Disable2faRequest {
     #[serde(alias = "currentPassword")]
     pub password: Option<String>,
+    #[serde(alias = "otp")]
     pub code: Option<String>,
 }
 
@@ -872,10 +876,37 @@ pub async fn update_my_profile(
     user: AuthUser,
     axum::Json(body): axum::Json<UpdateProfileRequest>,
 ) -> Result<impl IntoResponse, AppError> {
+    let next_username = match body.username.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(u) => {
+            if u.len() < 3
+                || u.len() > 48
+                || !u
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            {
+                return Err(AppError::BadRequest(
+                    "Username must be 3-48 characters (alphanumeric, '_', '-', '.')".into(),
+                ));
+            }
+            let conflict: Option<(String,)> =
+                sqlx::query_as("SELECT id FROM users WHERE username = ?1 AND id != ?2")
+                    .bind(u)
+                    .bind(&user.id)
+                    .fetch_optional(&ctx.db)
+                    .await?;
+            if conflict.is_some() {
+                return Err(AppError::Conflict("Username is already taken".into()));
+            }
+            Some(u.to_string())
+        }
+        None => None,
+    };
+
     let now = Utc::now().to_rfc3339();
     sqlx::query(
-        "UPDATE users SET first_name = COALESCE(?, first_name), last_name = COALESCE(?, last_name), email = COALESCE(?, email), updated_at = ? WHERE id = ?",
+        "UPDATE users SET username = COALESCE(?, username), first_name = COALESCE(?, first_name), last_name = COALESCE(?, last_name), email = COALESCE(?, email), updated_at = ? WHERE id = ?",
     )
+    .bind(next_username)
     .bind(body.first_name)
     .bind(body.last_name)
     .bind(body.email)

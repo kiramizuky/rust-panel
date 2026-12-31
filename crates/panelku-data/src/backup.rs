@@ -33,8 +33,8 @@ pub struct SaveRemoteConfigBody {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncRemoteBody {
-    pub snapshot_id: String,
-    pub provider: String,
+    pub snapshot_id: Option<String>,
+    pub provider: Option<String>,
 }
 
 pub async fn list_snapshots(
@@ -360,15 +360,47 @@ pub async fn sync_remote(
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("backup", "manage")?;
 
-    let provider = body.provider.trim().to_lowercase();
-    let row: Option<(String, String)> =
-        sqlx::query_as("SELECT name, snapshot_path FROM backup_snapshots WHERE id = ?1")
-            .bind(&body.snapshot_id)
+    let provider = match body
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(p) => p.to_lowercase(),
+        None => {
+            let row: Option<(String,)> = sqlx::query_as(
+                "SELECT key FROM settings WHERE key LIKE 'backup_remote_%' ORDER BY updated_at DESC LIMIT 1",
+            )
             .fetch_optional(&ctx.db)
             .await?;
+            row.map(|(k,)| k.trim_start_matches("backup_remote_").to_lowercase())
+                .unwrap_or_else(|| "s3".to_string())
+        }
+    };
 
-    let (name, snapshot_path) =
-        row.ok_or_else(|| AppError::NotFound("Snapshot tidak ditemukan".into()))?;
+    let (name, snapshot_path) = match body
+        .snapshot_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(sid) => {
+            let row: Option<(String, String)> =
+                sqlx::query_as("SELECT name, snapshot_path FROM backup_snapshots WHERE id = ?1")
+                    .bind(sid)
+                    .fetch_optional(&ctx.db)
+                    .await?;
+            row.ok_or_else(|| AppError::NotFound("Snapshot tidak ditemukan".into()))?
+        }
+        None => {
+            let row: Option<(String, String)> = sqlx::query_as(
+                "SELECT name, snapshot_path FROM backup_snapshots ORDER BY created_at DESC LIMIT 1",
+            )
+            .fetch_optional(&ctx.db)
+            .await?;
+            row.ok_or_else(|| AppError::NotFound("Belum ada snapshot backup untuk disinkronkan".into()))?
+        }
+    };
 
     let cfg_key = format!("backup_remote_{provider}");
     let cfg_row: Option<(Option<String>,)> =

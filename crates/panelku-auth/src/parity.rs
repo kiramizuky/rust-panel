@@ -785,7 +785,7 @@ pub async fn passkey_register_options(user: AuthUser) -> Result<impl IntoRespons
         json!({
             "challenge": challenge_b64,
             "timeout": 60000,
-            "rp": { "name": "PanelKu", "id": "localhost" },
+            "rp": { "name": "PanelKu" },
             "user": { "id": user.id, "name": user.username, "displayName": user.username },
             "pubKeyCredParams": [
                 { "type": "public-key", "alg": -7 },
@@ -799,14 +799,16 @@ pub async fn passkey_register_options(user: AuthUser) -> Result<impl IntoRespons
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PasskeyRegisterVerifyBody {
-    pub credential_id: String,
-    pub public_key: String,
+    pub credential_id: Option<String>,
+    pub public_key: Option<String>,
     #[serde(rename = "clientDataJSON")]
     pub client_data_json: Option<String>,
     pub challenge: Option<String>,
     pub device_name: Option<String>,
     pub transports: Option<Vec<String>>,
     pub aaguid: Option<String>,
+    #[serde(default)]
+    pub response: Option<Value>,
 }
 
 pub async fn passkey_register_verify(
@@ -814,16 +816,47 @@ pub async fn passkey_register_verify(
     State(ctx): State<AuthCtx>,
     Json(body): Json<PasskeyRegisterVerifyBody>,
 ) -> Result<impl IntoResponse, AppError> {
-    let cred_id = body.credential_id.trim();
-    let pub_key = body.public_key.trim();
+    let nested_resp = body.response.as_ref();
+    let cred_id_owned = body
+        .credential_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            nested_resp
+                .and_then(|r| r["id"].as_str().or_else(|| r["rawId"].as_str()))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or("")
+        .to_string();
+    let pub_key_owned = body
+        .public_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            nested_resp
+                .and_then(|r| r["response"]["attestationObject"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or("")
+        .to_string();
+    let cred_id = cred_id_owned.as_str();
+    let pub_key = pub_key_owned.as_str();
     if cred_id.is_empty() || pub_key.is_empty() {
         return Err(AppError::BadRequest(
             "credentialId dan publicKey wajib diisi".into(),
         ));
     }
 
+    let client_data_ref = body
+        .client_data_json
+        .as_deref()
+        .or_else(|| nested_resp.and_then(|r| r["response"]["clientDataJSON"].as_str()));
     consume_passkey_challenge(
-        body.client_data_json.as_deref(),
+        client_data_ref,
         body.challenge.as_deref(),
         "webauthn.create",
         Some(&user.id),
@@ -831,8 +864,18 @@ pub async fn passkey_register_verify(
 
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
+    let transports_vec: Vec<String> = body.transports.unwrap_or_else(|| {
+        nested_resp
+            .and_then(|r| r["response"]["transports"].as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
     let transports_json =
-        serde_json::to_string(&body.transports.unwrap_or_default()).unwrap_or_else(|_| "[]".into());
+        serde_json::to_string(&transports_vec).unwrap_or_else(|_| "[]".into());
     let device_name = body
         .device_name
         .as_deref()

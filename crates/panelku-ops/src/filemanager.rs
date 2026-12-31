@@ -38,9 +38,14 @@ pub struct MkdirRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RenameRequest {
-    pub old_path: String,
-    pub new_path: String,
+    #[serde(alias = "old_path")]
+    pub old_path: Option<String>,
+    #[serde(alias = "new_path")]
+    pub new_path: Option<String>,
+    pub path: Option<String>,
+    pub new_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -437,12 +442,44 @@ pub async fn rename(
     axum::Json(body): axum::Json<RenameRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("filemanager", "update")?;
-    let src = resolve_safe_path(&ctx.fs_root, &body.old_path)?;
-    let dst = resolve_safe_path(&ctx.fs_root, &body.new_path)?;
+    let (old_rel, new_rel) = match (body.old_path.as_deref(), body.new_path.as_deref()) {
+        (Some(o), Some(n)) if !o.trim().is_empty() && !n.trim().is_empty() => {
+            (o.trim().to_string(), n.trim().to_string())
+        }
+        _ => {
+            let p = body
+                .path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| AppError::BadRequest("path/old_path required".into()))?;
+            let nn = body
+                .new_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| AppError::BadRequest("newName/new_path required".into()))?;
+            if nn == "." || nn == ".." || nn.contains('/') || nn.contains('\\') || nn.contains('\0') {
+                return Err(AppError::BadRequest("Invalid new name".into()));
+            }
+            let parent = std::path::Path::new(p)
+                .parent()
+                .map(|pr| pr.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|| "/".into());
+            let new_p = if parent.is_empty() || parent == "/" {
+                format!("/{nn}")
+            } else {
+                format!("{}/{nn}", parent.trim_end_matches('/'))
+            };
+            (p.to_string(), new_p)
+        }
+    };
+    let src = resolve_safe_path(&ctx.fs_root, &old_rel)?;
+    let dst = resolve_safe_path(&ctx.fs_root, &new_rel)?;
     tokio::fs::rename(src, dst)
         .await
         .map_err(|e| AppError::Internal(format!("Rename failed: {e}")))?;
-    Ok(ok(json!({}), "Renamed successfully"))
+    Ok(ok(json!({ "oldPath": old_rel, "newPath": new_rel }), "Renamed successfully"))
 }
 
 pub async fn delete_path(
@@ -690,12 +727,15 @@ pub struct TransferRequest {
 
 #[derive(Deserialize)]
 pub struct ZipRequest {
+    #[serde(default)]
     pub paths: Vec<String>,
+    pub path: Option<String>,
     pub output: String,
 }
 
 #[derive(Deserialize)]
 pub struct UnzipRequest {
+    #[serde(alias = "path")]
     pub archive: String,
     pub destination: Option<String>,
 }
@@ -874,12 +914,18 @@ pub async fn zip_paths(
     axum::Json(body): axum::Json<ZipRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("filemanager", "write")?;
-    if body.paths.is_empty() {
+    let mut target_paths = body.paths;
+    if target_paths.is_empty() {
+        if let Some(p) = body.path.filter(|s| !s.trim().is_empty()) {
+            target_paths.push(p);
+        }
+    }
+    if target_paths.is_empty() {
         return Err(AppError::BadRequest("No paths provided".into()));
     }
     let out_path = resolve_safe_path(&ctx.fs_root, &body.output)?;
     let mut args = vec!["-r".to_string(), out_path.to_string_lossy().to_string()];
-    for p in &body.paths {
+    for p in &target_paths {
         let resolved = resolve_safe_path(&ctx.fs_root, p)?;
         args.push(resolved.to_string_lossy().to_string());
     }

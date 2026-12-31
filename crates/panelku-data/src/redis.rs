@@ -262,11 +262,15 @@ pub async fn list_keys(
 pub async fn flush_db(
     user: AuthUser,
     State(_ctx): State<DataCtx>,
-    body: Option<Json<RedisFlushBody>>,
+    raw_body: axum::body::Bytes,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("redis", "manage")?;
 
-    let b = body.map(|x| x.0);
+    let b: Option<RedisFlushBody> = if raw_body.is_empty() {
+        None
+    } else {
+        serde_json::from_slice(&raw_body).ok()
+    };
     let is_all = b.as_ref().and_then(|x| x.all).unwrap_or(false);
     let cmd = if is_all { "FLUSHALL" } else { "FLUSHDB" };
     let db_str = b.and_then(|x| x.db).unwrap_or(0).to_string();

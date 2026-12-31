@@ -1,0 +1,103 @@
+# PanelKu Rust — Enterprise Architecture Roadmap (v8.0)
+
+Dokumen ini menetapkan rencana pengembangan berstandar tinggi (*enterprise-grade*) untuk **PanelKu Rust** pasca penyelesaian **v6.0 Design System** dan **Roadmap v7.0** (Topology, Fleet Enrollment, Encrypted DR, Blue-Green/Canary GitOps, Email Deliverability, K8s/Podman/CIS).
+
+---
+
+## 1. Ringkasan Eksekutif & Baseline Saat Ini
+
+| Dimensi | Baseline Saat Ini (v6.0 + v7) | Hasil Audit |
+|---|---|---|
+| **Workspace** | 11 Crates Rust (`Edition 2021`, `0` blok `unsafe`) | Bersih, modular |
+| **Antarmuka & Plugin** | 54 template MiniJinja (43 modul) + 23 plugin manifest | **0** handler `undefined`, **0** CSP inline attributes |
+| **API & Kontrak** | 849 pasangan route-method Axum, ~700 panggilan frontend | **0** route mismatch, **0** duplicate routes |
+| **Hardening & WAF** | PoW Shield (manual + auto RPS), L7 Self-Defense, CIDR block, CSRF Origin Guard, nftables silent drop, Honeypot, OOMScoreAdjust | Aktif & berlapis |
+| **Automasi Kontrak** | `node scripts/audit-contracts.js` | Siap dijadikan gate CI |
+
+---
+
+## 2. Target Non-Fungsional (*Performance & Security SLOs*)
+
+| Metrik | Target v8.0 |
+|---|---|
+| **Idle RAM `panelku-server`** | `< 35 MB` RSS |
+| **Latensi API p99 (tanpa subprocess)** | `< 15 ms` |
+| **Privilege Footprint Web/API Process** | Berjalan non-root (`panelku`) — operasi root terisolasi via `panelku-privd` |
+| **RBAC & Auth Coverage** | `100%` endpoint mutasi memverifikasi `AuthUser` + izin granular atau signature kriptografis |
+| **Contract & CI Regression** | `0` error pada `audit-contracts.js`, `clippy -D warnings`, `cargo test`, `cargo-deny`, `shellcheck` |
+| **Recovery Point / Time (RPO / RTO)** | RPO `< 60 detik` (Litestream SQLite), RTO `< 5 menit` |
+
+---
+
+## 3. Enam Pilar Arsitektur Standar Enterprise
+
+### Pilar 1 — Privilege Separation Daemon (`panelku-server` Non-Root + `panelku-privd`)
+- **Masalah saat ini:** proses web/API berjalan dalam konteks hak istimewa penuh (`root`) agar dapat mengelola `systemctl`, `nftables`, `nginx`, `certbot`, dan `sysctl`.
+- **Desain Target:**
+  - Buat crate baru `crates/panelku-privd` yang mendengarkan pada Unix Domain Socket `/run/panelku/privd.sock` (`chmod 0660 root:panelku`).
+  - Protokol RPC berbasis JSON-lines bertipe ketat (*strongly-typed enum commands*, tanpa shell string bebas).
+  - Jalankan `panelku-server` sebagai user non-root `panelku` dengan systemd sandbox ketat (`NoNewPrivileges=true`, `ProtectSystem=strict`, `CapabilityBoundingSet=`).
+  - **Acceptance Criteria:** eksploit RCE hipotetis pada layer HTTP tidak memperoleh akses `uid=0` secara langsung.
+
+### Pilar 2 — Full FIDO2/WebAuthn, Ed25519 Signed Artifacts & Supply Chain
+- **Cakupan:**
+  - Implementasi verifikasi kriptografis assertion WebAuthn penuh (`webauthn-rs`) meliputi `authenticatorData`, `clientDataJSON`, origin/RP-ID check, signature COSE, dan monotone counter replay protection.
+  - Penandatanganan **Ed25519** untuk seluruh rilis binary `panelku-server`, `panelku-cli`, `panelku-agent`, dan paket plugin `.zip` (diverifikasi sebelum ekstraksi/eksekusi).
+  - Integrasi `cargo-deny`, generasi **CycloneDX SBOM**, dan *SLSA provenance* pada `.github/workflows/rust.yml`.
+  - **Acceptance Criteria:** login Passkey berfungsi end-to-end secara kriptografis; plugin/update tanpa signature valid ditolak otomatis.
+
+### Pilar 3 — Kernel-Native eBPF/XDP Telemetry & Fleet Threat-Intel Mesh
+- **Cakupan:**
+  - Tambah mode opsional **XDP drop** berbasis eBPF (`aya`) untuk membuang flood DDoS L3/L4 di level NIC driver sebelum membebani TCP stack Linux.
+  - Bangun protokol **gossip/sync threat-intel** antar-node `panelku-agent` (ditandatangani mTLS) agar IP penyerang yang diblokir di 1 node otomatis terdistribusi ke seluruh cluster dalam `< 5 detik`.
+  - Sinkronisasi dua arah dengan AbuseIPDB & CrowdSec LAPI dengan rate-budgeting dan deduplikasi `/24`.
+  - **Acceptance Criteria:** simulasi flood SYN/HTTP ditahan dengan CPU control-plane `< 20%` dan ban ter-propagasi lintas-node.
+
+### Pilar 4 — Deterministic Sandboxed AI-Ops Playbooks
+- **Cakupan:**
+  - Pisahkan rekomendasi AI dari eksekusi langsung melalui **Playbook Schema YAML/JSON** terstruktur (`id`, `prechecks`, `dryRun`, `action`, `rollback`, `riskLevel`).
+  - Tambahkan **Dry-Run Preview** & *pre-execution config snapshot* (Nginx/Caddy/Firewall/SQLite) otomatis sebelum aksi remediasi dijalankan.
+  - Kebijakan **Policy Engine** berbasis tingkat risiko:
+    - `low` (cache cleanup, vacuum journal, read diagnostics) → auto-execute bila mode *Autonomous* aktif.
+    - `medium/high` (restart database, modifikasi firewall/SSH, rollback release) → wajib persetujuan 2FA/Telegram/Admin.
+  - **Acceptance Criteria:** setiap aksi AI memiliki jejak audit deterministik, hasil dry-run, dan 1-klik rollback teruji.
+
+### Pilar 5 — Formal OpenAPI 3.1 Contract (`utoipa`), Automated Gate & Headless E2E
+- **Cakupan:**
+  - Integrasikan `utoipa` / `utoipa-axum` sehingga `/api/api-docs` dihasilkan langsung dari struct Rust (*single source of truth*, zero drift).
+  - Masukkan `node scripts/audit-contracts.js` ke job `security-and-lint` di `.github/workflows/rust.yml`.
+  - Tambahkan suite E2E **Playwright** untuk alur kritis: Login + 2FA, RBAC denial (403), Websites CRUD, File Manager upload/rename/zip/unzip, WAF Threat Map (Dark & Light Mode), dan Backup DR Drill.
+  - **Acceptance Criteria:** PR ditolak otomatis bila ada drift kontrak API, handler frontend mati, atau regresi visual/fungsional utama.
+
+### Pilar 6 — High-Availability State, OpenTelemetry & Disaster Recovery
+- **Cakupan:**
+  - Integrasi replikasi SQLite berkelanjutan (**Litestream** ke S3/R2/B2) dengan dukungan mode *read-replica* opsional untuk dashboard analitik berat.
+  - Instrumentasi **OpenTelemetry** (`tracing-opentelemetry`) untuk distributed tracing lintas `panelku-server` → `panelku-privd` → `panelku-agent`.
+  - Tambahkan panel **SLO Burn-Rate & Alert Routing Rules** (escalating policy: Telegram → WhatsApp → Webhook/Email).
+  - **Acceptance Criteria:** kehilangan disk total dapat dipulihkan ke node baru dalam `< 5 menit` dengan kehilangan data `< 60 detik`.
+
+---
+
+## 4. Tahapan Eksekusi Terukur
+
+| Fase | Fokus Utama | Crate / Area | Prioritas |
+|---|---|---|---|
+| **Fase v8-1** | `scripts/audit-contracts.js` di CI + `utoipa` OpenAPI 3.1 auto-spec + Playwright smoke suite | `panelku-server`, `.github/`, `scripts/` | **P0** |
+| **Fase v8-2** | Full WebAuthn/FIDO2 (`webauthn-rs`) + Ed25519 signed plugins/updates + `cargo-deny` & SBOM | `panelku-auth`, `panelku-security`, `packaging/` | **P0** |
+| **Fase v8-3** | Privilege separation daemon (`panelku-privd`) + systemd non-root sandbox untuk `panelku-server` | `crates/panelku-privd`, `panelku-rust.service`, `install.sh` | **P1** |
+| **Fase v8-4** | Deterministic AI-Ops Playbooks (precheck, dry-run, auto-snapshot, policy engine, 1-click rollback) | `panelku-plugins`, `panelku-security`, `templates/ai-repair/` | **P1** |
+| **Fase v8-5** | Fleet Threat-Intel Gossip Mesh + opsi eBPF/XDP fast drop + adaptive DDoS baseline | `panelku-security`, `panelku-agent` | **P2** |
+| **Fase v8-6** | Litestream continuous SQLite replication, OpenTelemetry tracing, & SLO burn-rate dashboard | `panelku-data`, `panelku-server`, `templates/analytics/` | **P2** |
+
+---
+
+## 5. Tata Kelola Rilis & Standar Kode
+
+- Setiap perubahan PR wajib lulus:
+  1. `cargo fmt --all -- --check`
+  2. `cargo clippy --workspace --all-targets -- -D warnings`
+  3. `cargo test --workspace`
+  4. `node scripts/audit-contracts.js`
+  5. `shellcheck -S warning install.sh packaging/*.sh`
+  6. `cargo audit` & `cargo deny check`
+- Gunakan *semantic versioning* ketat (`MAJOR.MINOR.PATCH`), *signed git tags*, dan dokumentasikan seluruh perubahan pada `/settings/changelog` serta `panelku-landing/index.html`.

@@ -89,3 +89,14 @@ cargo build --release --workspace
 ```
 
 Workflow CI otomatis tersedia di `.github/workflows/rust.yml`.
+
+---
+
+## Dokumentasi & Roadmap
+
+- [docs/ROADMAP_V8_ENTERPRISE_STANDARD.md](docs/ROADMAP_V8_ENTERPRISE_STANDARD.md) — Roadmap v8 (Privilege Separation, Full FIDO2, eBPF/XDP, AI-Ops Playbooks, OpenAPI 3.1, HA/Litestream)
+- [docs/ROADMAP_V7.md](docs/ROADMAP_V7.md) — Roadmap v7 (Topology, Fleet, DR, Blue-Green GitOps, Enterprise Auth, K8s/Podman/CIS)
+- [docs/ARCHITECTURE_V5_CYBER_DEFENSE.md](docs/ARCHITECTURE_V5_CYBER_DEFENSE.md) — Arsitektur Cyber-Defense, WAF, XDR/EDR & Active Response
+- [docs/UI_OVERHAUL_PLAN.md](docs/UI_OVERHAUL_PLAN.md) — Rencana & penyelesaian perombakan UI Design System v6
+- [docs/SIDEBAR_MODULE_ARCHITECTURE.md](docs/SIDEBAR_MODULE_ARCHITECTURE.md) — Struktur navigasi sidebar & pengelompokan modul
+- [docs/ROADMAP_NEXT_GEN.md](docs/ROADMAP_NEXT_GEN.md) — Roadmap fitur lanjutan panel

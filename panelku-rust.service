@@ -2,6 +2,7 @@
 Description=PanelKu Rust Server (Axum + SQLx + Tokio)
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -14,6 +15,10 @@ RestartSec=3
 LimitNOFILE=65535
 UMask=0077
 PrivateTmp=true
+OOMScoreAdjust=-500
+ProtectKernelModules=true
+RestrictRealtime=true
+LockPersonality=true
 NoNewPrivileges=false
 
 [Install]

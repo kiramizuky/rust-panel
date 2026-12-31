@@ -144,7 +144,7 @@ const RedisPage = {
 
   async triggerFlushDb() {
     if (!(await LP.confirm('FLUSHDB: Delete ALL keys in the current database? This CANNOT be undone!', 'FLUSHDB'))) return;
-    try { const r = await LP.post('/redis/flushdb'); if (r?.success) { LP.toast(r?.message || 'FLUSHDB done', 'success'); this.loadInfo(); } else { LP.toast(r?.message || 'FLUSHDB failed', 'error'); } } catch { LP.toast('Error', 'error'); }
+    try { const r = await LP.post('/redis/flushdb', {}); if (r?.success) { LP.toast(r?.message || 'FLUSHDB done', 'success'); this.loadInfo(); } else { LP.toast(r?.message || 'FLUSHDB failed', 'error'); } } catch { LP.toast('Error', 'error'); }
   },
 
   async triggerFlushAll() {

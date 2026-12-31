@@ -107,7 +107,7 @@ where
         .route("/api/tasks/{id}/{job_id}/cancel", post(advanced::cancel_task))
         .route("/api/ai/status", get(advanced::ai_status))
         .route("/api/ai/chat", post(advanced::ai_chat))
-        .route("/api/ai/exec", post(advanced::ai_chat))
+        .route("/api/ai/exec", post(advanced::ai_exec))
         .route("/api/ai/approvals", get(advanced::list_ai_approvals))
         .route("/api/ai/approvals/request", post(advanced::request_ai_approval))
         .route("/api/ai/approvals/{id}/approve", post(advanced::approve_ai_request))

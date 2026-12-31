@@ -12,7 +12,14 @@ use crate::router::PluginsCtx;
 
 #[derive(Deserialize)]
 pub struct AiChatBody {
-    pub prompt: String,
+    pub prompt: Option<String>,
+    pub message: Option<String>,
+    pub context: Option<Value>,
+}
+
+#[derive(Deserialize)]
+pub struct AiExecBody {
+    pub command: String,
 }
 
 #[derive(Deserialize)]
@@ -833,23 +840,109 @@ pub async fn ai_chat(
     State(ctx): State<PluginsCtx>,
     Json(body): Json<AiChatBody>,
 ) -> Result<impl IntoResponse, AppError> {
-    if body.prompt.trim().is_empty() {
+    let base_prompt = body
+        .prompt
+        .as_deref()
+        .or(body.message.as_deref())
+        .unwrap_or("")
+        .trim();
+    if base_prompt.is_empty() {
         return Err(AppError::BadRequest("Prompt cannot be empty".into()));
     }
+    let full_prompt = match body.context.as_ref().filter(|v| !v.is_null()) {
+        Some(ctx_val) => {
+            let mut ctx_str = serde_json::to_string(ctx_val).unwrap_or_default();
+            if ctx_str.len() > 3000 {
+                ctx_str.truncate(3000);
+            }
+            format!("{base_prompt}\n\nContext:\n{ctx_str}")
+        }
+        None => base_prompt.to_string(),
+    };
     let reply = panelku_core::ai::ask_user_ai(
         &ctx.db,
         &ctx.vault,
         &user.id,
         "You are PanelKu AI, a helpful Linux server administration and security assistant.",
-        body.prompt.trim(),
+        &full_prompt,
     )
     .await?;
     Ok(ok(
         json!({
             "user": user.username,
             "reply": reply,
+            "answer": reply,
+            "response": reply,
         }),
         "AI response",
+    ))
+}
+
+pub async fn ai_exec(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    Json(body): Json<AiExecBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("terminal", "execute")
+        .or_else(|_| user.require_permission("system", "manage"))?;
+
+    let cmd = body.command.trim();
+    if cmd.is_empty() || cmd.len() > 512 || cmd.contains(['\0', '\n', '\r']) {
+        return Err(AppError::BadRequest("Invalid command format".into()));
+    }
+
+    let low = cmd.to_ascii_lowercase();
+    const BLOCKED_PATTERNS: &[&str] = &[
+        "rm -rf /",
+        "rm -fr /",
+        "mkfs",
+        "dd if=",
+        ":(){",
+        "/dev/tcp/",
+        "/dev/udp/",
+        "nc -e",
+        "ncat -e",
+        "bash -i",
+        "sh -i",
+        "| sh",
+        "| bash",
+        "|sh",
+        "|bash",
+        "/etc/shadow",
+        "/etc/sudoers",
+        "chmod -r 777 /",
+        "chown -r",
+        "shutdown",
+        "reboot",
+        "poweroff",
+        "init 0",
+        "halt",
+    ];
+    if BLOCKED_PATTERNS.iter().any(|p| low.contains(p)) {
+        return Err(AppError::Forbidden(
+            "Command blocked by PanelKu AI Safety Guard".into(),
+        ));
+    }
+
+    panelku_core::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "ai.exec",
+        "terminal",
+        None,
+        Some(json!({ "command": cmd }).to_string()),
+    );
+
+    let out = panelku_core::guard::run_safe_command("bash", &["-c", cmd], 15_000).await;
+    Ok(ok(
+        json!({
+            "stdout": out.stdout,
+            "stderr": out.stderr,
+            "exitCode": out.exit_code,
+            "ok": out.ok,
+        }),
+        "Command executed",
     ))
 }
 

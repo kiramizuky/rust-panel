@@ -275,7 +275,7 @@ const LP = {
   },
 
   async login2FA(tempToken, otp) {
-    const res = await this.post('/auth/2fa/verify', { tempToken, otp });
+    const res = await this.post('/auth/2fa/verify', { tempToken, code: otp, otp });
     if (res?.success) {
       this.state.accessToken = res.data.accessToken;
       this.state.user = res.data.user;

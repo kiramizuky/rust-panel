@@ -423,11 +423,13 @@ const ProfilePage = (() => {
     const setupContainer = document.getElementById('2faSetupContainer');
     
     if (ProfilePage.twoFactorEnabled) {
-      const password = await LP.prompt('Enter your current password to disable 2FA:', 'password', 'Disable 2FA');
+      const password = await LP.prompt('Enter your current password to disable 2FA:', '', 'Disable 2FA');
       if (!password) return;
-      
+      const code = await LP.prompt('Enter your current 6-digit 2FA Authenticator code:', '', 'Verify 2FA Code');
+      if (!code) return;
+
       try {
-        const res = await LP.post('/auth/2fa/disable', { password });
+        const res = await LP.post('/auth/2fa/disable', { password, code: code.trim(), otp: code.trim() });
         if (res?.success) {
           LP.toast('2FA has been disabled.', 'success');
           loadProfile();
@@ -465,7 +467,7 @@ const ProfilePage = (() => {
     }
     
     try {
-      const res = await LP.post('/auth/2fa/enable', { otp });
+      const res = await LP.post('/auth/2fa/enable', { code: otp, otp });
       if (res?.success) {
         LP.toast('2FA has been successfully enabled!', 'success');
         document.getElementById('2faOtpCode').value = '';
