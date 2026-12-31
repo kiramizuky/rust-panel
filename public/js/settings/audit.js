@@ -66,6 +66,43 @@ const AuditPage = (() => {
     }
   }
 
+  function resolveType(log) {
+    if (log.type) return String(log.type).toLowerCase();
+    const resLow = String(log.resource || '').toLowerCase();
+    const actLow = String(log.action || '').toLowerCase();
+    if (resLow === 'terminal' || actLow.startsWith('terminal.') || actLow.includes('exec')) {
+      return 'terminal';
+    }
+    return 'system';
+  }
+
+  function formatTimestamp(log) {
+    const raw = log.timestamp || log.createdAt || log.created_at;
+    if (!raw) return '—';
+    const dt = new Date(raw);
+    return Number.isNaN(dt.getTime()) ? String(raw) : dt.toLocaleString();
+  }
+
+  function formatDetails(log) {
+    const raw = log.details;
+    if (raw !== undefined && raw !== null && String(raw).trim() !== '' && String(raw).trim() !== '{}') {
+      return String(raw);
+    }
+    const parts = [];
+    if (log.resource) parts.push(String(log.resource));
+    if (log.status) parts.push(String(log.status));
+    if (log.ip) parts.push(String(log.ip));
+    return parts.join(' · ') || '—';
+  }
+
+  function chartColors() {
+    const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+    return {
+      tick: isLight ? 'rgba(15,23,42,0.65)' : 'rgba(255,255,255,0.5)',
+      grid: isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.06)',
+    };
+  }
+
   function renderLogsTable(logs) {
     logs = LP.asArray(logs);
     const tbody = document.getElementById('auditLogsTableBody');
@@ -81,17 +118,20 @@ const AuditPage = (() => {
     tbody.innerHTML = logs.map(log => {
       const isFailed = log.status === 'failure' || log.status === 'failed';
       const rowClass = isFailed ? 'class="audit-row-failed"' : '';
+      const logType = resolveType(log);
+      const timeStr = formatTimestamp(log);
+      const detailsStr = formatDetails(log);
       return `
         <tr ${rowClass}>
-          <td>${new Date(log.timestamp).toLocaleString()}</td>
+          <td style="white-space:nowrap;">${escHtml(timeStr)}</td>
           <td><strong>${escHtml(log.username || 'system')}</strong></td>
           <td>
-            <span class="lp-badge ${log.type === 'terminal' ? 'lp-badge-info' : 'lp-badge-success'}">
-              ${escHtml(String(log.type || '').toUpperCase())}
+            <span class="lp-badge ${logType === 'terminal' ? 'lp-badge-info' : 'lp-badge-success'}">
+              ${escHtml(logType.toUpperCase())}
             </span>
           </td>
-          <td class="font-mono" style="font-size: 11px;" title="${escHtml(log.action)}">${escHtml(log.action)}</td>
-          <td title="${escHtml(log.details)}">${escHtml(log.details)}</td>
+          <td class="font-mono" style="font-size: 11px;" title="${escHtml(log.action || '')}">${escHtml(log.action || '—')}</td>
+          <td title="${escHtml(detailsStr)}">${escHtml(detailsStr)}</td>
         </tr>
       `;
     }).join('');
@@ -103,13 +143,15 @@ const AuditPage = (() => {
 
     let filtered = LP.asArray(allLogs);
     if (type !== 'all') {
-      filtered = filtered.filter(l => l.type === type);
+      filtered = filtered.filter(l => resolveType(l) === type);
     }
     if (query) {
-      filtered = filtered.filter(l => 
+      filtered = filtered.filter(l =>
         (l.username || '').toLowerCase().includes(query) ||
-        (l.details || '').toLowerCase().includes(query) ||
-        (l.action || '').toLowerCase().includes(query)
+        formatDetails(l).toLowerCase().includes(query) ||
+        (l.action || '').toLowerCase().includes(query) ||
+        (l.resource || '').toLowerCase().includes(query) ||
+        (l.ip || '').toLowerCase().includes(query)
       );
     }
 
@@ -126,6 +168,7 @@ const AuditPage = (() => {
 
     if (chartLoginsInstance) chartLoginsInstance.destroy();
 
+    const { tick, grid } = chartColors();
     chartLoginsInstance = new Chart(ctx, {
       type: 'line',
       data: {
@@ -144,8 +187,8 @@ const AuditPage = (() => {
         maintainAspectRatio: false,
         plugins: { legend: { display: false } },
         scales: {
-          x: { grid: { display: false }, ticks: { color: 'rgba(255,255,255,0.4)', font: { size: 10 } } },
-          y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: 'rgba(255,255,255,0.4)', font: { size: 10 }, stepSize: 1 } }
+          x: { grid: { display: false }, ticks: { color: tick, font: { size: 10 } } },
+          y: { beginAtZero: true, grid: { color: grid }, ticks: { color: tick, font: { size: 10 }, stepSize: 1 } }
         }
       }
     });
@@ -160,6 +203,7 @@ const AuditPage = (() => {
 
     if (chartCommandsInstance) chartCommandsInstance.destroy();
 
+    const { tick, grid } = chartColors();
     chartCommandsInstance = new Chart(ctx, {
       type: 'bar',
       data: {
@@ -176,8 +220,8 @@ const AuditPage = (() => {
         maintainAspectRatio: false,
         plugins: { legend: { display: false } },
         scales: {
-          x: { grid: { display: false }, ticks: { color: 'rgba(255,255,255,0.4)', font: { size: 10 } } },
-          y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: 'rgba(255,255,255,0.4)', font: { size: 10 }, stepSize: 1 } }
+          x: { grid: { display: false }, ticks: { color: tick, font: { size: 10 } } },
+          y: { beginAtZero: true, grid: { color: grid }, ticks: { color: tick, font: { size: 10 }, stepSize: 1 } }
         }
       }
     });

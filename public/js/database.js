@@ -1409,7 +1409,7 @@ const DB = (() => {
       const bks = LP.asArray(res.data, 'backups', 'snapshots');
       if (res?.success && bks.length > 0) {
         selectEl.innerHTML = bks.map(b => `
-          <option value="${LP.escHtml(b.filename)}">${LP.escHtml(b.filename)} (${LP.formatBytes(b.size)} - ${new Date(b.created).toLocaleString()})</option>
+          <option value="${LP.escHtml(b.filename)}">${LP.escHtml(b.filename)} (${LP.formatBytes(b.size)} - ${LP.formatDate(b.created || b.createdAt)})</option>
         `).join('');
       } else {
         selectEl.innerHTML = '<option value="">-- No backup files stored on server yet --</option>';

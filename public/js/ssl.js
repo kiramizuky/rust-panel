@@ -27,7 +27,7 @@ const SSLPage = {
             <tr>
               <td style="font-weight:600;"><a href="https://${c.domain}" target="_blank" style="color:inherit;text-decoration:none">${LP.escHtml(c.domain)} <i class="bi bi-box-arrow-up-right" style="font-size:10px;color:var(--text-muted)"></i></a></td>
               <td><span class="lp-badge lp-badge-primary">${LP.escHtml(c.provider || 'letsencrypt')}</span></td>
-              <td>${new Date(c.expiresAt).toLocaleDateString()}</td>
+              <td>${LP.formatDateOnly(c.expiresAt || c.expiry)}</td>
               <td>
                 <span class="lp-badge ${isExpired ? 'lp-badge-danger' : daysLeft <= 14 ? 'lp-badge-warning' : 'lp-badge-success'}">
                   <span class="lp-badge-dot"></span>

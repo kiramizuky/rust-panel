@@ -502,7 +502,7 @@ const BackupPage = {
         <tr>
           <td class="font-mono"><strong>${LP.escHtml(b.name)}</strong></td>
           <td>${LP.formatBytes(b.size)}</td>
-          <td>${new Date(b.created).toLocaleString()}</td>
+          <td>${LP.formatDate(b.created || b.createdAt)}</td>
           <td style="text-align:right">
             <button class="btn-lp btn-lp-ghost btn-lp-sm text-primary" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('BackupPage.showRestoreModal', (LP.encJsArg(b.name)))
     })}" title="Restore">
@@ -1144,7 +1144,7 @@ const BackupPage = {
           </td>
           <td><code class="font-mono text-white">${LP.escHtml(s.targetPath)}</code></td>
           <td><span class="lp-badge lp-badge-info">${s.sizeMb} MB</span></td>
-          <td class="text-secondary small">${new Date(s.createdAt).toLocaleString()}</td>
+          <td class="text-secondary small">${LP.formatDate(s.createdAt || s.created_at)}</td>
           <td><span class="lp-badge lp-badge-success"><i class="bi bi-check-circle me-1"></i> Verified</span></td>
           <td class="text-end">
             <div class="d-flex justify-content-end gap-1">

@@ -355,7 +355,7 @@ const RedisPage = {
         tbody.innerHTML = entries.map(e => `
           <tr>
             <td style="font-family:monospace;font-size:11px;">${e.id}</td>
-            <td style="font-size:11px;">${new Date(e.timestamp * 1000).toLocaleString()}</td>
+            <td style="font-size:11px;">${LP.formatDate(e.timestamp)}</td>
             <td style="font-family:monospace;font-size:12px;color:${e.durationUs > 10000 ? 'var(--accent-danger)' : 'var(--accent-warning)'};">${(e.durationUs / 1000).toFixed(2)} ms</td>
             <td style="font-family:monospace;font-size:11px;max-width:400px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${LP.escHtml(e.command)}">${LP.escHtml(e.command)}</td>
             <td style="font-family:monospace;font-size:11px;">${LP.escHtml(e.clientAddr)}</td>

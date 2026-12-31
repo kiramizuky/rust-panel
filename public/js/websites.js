@@ -554,7 +554,7 @@ const WebsitesPage = (() => {
         if (pathEl) pathEl.textContent = res.data.logFile || '--';
         if (timeEl) {
           timeEl.textContent = res.data.timestamp
-            ? `Last updated: ${new Date(res.data.timestamp).toLocaleString()}`
+            ? `Last updated: ${LP.formatDate(res.data.timestamp)}`
             : `Retrieved: ${new Date().toLocaleTimeString()}`;
         }
         if (contentEl) {

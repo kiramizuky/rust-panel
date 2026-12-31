@@ -49,7 +49,7 @@ const ClusterPage = (() => {
     const badgeCls  = isOnline ? 'lp-badge-success' : 'lp-badge-danger';
     const hostLabel = buildHostLabel(node);
     const nodeUrl   = buildUrl(node);
-    const updatedAt = new Date(node.updatedAt).toLocaleTimeString();
+    const updatedAt = LP.formatTimeOnly(node.updatedAt || node.updated_at || node.lastSeen);
 
     // ── Resource rows ──────────────────────────────────────────────────────
     let metricsHtml = '';

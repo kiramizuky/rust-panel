@@ -128,7 +128,7 @@ const DeployPage = (() => {
             </div>
             <div class="d-flex justify-content-between mb-1"><span>Branch:</span><code class="text-info">${LP.escHtml(d.lastDeploy.branch || '-')}</code></div>
             <div class="d-flex justify-content-between mb-1"><span>Commit:</span><code class="text-warning">${LP.escHtml(d.lastDeploy.commitSha || '-')}</code></div>
-            <div class="d-flex justify-content-between"><span>Time:</span><span>${LP.escHtml(new Date(d.lastDeploy.at).toLocaleString())}</span></div>
+            <div class="d-flex justify-content-between"><span>Time:</span><span>${LP.escHtml(LP.formatDate(d.lastDeploy.at))}</span></div>
           `;
         } else {
           lastEl.textContent = 'No deployment recorded yet.';

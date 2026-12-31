@@ -1835,6 +1835,8 @@ pub async fn delete_role(
     Ok(ok(json!({ "id": id, "deleted": true }), "Role deleted"))
 }
 
+type AuditStatsRow = (String, Option<String>, String);
+
 pub async fn audit_stats(
     user: AuthUser,
     State(ctx): State<AuthCtx>,
@@ -1848,8 +1850,84 @@ pub async fn audit_stats(
         .fetch_one(&ctx.db)
         .await
         .unwrap_or((0,));
+
+    let today = Utc::now().date_naive();
+    let mut days: Vec<String> = Vec::with_capacity(7);
+    for offset in 0..7 {
+        let d = today - chrono::Duration::days(offset);
+        days.push(d.format("%Y-%m-%d").to_string());
+    }
+    let since_iso = (today - chrono::Duration::days(6))
+        .format("%Y-%m-%dT00:00:00")
+        .to_string();
+
+    let rows: Vec<AuditStatsRow> = sqlx::query_as(
+        "SELECT action, resource, created_at FROM audit_logs WHERE created_at >= ?1",
+    )
+    .bind(&since_iso)
+    .fetch_all(&ctx.db)
+    .await
+    .unwrap_or_default();
+
+    let mut login_by_day: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut term_by_day: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut term_counts: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut action_counts: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+
+    for (action, resource, created_at) in rows {
+        let day: String = created_at.chars().take(10).collect();
+        let action_low = action.to_ascii_lowercase();
+        let res_low = resource.as_deref().unwrap_or("").to_ascii_lowercase();
+        let is_login = action_low.contains("login");
+        let is_term = res_low == "terminal"
+            || action_low.contains("terminal")
+            || action_low.contains("exec")
+            || action_low.contains("command");
+
+        if is_login {
+            *login_by_day.entry(day.clone()).or_insert(0) += 1;
+        }
+        if is_term {
+            *term_by_day.entry(day).or_insert(0) += 1;
+            *term_counts.entry(action.clone()).or_insert(0) += 1;
+        }
+        *action_counts.entry(action).or_insert(0) += 1;
+    }
+
+    let logins: Vec<Value> = days
+        .iter()
+        .map(|d| json!({ "date": d, "count": *login_by_day.get(d).unwrap_or(&0) }))
+        .collect();
+    let terminal_cmds: Vec<Value> = days
+        .iter()
+        .map(|d| json!({ "date": d, "count": *term_by_day.get(d).unwrap_or(&0) }))
+        .collect();
+    let total_logins_7d: i64 = login_by_day.values().sum();
+    let total_term_7d: i64 = term_by_day.values().sum();
+
+    let source_counts = if term_counts.is_empty() {
+        action_counts
+    } else {
+        term_counts
+    };
+    let mut top_vec: Vec<(String, i64)> = source_counts.into_iter().collect();
+    top_vec.sort_by_key(|a| std::cmp::Reverse(a.1));
+    top_vec.truncate(5);
+    let top_commands: Vec<Value> = top_vec
+        .into_iter()
+        .map(|(cmd, count)| json!({ "cmd": cmd, "count": count }))
+        .collect();
+
     Ok(ok(
-        json!({ "total": total.0, "failed": failed.0 }),
+        json!({
+            "total": total.0,
+            "failed": failed.0,
+            "logins": logins,
+            "terminalCmds": terminal_cmds,
+            "topCommands": top_commands,
+            "totalLogins7d": total_logins_7d,
+            "totalTerminalCmds7d": total_term_7d,
+        }),
         "Audit stats retrieved",
     ))
 }

@@ -44,27 +44,27 @@ const TerminalPage = (() => {
       brightWhite: '#ffffff',
     },
     light: {
-      background: '#f8fafc',
+      background: '#ffffff',
       foreground: '#0f172a',
       cursor: '#4f46e5',
       cursorAccent: '#ffffff',
-      selectionBackground: 'rgba(79, 70, 229, 0.20)',
+      selectionBackground: 'rgba(79, 70, 229, 0.22)',
       black: '#0f172a',
       red: '#dc2626',
       green: '#15803d',
-      yellow: '#b45309',
+      yellow: '#a16207',
       blue: '#1d4ed8',
       magenta: '#7e22ce',
       cyan: '#0e7490',
-      white: '#334155',
+      white: '#1e293b',
       brightBlack: '#475569',
       brightRed: '#b91c1c',
       brightGreen: '#166534',
-      brightYellow: '#92400e',
+      brightYellow: '#854d0e',
       brightBlue: '#1e40af',
       brightMagenta: '#6b21a8',
       brightCyan: '#155e75',
-      brightWhite: '#0f172a',
+      brightWhite: '#020617',
     },
     hc: {
       background: '#000000',
@@ -106,7 +106,7 @@ const TerminalPage = (() => {
     if (root && (root.classList.contains('high-contrast') || root.getAttribute('data-theme') === 'high-contrast')) {
       return 'hc';
     }
-    if (root && root.classList.contains('light-mode')) {
+    if (root && (root.classList.contains('light-mode') || root.getAttribute('data-theme') === 'light')) {
       return 'light';
     }
     return 'dark';
@@ -132,7 +132,10 @@ const TerminalPage = (() => {
       const tab = tabs[id];
       if (tab && tab.term) {
         tab.term.options.theme = palette;
-        tab.term.options.minimumContrastRatio = mode === 'hc' ? 7 : 4.5;
+        tab.term.options.minimumContrastRatio = (mode === 'hc' || mode === 'light') ? 7 : 4.5;
+        if (typeof tab.term.refresh === 'function' && tab.term.rows > 0) {
+          tab.term.refresh(0, tab.term.rows - 1);
+        }
       }
     });
   }

@@ -120,7 +120,7 @@ const DockerPage = (() => {
           <td><span class="lp-badge ${badgeClass}"><span class="lp-badge-dot"></span>${LP.escHtml(c.state)}</span></td>
           <td class="font-mono" style="font-size:12px">${LP.escHtml(c.image)}</td>
           <td class="font-mono" style="font-size:11px">${LP.escHtml(ports)}</td>
-          <td style="font-size:12px;color:var(--text-muted)">${new Date(c.created * 1000).toLocaleString()}</td>
+          <td style="font-size:12px;color:var(--text-muted)">${LP.formatDate(c.created)}</td>
           <td style="text-align:right">
             ${isRunning 
               ? `<button class="btn-lp btn-lp-ghost btn-lp-sm text-danger me-1" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { DockerPage.action('stop', (LP.escHtml(containerId)))
@@ -182,7 +182,7 @@ const DockerPage = (() => {
           <td class="font-mono" style="font-size:12px;color:var(--text-muted)">${LP.escHtml(imgId.substring(0, 12))}</td>
           <td>${inUseHtml}</td>
           <td style="font-size:12px">${LP.formatBytes(img.size)}</td>
-          <td style="font-size:12px;color:var(--text-muted)">${new Date(img.created * 1000).toLocaleString()}</td>
+          <td style="font-size:12px;color:var(--text-muted)">${LP.formatDate(img.created)}</td>
           <td style="text-align:right">
             <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { DockerPage.deleteImage((LP.escHtml(imgId)), (hasRunningContainers))
     })}" title="Delete"><i class="bi bi-trash"></i> Delete</button>

@@ -1091,6 +1091,33 @@ const LP = {
   },
 
   // ── Util ──────────────────────────────────────────────
+  formatDate(val, fallback = '—') {
+    if (val === undefined || val === null || val === '') return fallback;
+    const num = typeof val === 'number' ? val : (/^\d+$/.test(String(val).trim()) ? Number(val) : NaN);
+    const dt = Number.isFinite(num)
+      ? new Date(num < 1e12 ? num * 1000 : num)
+      : new Date(val);
+    return Number.isNaN(dt.getTime()) ? fallback : dt.toLocaleString();
+  },
+
+  formatDateOnly(val, fallback = '—') {
+    if (val === undefined || val === null || val === '') return fallback;
+    const num = typeof val === 'number' ? val : (/^\d+$/.test(String(val).trim()) ? Number(val) : NaN);
+    const dt = Number.isFinite(num)
+      ? new Date(num < 1e12 ? num * 1000 : num)
+      : new Date(val);
+    return Number.isNaN(dt.getTime()) ? fallback : dt.toLocaleDateString();
+  },
+
+  formatTimeOnly(val, fallback = '—') {
+    if (val === undefined || val === null || val === '') return fallback;
+    const num = typeof val === 'number' ? val : (/^\d+$/.test(String(val).trim()) ? Number(val) : NaN);
+    const dt = Number.isFinite(num)
+      ? new Date(num < 1e12 ? num * 1000 : num)
+      : new Date(val);
+    return Number.isNaN(dt.getTime()) ? fallback : dt.toLocaleTimeString();
+  },
+
   formatBytes(bytes, decimals = 2) {
     if (!bytes || bytes === 0) return '0 B';
     const k = 1024;

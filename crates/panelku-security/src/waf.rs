@@ -1217,8 +1217,8 @@ pub async fn list_blocked_requests(
         }
     }
 
-    let hits: Vec<(String, String, String, String, String)> = sqlx::query_as(
-        "SELECT id, ip, path, action, created_at FROM honeypot_hits ORDER BY created_at DESC LIMIT 50",
+    let hits: Vec<(String, String, String, Option<String>, String, String)> = sqlx::query_as(
+        "SELECT id, ip, path, user_agent, action, created_at FROM honeypot_hits ORDER BY created_at DESC LIMIT 50",
     )
     .fetch_all(&ctx.db)
     .await
@@ -1226,8 +1226,17 @@ pub async fn list_blocked_requests(
 
     let honeypot: Vec<Value> = hits
         .into_iter()
-        .map(|(id, ip, path, action, created_at)| {
-            json!({ "id": id, "ip": ip, "path": path, "action": action, "createdAt": created_at })
+        .map(|(id, ip, path, user_agent, action, created_at)| {
+            json!({
+                "id": id,
+                "ip": ip,
+                "path": path,
+                "userAgent": user_agent,
+                "user_agent": user_agent,
+                "action": action,
+                "createdAt": created_at,
+                "created_at": created_at,
+            })
         })
         .collect();
 

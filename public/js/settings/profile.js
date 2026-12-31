@@ -41,7 +41,7 @@ const ProfilePage = (() => {
               <i class="bi bi-shield-check text-primary" style="font-size:16px;"></i>
               <div style="min-width:0;">
                 <div style="font-size:12px; font-weight:600; color:var(--text-primary); text-overflow:ellipsis; overflow:hidden; white-space:nowrap;">${LP.escHtml(k.deviceName)}</div>
-                <small class="text-muted" style="font-size:10px;">Added: ${new Date(k.createdAt).toLocaleDateString()}</small>
+                <small class="text-muted" style="font-size:10px;">Added: ${LP.formatDateOnly(k.createdAt || k.created_at)}</small>
               </div>
             </div>
             <button class="btn-lp btn-lp-ghost text-danger btn-lp-sm" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { ProfilePage.deletePasskey((k.id))

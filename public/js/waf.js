@@ -1095,7 +1095,7 @@ const WAFPage = {
             <td><span class="lp-badge lp-badge-info" style="font-size:10px;">${LP.escHtml(d.origin)}</span></td>
             <td class="font-mono" style="font-size:11px;">${LP.escHtml(d.scenario)}</td>
             <td><span class="lp-badge lp-badge-warning" style="font-size:10px;">${LP.escHtml(d.duration)}</span></td>
-            <td style="font-size:11px; color:var(--text-muted);">${new Date(d.createdAt).toLocaleString()}</td>
+            <td style="font-size:11px; color:var(--text-muted);">${LP.formatDate(d.createdAt || d.created_at)}</td>
             <td style="text-align:right;">
               <button class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('WAFPage.deleteCrowdSecDecision', (LP.encJsArg(d.ip)))
     })}" title="Unban IP">
@@ -1206,7 +1206,7 @@ const WAFPage = {
               <td class="font-mono" style="font-weight:600; color:var(--text-primary);">${LP.escHtml(h.path)}</td>
               <td style="font-size:11px; color:var(--text-muted); max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${LP.escHtml(h.user_agent || '')}">${LP.escHtml(h.user_agent || 'Unknown')}</td>
               <td><span class="lp-badge lp-badge-danger"><span class="lp-badge-dot"></span>AUTO-BANNED</span></td>
-              <td style="font-size:11px; color:var(--text-muted);">${new Date(h.created_at).toLocaleString()}</td>
+              <td style="font-size:11px; color:var(--text-muted);">${LP.formatDate(h.createdAt || h.created_at)}</td>
               <td style="text-align:right;">
               <button class="btn-lp btn-lp-ghost btn-lp-sm text-success" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { LP.call('WAFPage.deleteCrowdSecDecision', (LP.encJsArg(h.ip)))
     })}" title="Unban this IP">

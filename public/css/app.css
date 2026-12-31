@@ -648,7 +648,7 @@ html.light-mode body {
   display: none;
 }
 .xterm-screen {
-  background-color: rgba(0, 0, 0, 0.4) !important;
+  background-color: transparent !important;
   border-radius: 8px;
   padding: 10px;
 }
@@ -2971,6 +2971,16 @@ pre.font-mono {
 
 .pk-terminals-stage .xterm .xterm-viewport {
   background-color: transparent !important;
+}
+.pk-terminals-stage[data-term-mode="light"] {
+  background-color: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+}
+.pk-terminals-stage[data-term-mode="light"] .xterm-screen {
+  background-color: transparent !important;
+}
+.pk-terminals-stage[data-term-mode="dark"] {
+  background-color: #0b0f19 !important;
 }
 
 /* ==========================================================================

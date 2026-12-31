@@ -1108,6 +1108,18 @@ pub async fn update_role_permissions(
     Ok(ok(json!({}), "Role permissions updated"))
 }
 
+type AuditLogRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+);
+
 pub async fn list_audit_logs(
     State(ctx): State<AuthCtx>,
     user: AuthUser,
@@ -1116,22 +1128,53 @@ pub async fn list_audit_logs(
     user.require_permission("system", "read")?;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let offset = q.offset.unwrap_or(0).max(0);
-    let rows: Vec<(String, Option<String>, Option<String>, String, Option<String>, String, String)> =
-        sqlx::query_as(
-            "SELECT id, user_id, username, action, resource, status, created_at
-             FROM audit_logs ORDER BY created_at DESC LIMIT ? OFFSET ?",
-        )
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&ctx.db)
-        .await?;
+    let rows: Vec<AuditLogRow> = sqlx::query_as(
+        "SELECT id, user_id, username, action, resource, details, ip, status, created_at
+         FROM audit_logs ORDER BY created_at DESC LIMIT ? OFFSET ?",
+    )
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(&ctx.db)
+    .await?;
 
     let logs: Vec<_> = rows
         .into_iter()
         .map(|r| {
+            let action_low = r.3.to_ascii_lowercase();
+            let res_low = r.4.as_deref().unwrap_or("").to_ascii_lowercase();
+            let log_type = if res_low == "terminal"
+                || action_low.starts_with("terminal.")
+                || action_low.contains("exec")
+            {
+                "terminal"
+            } else {
+                "system"
+            };
+            let details_clean = r
+                .5
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != "{}")
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    let res_label = r.4.as_deref().unwrap_or("system");
+                    match r.6.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                        Some(ip) => format!("{res_label} · {} · {ip}", r.7),
+                        None => format!("{res_label} · {}", r.7),
+                    }
+                });
             json!({
-                "id": r.0, "userId": r.1, "username": r.2, "action": r.3,
-                "resource": r.4, "status": r.5, "createdAt": r.6
+                "id": r.0,
+                "userId": r.1,
+                "username": r.2,
+                "type": log_type,
+                "action": r.3,
+                "resource": r.4,
+                "details": details_clean,
+                "ip": r.6,
+                "status": r.7,
+                "createdAt": r.8,
+                "timestamp": r.8,
             })
         })
         .collect();

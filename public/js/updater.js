@@ -281,7 +281,7 @@ const UpdaterPage = (() => {
       <div style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--pk-surface-2);border:1px solid var(--pk-border);border-radius:8px;margin-bottom:10px;">
         <i class="bi ${overallIcon}" style="color:${overallColor};font-size:16px;"></i>
         <span style="font-weight:600;text-transform:uppercase;font-size:12px;color:${overallColor};">${data.overall}</span>
-        <span style="font-size:11px;color:var(--text-muted);margin-left:auto;">${new Date(data.timestamp).toLocaleTimeString()}</span>
+        <span style="font-size:11px;color:var(--text-muted);margin-left:auto;">${LP.formatTimeOnly(data.timestamp)}</span>
       </div>
       ${itemsHtml}
     `;

@@ -74,12 +74,8 @@ const PolicyHistoryPage = {
    */
   _renderTimelineEntry(entry, isLast) {
     const { timestamp, username, action, summary, details } = entry;
-    const changes = details.changes || [];
-    const date = new Date(timestamp);
-    const timeStr = date.toLocaleString(undefined, {
-      year: 'numeric', month: 'short', day: 'numeric',
-      hour: '2-digit', minute: '2-digit',
-    });
+    const changes = (details && details.changes) || [];
+    const timeStr = LP.formatDate(timestamp || entry.changedAt || entry.createdAt);
 
     // Choose icon and color based on action type
     const actionConfig = this._getActionConfig(action);
