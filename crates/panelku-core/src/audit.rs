@@ -18,6 +18,40 @@ pub fn sha256_hex(data: &[u8]) -> String {
     out
 }
 
+pub fn hmac_sha256_hex(secret: &str, payload: &[u8]) -> String {
+    let mut key_block = [0u8; 64];
+    let key_bytes = secret.as_bytes();
+    if key_bytes.len() > 64 {
+        let hashed = Sha256::digest(key_bytes);
+        key_block[..32].copy_from_slice(&hashed);
+    } else {
+        key_block[..key_bytes.len()].copy_from_slice(key_bytes);
+    }
+
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for i in 0..64 {
+        ipad[i] ^= key_block[i];
+        opad[i] ^= key_block[i];
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(payload);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_hash);
+    let outer_hash = outer.finalize();
+
+    let mut out = String::with_capacity(64);
+    for b in outer_hash {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
 pub fn verify_hmac_sha256_hex(secret: &str, payload: &[u8], signature_header: &str) -> bool {
     let sig = signature_header
         .trim()

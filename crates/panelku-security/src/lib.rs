@@ -8,6 +8,7 @@ pub mod hardening;
 pub mod hijack;
 pub mod interop;
 pub mod kev;
+pub mod mesh_xdp;
 pub mod middleware;
 pub mod ransomware;
 pub mod router;

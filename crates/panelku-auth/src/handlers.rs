@@ -125,7 +125,7 @@ async fn write_audit(
     );
 }
 
-async fn issue_session_tokens(
+pub(crate) async fn issue_session_tokens(
     ctx: &AuthCtx,
     user_id: &str,
     username: &str,
@@ -209,7 +209,7 @@ pub(crate) fn clear_failed_attempts(username_key: &str) {
     }
 }
 
-fn refresh_cookie_header(refresh_token: &str, headers: &HeaderMap) -> String {
+pub(crate) fn refresh_cookie_header(refresh_token: &str, headers: &HeaderMap) -> String {
     let is_https = headers
         .get("x-forwarded-proto")
         .and_then(|v| v.to_str().ok())

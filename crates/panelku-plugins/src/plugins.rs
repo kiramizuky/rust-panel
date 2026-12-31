@@ -25,6 +25,23 @@ pub struct AutoUpdateBody {
 pub struct PluginInstallBody {
     pub id: String,
     pub proxy_url: Option<String>,
+    pub signature: Option<String>,
+    pub artifact_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSigningPolicy {
+    pub require_signed_artifacts: bool,
+    pub trusted_public_keys: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifySignatureBody {
+    pub payload: String,
+    pub signature: String,
+    pub public_key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -888,12 +905,115 @@ async fn apply_install_state(
     }))
 }
 
+async fn load_signing_policy(db: &sqlx::SqlitePool) -> PluginSigningPolicy {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'plugin_signing_policy'")
+            .fetch_optional(db)
+            .await
+            .unwrap_or(None);
+    row.and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub async fn get_signing_policy(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("plugins", "read")?;
+    let policy = load_signing_policy(&ctx.db).await;
+    Ok(ok(policy, "Plugin signing policy retrieved"))
+}
+
+pub async fn save_signing_policy(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    Json(body): Json<PluginSigningPolicy>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("plugins", "manage")?;
+    let clean_keys: Vec<String> = body
+        .trusted_public_keys
+        .into_iter()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+        .collect();
+    let policy = PluginSigningPolicy {
+        require_signed_artifacts: body.require_signed_artifacts,
+        trusted_public_keys: clean_keys,
+    };
+    let payload = serde_json::to_string(&policy)
+        .map_err(|e| AppError::Internal(format!("Failed to serialize signing policy: {e}")))?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'plugin_signing_policy', ?2, 'json', 'plugins', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(&payload)
+    .bind(&now)
+    .execute(&ctx.db)
+    .await?;
+    Ok(ok(policy, "Plugin signing policy saved"))
+}
+
+pub async fn verify_artifact_signature(
+    user: AuthUser,
+    State(ctx): State<PluginsCtx>,
+    Json(body): Json<VerifySignatureBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("plugins", "read")?;
+    let sig = body.signature.trim();
+    if sig.is_empty() {
+        return Err(AppError::BadRequest("signature wajib diisi".into()));
+    }
+    if let Some(pk) = body.public_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        panelku_core::signing::verify_bytes(pk, body.payload.as_bytes(), sig)?;
+        let fp = panelku_core::signing::sha256_hex(pk.as_bytes());
+        return Ok(ok(
+            json!({ "verified": true, "keyFingerprint": fp }),
+            "Ed25519 signature verified",
+        ));
+    }
+    let policy = load_signing_policy(&ctx.db).await;
+    let fp = panelku_core::signing::verify_with_any_key(
+        &policy.trusted_public_keys,
+        body.payload.as_bytes(),
+        sig,
+    )?;
+    Ok(ok(
+        json!({ "verified": true, "keyFingerprint": fp }),
+        "Ed25519 signature verified against trusted key",
+    ))
+}
+
 pub async fn install_plugin_body(
     user: AuthUser,
     State(ctx): State<PluginsCtx>,
     Json(body): Json<PluginInstallBody>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("plugins", "manage")?;
+    let signing_policy = load_signing_policy(&ctx.db).await;
+    if signing_policy.require_signed_artifacts {
+        let sig = body
+            .signature
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                AppError::Forbidden(
+                    "Plugin signing policy requires a valid Ed25519 artifact signature".into(),
+                )
+            })?;
+        let hash = body.artifact_hash.as_deref().map(str::trim).unwrap_or("");
+        let msg = format!("{}:{hash}", body.id.trim());
+        panelku_core::signing::verify_with_any_key(
+            &signing_policy.trusted_public_keys,
+            msg.as_bytes(),
+            sig,
+        )?;
+    }
     let data = apply_install_state(&ctx, &body.id, body.proxy_url.as_deref()).await?;
     Ok(ok(data, "Plugin berhasil dipasang & diaktifkan"))
 }

@@ -1,0 +1,36 @@
+[Unit]
+Description=PanelKu Rust Server (Non-Root Hardened Sandbox)
+After=network-online.target panelku-privd.service
+Wants=network-online.target panelku-privd.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=panelku
+Group=panelku
+WorkingDirectory=/opt/panelku-rust
+Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="PANELKU_PRIVD_SOCKET=/run/panelku/privd.sock"
+EnvironmentFile=/opt/panelku-rust/.env
+ExecStart=/opt/panelku-rust/bin/panelku-server
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+UMask=0077
+OOMScoreAdjust=-500
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/opt/panelku-rust/storage /opt/panelku-rust/plugins /run/panelku
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

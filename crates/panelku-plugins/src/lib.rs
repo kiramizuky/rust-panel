@@ -3,6 +3,7 @@ pub mod alerts;
 pub mod loader;
 pub mod modules_extra;
 pub mod notifications;
+pub mod playbooks;
 pub mod plugin_ops;
 pub mod plugins;
 pub mod router;

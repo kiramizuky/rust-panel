@@ -22,6 +22,7 @@ REPO_URL="${PANELKU_REPO_URL:-git@github.com:kiramizuky/rust-panel.git}"
 REPO_BRANCH="${PANELKU_BRANCH:-main}"
 SERVICE_NAME="panelku-rust"
 PANEL_USER="${PANELKU_USER:-root}"
+PRIVSEP_MODE="${PANELKU_PRIVSEP:-0}"
 HARD_RESET=0
 RESTORE_FILE=""
 NEW_ADMIN_PASSWORD=""
@@ -58,6 +59,7 @@ Options:
   --branch, -b <br>    Git branch (default: main)
   --repo, -r <url>     Git SSH URL (default: git@github.com:kiramizuky/rust-panel.git)
   --user, -u <user>    Systemd service user (default: root)
+  --privsep            Enable privilege separation (non-root panelku + panelku-privd daemon)
   --ssh-key <path>     Path to SSH private key for GitHub pull
   --hard               For 'reset': wipe DB & regenerate secrets (creates backup first)
   --help, -h           Show this help message
@@ -82,6 +84,7 @@ while [ $# -gt 0 ]; do
     --branch|-b) REPO_BRANCH="$2"; shift 2 ;;
     --repo|-r)   REPO_URL="$2"; shift 2 ;;
     --user|-u)   PANEL_USER="$2"; shift 2 ;;
+    --privsep)   PRIVSEP_MODE=1; PANEL_USER="panelku"; shift ;;
     --ssh-key)   SSH_KEY_PATH="$2"; shift 2 ;;
     --upgrade)   UPGRADE_PACKAGES=1; shift ;;
     --hard)      HARD_RESET=1; shift ;;
@@ -263,6 +266,11 @@ build_binary() {
     chmod +x "$PANEL_DIR/bin/panelku-agent.new"
     mv -f "$PANEL_DIR/bin/panelku-agent.new" "$PANEL_DIR/bin/panelku-agent"
   fi
+  if [ -f "$PANEL_DIR/target/release/panelku-privd" ]; then
+    cp -f "$PANEL_DIR/target/release/panelku-privd" "$PANEL_DIR/bin/panelku-privd.new"
+    chmod +x "$PANEL_DIR/bin/panelku-privd.new"
+    mv -f "$PANEL_DIR/bin/panelku-privd.new" "$PANEL_DIR/bin/panelku-privd"
+  fi
   log "Binary siap di $PANEL_DIR/bin/panelku-server"
 }
 
@@ -291,13 +299,97 @@ EOF
 }
 
 install_service() {
-  mkdir -p "$PANEL_DIR/storage"
+  mkdir -p "$PANEL_DIR/storage" "$PANEL_DIR/plugins"
   chmod 700 "$PANEL_DIR/storage"
   [ -f "$PANEL_DIR/.env" ] && chmod 600 "$PANEL_DIR/.env"
-  if [ "$PANEL_USER" != "root" ] && id "$PANEL_USER" >/dev/null 2>&1; then
-    chown -R "${PANEL_USER}:${PANEL_USER}" "$PANEL_DIR/storage" "$PANEL_DIR/.env" 2>/dev/null || true
-  fi
-  cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
+
+  if [ "$PRIVSEP_MODE" -eq 1 ]; then
+    if ! id "$PANEL_USER" >/dev/null 2>&1; then
+      if command -v useradd >/dev/null 2>&1; then
+        useradd --system --no-create-home --shell /usr/sbin/nologin "$PANEL_USER"
+      else
+        adduser -S -D -H -s /sbin/nologin "$PANEL_USER" 2>/dev/null || true
+      fi
+    fi
+    chown -R "${PANEL_USER}:${PANEL_USER}" "$PANEL_DIR/storage" "$PANEL_DIR/plugins" "$PANEL_DIR/.env" 2>/dev/null || true
+
+    if [ -x "$PANEL_DIR/bin/panelku-privd" ]; then
+      cat > "/etc/systemd/system/panelku-privd.service" <<EOF
+[Unit]
+Description=PanelKu Privilege Separation Daemon (panelku-privd)
+After=local-fs.target network.target
+Before=${SERVICE_NAME}.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=root
+Group=${PANEL_USER}
+RuntimeDirectory=panelku
+RuntimeDirectoryMode=0750
+Environment="PANELKU_PRIVD_SOCKET=/run/panelku/privd.sock"
+Environment="PANELKU_PRIVD_GROUP=${PANEL_USER}"
+ExecStart=${PANEL_DIR}/bin/panelku-privd
+Restart=always
+RestartSec=2
+UMask=0007
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelModules=true
+RestrictRealtime=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+      systemctl daemon-reload
+      systemctl enable panelku-privd >/dev/null 2>&1 || true
+      systemctl restart panelku-privd || warn "panelku-privd belum aktif"
+    fi
+
+    cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
+[Unit]
+Description=PanelKu Rust Server (Non-Root Hardened Sandbox)
+After=network-online.target panelku-privd.service
+Wants=network-online.target panelku-privd.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=${PANEL_USER}
+Group=${PANEL_USER}
+WorkingDirectory=${PANEL_DIR}
+Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="PANELKU_PRIVD_SOCKET=/run/panelku/privd.sock"
+EnvironmentFile=${PANEL_DIR}/.env
+ExecStart=${PANEL_DIR}/bin/panelku-server
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+UMask=0077
+OOMScoreAdjust=-500
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=${PANEL_DIR}/storage ${PANEL_DIR}/plugins /run/panelku
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  else
+    if [ "$PANEL_USER" != "root" ] && id "$PANEL_USER" >/dev/null 2>&1; then
+      chown -R "${PANEL_USER}:${PANEL_USER}" "$PANEL_DIR/storage" "$PANEL_DIR/.env" 2>/dev/null || true
+    fi
+    cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
 [Unit]
 Description=PanelKu Rust Server (Axum + SQLx + Tokio)
 After=network-online.target
@@ -320,6 +412,7 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 EOF
+  fi
   systemctl daemon-reload
   systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
   systemctl restart "$SERVICE_NAME"

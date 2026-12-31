@@ -1,86 +1,295 @@
 {% extends "layout.html" %}
+{% block style %}
+<style>
+  .api-docs-kpi {
+    background: var(--pk-surface-1);
+    border: 1px solid var(--pk-border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .api-docs-kpi-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--text-muted);
+    font-weight: 600;
+  }
+  .api-docs-kpi-val {
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--text-primary);
+    font-family: var(--font-mono, monospace);
+    line-height: 1.2;
+  }
+  .api-docs-tag-list {
+    max-height: calc(100vh - 280px);
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .api-docs-tag-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    text-align: left;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .api-docs-tag-btn:hover {
+    background: var(--pk-surface-2);
+    color: var(--text-primary);
+  }
+  .api-docs-tag-btn.active {
+    background: rgba(59, 130, 246, 0.14);
+    border-color: rgba(59, 130, 246, 0.35);
+    color: var(--accent-primary);
+    font-weight: 600;
+  }
+  .api-docs-method-pill {
+    padding: 5px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--pk-border);
+    background: var(--pk-surface-2);
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: var(--font-mono, monospace);
+  }
+  .api-docs-method-pill.active {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: #fff;
+  }
+  .api-op-card {
+    background: var(--pk-surface-1);
+    border: 1px solid var(--pk-border);
+    border-radius: 10px;
+    margin-bottom: 10px;
+    overflow: hidden;
+  }
+  .api-op-header {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 14px;
+    background: transparent;
+    border: none;
+    text-align: left;
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+  .api-op-header:hover {
+    background: var(--pk-surface-2);
+  }
+  .api-method-badge {
+    min-width: 62px;
+    text-align: center;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 10.5px;
+    font-weight: 700;
+    font-family: var(--font-mono, monospace);
+    text-transform: uppercase;
+    flex-shrink: 0;
+  }
+  .api-m-get { background: rgba(16, 185, 129, 0.16); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.35); }
+  .api-m-post { background: rgba(59, 130, 246, 0.16); color: #3b82f6; border: 1px solid rgba(59, 130, 246, 0.35); }
+  .api-m-put { background: rgba(245, 158, 11, 0.16); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.35); }
+  .api-m-patch { background: rgba(168, 85, 247, 0.16); color: #a855f7; border: 1px solid rgba(168, 85, 247, 0.35); }
+  .api-m-delete { background: rgba(239, 68, 68, 0.16); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35); }
+  .api-op-body {
+    padding: 14px;
+    border-top: 1px solid var(--pk-border);
+    background: var(--pk-surface-2);
+  }
+  .api-op-pre {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--pk-surface-1);
+    border: 1px solid var(--pk-border);
+    color: var(--text-primary);
+    font-family: var(--font-mono, monospace);
+    font-size: 11.5px;
+    max-height: 300px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+</style>
+{% endblock %}
+
 {% block body %}
-<!-- API Documentation Page -->
 <div class="container-fluid px-0">
-  <!-- Page Header -->
+  <!-- Hero Header -->
   <div class="lp-hero-header mb-3">
     <div class="lp-hero-title-wrap">
-      <div class="lp-hero-icon"><i class="bi bi-book text-primary"></i></div>
+      <div class="lp-hero-icon"><i class="bi bi-braces-asterisk text-primary"></i></div>
       <div>
-        <h1 class="lp-page-title">API Documentation</h1>
+        <h1 class="lp-page-title">API Documentation (OpenAPI 3.1)</h1>
         <p class="lp-page-subtitle">
-          Complete REST API reference for Panelku.
-          <a href="/api/api-docs/spec.json" target="_blank" class="text-info" style="font-size:12px;">
-            <i class="bi bi-download"></i> Download OpenAPI Spec (JSON)
-          </a>
+          Single-source-of-truth REST API explorer generated directly from PanelKu Rust handlers, serde schemas &amp; RBAC guards
         </p>
       </div>
     </div>
-    <div class="d-flex gap-2">
-      <button type="button" id="btnSwaggerAuthorize" class="btn-lp btn-lp-ghost" style="font-size:12px;">
-        <i class="bi bi-shield-lock me-1"></i> Authorize
+    <div class="d-flex gap-2 flex-wrap">
+      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="ApiDocsPage.openAuthModal">
+        <i class="bi bi-shield-lock me-1"></i> <span id="apiAuthBtnLabel">Authorize</span>
       </button>
-      <a href="/api/api-docs/spec.json" target="_blank" class="btn-lp btn-lp-ghost" style="font-size:12px; text-decoration:none;">
-        <i class="bi bi-filetype-json me-1"></i> Raw Spec
-      </a>
+      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="ApiDocsPage.toggleSchemasModal">
+        <i class="bi bi-diagram-3 me-1"></i> Schemas
+      </button>
+      <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="ApiDocsPage.downloadSpec">
+        <i class="bi bi-download me-1"></i> Download Spec
+      </button>
     </div>
   </div>
 
-  <!-- Swagger UI Container -->
-  <div id="swaggerContainer" style="position:relative; min-height: calc(100vh - 200px);">
-    <!-- Loading indicator -->
-    <div id="swaggerLoading" class="text-center py-5">
-      <div class="spinner-border text-primary mb-3" role="status" style="width: 2.5rem; height: 2.5rem;"></div>
-      <p class="text-muted" style="font-size:13px;">Loading API documentation...</p>
+  <!-- KPI Strip -->
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md">
+      <div class="api-docs-kpi">
+        <span class="api-docs-kpi-label">Spec Version</span>
+        <span class="api-docs-kpi-val" id="apiStatVersion">—</span>
+      </div>
+    </div>
+    <div class="col-6 col-md">
+      <div class="api-docs-kpi">
+        <span class="api-docs-kpi-label">Paths</span>
+        <span class="api-docs-kpi-val" id="apiStatPaths">—</span>
+      </div>
+    </div>
+    <div class="col-6 col-md">
+      <div class="api-docs-kpi">
+        <span class="api-docs-kpi-label">Operations</span>
+        <span class="api-docs-kpi-val" id="apiStatOps">—</span>
+      </div>
+    </div>
+    <div class="col-6 col-md">
+      <div class="api-docs-kpi">
+        <span class="api-docs-kpi-label">Tags</span>
+        <span class="api-docs-kpi-val" id="apiStatTags">—</span>
+      </div>
+    </div>
+    <div class="col-12 col-md">
+      <div class="api-docs-kpi">
+        <span class="api-docs-kpi-label">Schemas</span>
+        <span class="api-docs-kpi-val" id="apiStatSchemas">—</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Search & Filter Bar -->
+  <div class="lp-glass-card mb-3" style="padding:12px 14px;">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <div style="flex:1;min-width:220px;position:relative;">
+        <i class="bi bi-search" style="position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--text-muted);font-size:13px;"></i>
+        <input type="text" id="apiSearchInput" class="lp-input" style="padding-left:34px;font-size:13px;" placeholder="Search path, summary, operationId, or RBAC permission..." data-lp-input="ApiDocsPage.applyFilters">
+      </div>
+      <div class="d-flex flex-wrap gap-1" id="apiMethodPills">
+        <button type="button" class="api-docs-method-pill active" data-method="ALL">ALL</button>
+        <button type="button" class="api-docs-method-pill" data-method="GET">GET</button>
+        <button type="button" class="api-docs-method-pill" data-method="POST">POST</button>
+        <button type="button" class="api-docs-method-pill" data-method="PUT">PUT</button>
+        <button type="button" class="api-docs-method-pill" data-method="PATCH">PATCH</button>
+        <button type="button" class="api-docs-method-pill" data-method="DELETE">DELETE</button>
+      </div>
+      <select id="apiAuthFilter" class="lp-input" style="width:auto;min-width:155px;font-size:12.5px;" data-lp-change="ApiDocsPage.applyFilters">
+        <option value="all">All Auth Types</option>
+        <option value="rbac">RBAC Guarded</option>
+        <option value="auth">Authenticated</option>
+        <option value="public">Public Endpoints</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Main Two-Column Explorer -->
+  <div class="row g-3">
+    <div class="col-12 col-lg-3">
+      <div class="lp-glass-card" style="padding:12px;position:sticky;top:80px;">
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);padding:0 6px 8px;border-bottom:1px solid var(--pk-border);margin-bottom:8px;">
+          Tags
+        </div>
+        <div id="apiTagList" class="api-docs-tag-list">
+          <div style="padding:16px;text-align:center;color:var(--text-muted);font-size:12px;">
+            <span class="spinner-border spinner-border-sm me-1"></span>Loading tags...
+          </div>
+        </div>
+      </div>
     </div>
 
-    <!-- Error indicator -->
-    <div id="swaggerError" class="text-center py-5 d-none">
-      <i class="bi bi-exclamation-triangle text-warning" style="font-size: 2rem; display:block; margin-bottom:12px;"></i>
-      <p class="text-muted" style="font-size:13px;">Failed to load Swagger UI automatically.</p>
-      <a href="/api/api-docs/docs" target="_blank" class="btn-lp btn-lp-primary btn-lp-sm mt-2">
-        <i class="bi bi-box-arrow-up-right me-1"></i> Open in New Tab
-      </a>
+    <div class="col-12 col-lg-9">
+      <div class="d-flex justify-content-between align-items-center mb-2 px-1">
+        <span id="apiResultCount" style="font-size:12px;color:var(--text-muted);">Loading specification...</span>
+        <span id="apiActiveTagLabel" style="font-size:12px;color:var(--text-secondary);font-weight:600;"></span>
+      </div>
+      <div id="apiEndpointList">
+        <div class="lp-glass-card text-center py-5">
+          <div class="spinner-border text-primary mb-2" role="status"></div>
+          <p class="mb-0" style="font-size:13px;color:var(--text-muted);">Loading OpenAPI 3.1 specification...</p>
+        </div>
+      </div>
     </div>
   </div>
 </div>
 
-<script>
-  (function() {
-    // Strip 'layout' scripts since Swagger UI loads its own 
-    // and we inject via iframe to avoid CSS conflicts
-    const container = document.getElementById('swaggerContainer');
-    const loading = document.getElementById('swaggerLoading');
-    
-    // Create an iframe to isolate Swagger UI from panel styles
-    const iframe = document.createElement('iframe');
-    iframe.style.cssText = 'width:100%; height:100%; min-height:calc(100vh - 200px); border:none; border-radius:12px; background:#f7f9fc;';
-    iframe.src = '/api/api-docs/docs';
-    iframe.title = 'API Documentation';
-    // Fallback timeout: if iframe doesn't load within 15s, show error
-    const timeoutId = setTimeout(() => {
-      if (!loading.classList.contains('d-none')) {
-        loading.classList.add('d-none');
-        document.getElementById('swaggerError').classList.remove('d-none');
-      }
-    }, 15000);
+<!-- Authorize Modal -->
+<div class="modal fade" id="apiAuthModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content" style="background:var(--pk-surface-1);color:var(--text-primary);border:1px solid var(--pk-border);">
+      <div class="modal-header" style="border-bottom:1px solid var(--pk-border);">
+        <h5 class="modal-title" style="font-size:15px;"><i class="bi bi-shield-lock text-primary me-2"></i>API Authorization Override</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="font-size:13px;color:var(--text-secondary);">
+        <p style="font-size:12px;color:var(--text-muted);">
+          By default, Try It Out uses your active PanelKu session token. Optionally override with a custom Bearer JWT or <code>X-API-Key</code> header for testing.
+        </p>
+        <div class="lp-form-group mb-3">
+          <label class="lp-label" style="font-size:12px;">Custom Bearer JWT</label>
+          <input type="password" id="apiBearerInput" class="lp-input font-mono" style="font-size:12px;" placeholder="Leave empty to use current session JWT">
+        </div>
+        <div class="lp-form-group mb-1">
+          <label class="lp-label" style="font-size:12px;">X-API-Key Header</label>
+          <input type="password" id="apiKeyInput" class="lp-input font-mono" style="font-size:12px;" placeholder="Optional agent/user API key">
+        </div>
+      </div>
+      <div class="modal-footer" style="border-top:1px solid var(--pk-border);">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="ApiDocsPage.clearAuthOverride">Clear Override</button>
+        <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="ApiDocsPage.saveAuthOverride">Apply</button>
+      </div>
+    </div>
+  </div>
+</div>
 
-    iframe.onload = () => {
-      loading.classList.add('d-none');
-      clearTimeout(timeoutId);
-    };
-    iframe.onerror = () => {
-      loading.classList.add('d-none');
-      clearTimeout(timeoutId);
-      document.getElementById('swaggerError').classList.remove('d-none');
-    };
-    
-    // Append iframe to container (after loading spinner)
-    container.appendChild(iframe);
-    document.getElementById('btnSwaggerAuthorize')?.addEventListener('click', () => {
-      iframe.contentDocument?.querySelector('.swagger-ui .btn.authorize')?.click();
-    });
-  })();
-</script>
+<!-- Schemas Inspector Modal -->
+<div class="modal fade" id="apiSchemasModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content" style="background:var(--pk-surface-1);color:var(--text-primary);border:1px solid var(--pk-border);">
+      <div class="modal-header" style="border-bottom:1px solid var(--pk-border);">
+        <h5 class="modal-title" style="font-size:15px;"><i class="bi bi-diagram-3 text-info me-2"></i>Component Schemas</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="text" id="apiSchemaSearch" class="lp-input mb-3" style="font-size:13px;" placeholder="Filter schema name..." data-lp-input="ApiDocsPage.filterSchemas">
+        <div id="apiSchemasList" class="d-flex flex-column gap-2"></div>
+      </div>
+    </div>
+  </div>
+</div>
 
+<script src="/js/api-docs.js?v={{ assetVersion }}"></script>
 {% endblock %}

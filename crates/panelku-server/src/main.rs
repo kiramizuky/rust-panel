@@ -30,6 +30,8 @@ use tower_http::trace::TraceLayer;
 
 mod jobs;
 mod metrics;
+mod openapi;
+mod slo;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -260,7 +262,14 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/health", get(health))
         .route("/metrics", get(metrics::prometheus_metrics))
         .route("/api/metrics", get(metrics::prometheus_metrics))
+        .route("/api/metrics/slo", get(slo::get_slo_status))
+        .route(
+            "/api/metrics/otel-config",
+            get(slo::get_otel_config).post(slo::save_otel_config),
+        )
         .route("/api/plugins/process/{process_id}", get(get_process_status))
+        .route("/api/api-docs", get(openapi::api_docs))
+        .route("/api/api-docs/spec.json", get(openapi::spec_json))
         .merge(auth_router())
         .merge(ops_router())
         .merge(infra_router())

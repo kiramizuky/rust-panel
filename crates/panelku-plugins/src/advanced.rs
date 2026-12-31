@@ -1739,21 +1739,6 @@ pub async fn ai_repair_apply_fix(
     ))
 }
 
-pub async fn api_docs_spec(user: AuthUser) -> Result<impl IntoResponse, AppError> {
-    let _ = user;
-    Ok(ok(
-        json!({
-            "openapi": "3.0.3",
-            "info": {
-                "title": "PanelKu Rust Engine API",
-                "version": env!("CARGO_PKG_VERSION"),
-            },
-            "tags": ["auth", "users", "ops", "infra", "data", "security", "plugins"],
-        }),
-        "API specification retrieved",
-    ))
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiApprovalRequestBody {

@@ -1,0 +1,47 @@
+# PanelKu Rust — Supply-Chain Policy (cargo-deny, Fase v8-3)
+
+[graph]
+targets = [
+  { triple = "x86_64-unknown-linux-gnu" },
+  { triple = "aarch64-unknown-linux-gnu" },
+]
+
+[advisories]
+ignore = [
+  # Transitive advisories tracked upstream without semver-compatible fixes yet
+  "RUSTSEC-2023-0071", # rsa timing side-channel (transitive)
+  "RUSTSEC-2026-0459", # libsqlite3-sys CVE (tracked for sqlx upgrade)
+  # Informational unmaintained crate notices
+  "RUSTSEC-2026-0543", # chrono
+  "RUSTSEC-2026-0441", # pin-utils
+  "RUSTSEC-2017-0008", # serial
+]
+
+[licenses]
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "BSL-1.0",
+  "CC0-1.0",
+  "MPL-2.0",
+  "OpenSSL",
+  "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

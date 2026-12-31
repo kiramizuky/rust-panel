@@ -5,8 +5,10 @@ pub mod db;
 pub mod distro;
 pub mod guard;
 pub mod http;
+pub mod privd;
 pub mod process;
 pub mod response;
+pub mod signing;
 pub mod vault;
 
 pub use audit::record_audit;

@@ -9,7 +9,7 @@ use sqlx::SqlitePool;
 
 use panelku_core::{ProcessRunner, ResourceLocks, SecretVault};
 
-use crate::{advanced, alerts, loader, modules_extra, notifications, plugin_ops, plugins, settings};
+use crate::{advanced, alerts, loader, modules_extra, notifications, playbooks, plugin_ops, plugins, settings};
 
 #[derive(Clone)]
 pub struct PluginsCtx {
@@ -44,6 +44,14 @@ where
         .route(
             "/api/plugins/policy",
             get(plugins::get_policy).post(plugins::save_policy),
+        )
+        .route(
+            "/api/plugins/signing-policy",
+            get(plugins::get_signing_policy).post(plugins::save_signing_policy),
+        )
+        .route(
+            "/api/plugins/verify-signature",
+            post(plugins::verify_artifact_signature),
         )
         .route("/api/plugins/auto-update", post(plugins::set_auto_update))
         .route("/api/plugins/{id}/detail", get(plugins::get_plugin_detail))
@@ -125,7 +133,18 @@ where
         .route("/api/ai-repair/analyze", post(advanced::ai_repair_analyze))
         .route("/api/ai-repair/suggest-fix", post(advanced::ai_repair_suggest_fix))
         .route("/api/ai-repair/apply-fix", post(advanced::ai_repair_apply_fix))
-        .route("/api/api-docs", get(advanced::api_docs_spec))
+        // Deterministic AI-Ops Playbooks (Fase v8-5)
+        .route("/api/ai-repair/playbooks", get(playbooks::list_playbooks))
+        .route(
+            "/api/ai-repair/playbooks/policy",
+            get(playbooks::get_playbook_policy).post(playbooks::save_playbook_policy),
+        )
+        .route("/api/ai-repair/playbooks/{id}/dry-run", post(playbooks::dry_run_playbook))
+        .route("/api/ai-repair/playbooks/{id}/execute", post(playbooks::execute_playbook))
+        .route(
+            "/api/ai-repair/playbooks/runs/{run_id}/rollback",
+            post(playbooks::rollback_playbook_run),
+        )
         // Plugin-moved module endpoints
         .route("/api/mail/status", get(modules_extra::mail_status))
         .route("/api/mail/install", post(modules_extra::mail_install))

@@ -77,6 +77,9 @@ jobs:
       - name: Run Frontend-Backend Contract & Handler Audit
         run: node scripts/audit-contracts.js
 
+      - name: Verify OpenAPI 3.1 Spec Drift Gate
+        run: node scripts/gen-openapi.js --check
+
       - name: Scan for leaked secrets & sensitive files
         run: |
           LEAKED_FILES="$(find . -path './.git' -prune -o -path './target' -prune -o -type f \( -name '.env' -o -name '*.db' -o -name '*.sqlite' -o -name '*.key' -o -name '*.pem' -o -name '*.p12' -o -name '*.pfx' \) -print)"
@@ -136,6 +139,24 @@ jobs:
             cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0459
           fi
 
+      - name: Supply-chain policy check (cargo-deny)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories licenses sources
+
+      - name: Generate CycloneDX SBOM
+        run: |
+          cargo install --locked cargo-cyclonedx
+          cargo cyclonedx --format json --spec-version 1.5
+
+      - name: Upload CycloneDX SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: panelku-sbom-cyclonedx
+          path: "**/*.cdx.json"
+          if-no-files-found: warn
+          retention-days: 30
+
   multi-distro-smoke:
     name: Multi-Distro Smoke (${{ matrix.distro.name }})
     runs-on: ubuntu-latest
@@ -180,3 +201,72 @@ jobs:
               ! (grep -rnE "apt-get|DEBIAN_FRONTEND" crates/ | grep -v "crates/panelku-core/src/distro.rs")
               ! grep -rnE "on(click|change|input|submit|keyup|keydown|keypress|mouse[a-z]*)=" templates/
             '
+
+  e2e-smoke:
+    name: Playwright E2E Smoke
+    runs-on: ubuntu-latest
+    needs: [check-and-test]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build panelku-server
+        run: cargo build --bin panelku-server
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Playwright & Chromium
+        run: |
+          cd e2e
+          npm install
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E smoke suite
+        env:
+          PANELKU_URL: http://127.0.0.1:54321
+          ADMIN_INIT_PASSWORD: PanelKuE2E!2026
+        run: |
+          set -e
+          mkdir -p /tmp/panelku-e2e
+          HOST=127.0.0.1 \
+          PORT=54321 \
+          STORAGE_DIR=/tmp/panelku-e2e \
+          ADMIN_INIT_PASSWORD="$ADMIN_INIT_PASSWORD" \
+          APP_SECRET=e2e-test-secret-0123456789abcdef \
+          ./target/debug/panelku-server > /tmp/panelku-e2e/server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+
+          READY=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:54321/api/health >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "ERROR: panelku-server did not become healthy within 30s"
+            cat /tmp/panelku-e2e/server.log || true
+            exit 1
+          fi
+
+          cd e2e
+          npx playwright test
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: e2e/playwright-report
+          retention-days: 7

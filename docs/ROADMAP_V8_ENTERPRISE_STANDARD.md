@@ -92,11 +92,11 @@ Dokumen ini menetapkan rencana pengembangan berstandar tinggi (*enterprise-grade
 | Fase | Fokus Utama | Crate / Area | Prioritas | Status |
 |---|---|---|---|---|
 | **Fase v8-1** | **CISA KEV + Live Future-CVE Engine** (OSV.dev batch, Custom 0-Day Registry, 1-Click WAF Virtual Patch, L7 KEV signatures, 12h scheduled sync & alert) + `scripts/audit-contracts.js` CI gate | `panelku-security`, `panelku-server`, `templates/vulnerabilities/`, `.github/` | **P0** | ✅ Selesai |
-| **Fase v8-2** | `utoipa` OpenAPI 3.1 auto-spec + Playwright E2E smoke suite | `panelku-server`, `scripts/` | **P0** | ⏳ Planned |
-| **Fase v8-3** | Full WebAuthn/FIDO2 (`webauthn-rs`) + Ed25519 signed plugins/updates + `cargo-deny` & SBOM | `panelku-auth`, `panelku-security`, `packaging/` | **P0** | ⏳ Planned |
-| **Fase v8-4** | Privilege separation daemon (`panelku-privd`) + systemd non-root sandbox untuk `panelku-server` | `crates/panelku-privd`, `panelku-rust.service`, `install.sh` | **P1** | ⏳ Planned |
-| **Fase v8-5** | Deterministic AI-Ops Playbooks (precheck, dry-run, auto-snapshot, policy engine, 1-click rollback) | `panelku-plugins`, `panelku-security`, `templates/ai-repair/` | **P1** | ⏳ Planned |
-| **Fase v8-6** | Fleet Threat-Intel Gossip Mesh + opsi eBPF/XDP fast drop + Litestream HA SQLite + OpenTelemetry SLO | `panelku-security`, `panelku-agent`, `panelku-data` | **P2** | ⏳ Planned |
+| **Fase v8-2** | **OpenAPI 3.1 Single-Source-of-Truth (`scripts/gen-openapi.js` + embedded `/api/api-docs/spec.json`), Native Interactive Explorer (`/api-docs`), CI Drift Gate (`--check`), & Playwright E2E Smoke Suite (`e2e/`)** | `panelku-server`, `scripts/`, `templates/api-docs/`, `e2e/`, `.github/` | **P0** | ✅ Selesai |
+| **Fase v8-3** | **Full WebAuthn/FIDO2 (`ES256` P-256 + `Ed25519` + CBOR attestation + monotone counter replay protection), Ed25519 Signed Plugins/Releases (`panelku_core::signing` + `packaging/sign-release.sh`), `deny.toml` (`cargo-deny`) & CycloneDX SBOM** | `panelku-core`, `panelku-auth`, `panelku-plugins`, `packaging/`, `.github/` | **P0** | ✅ Selesai |
+| **Fase v8-4** | **Privilege Separation Daemon (`crates/panelku-privd` JSON-lines Unix socket + typed `PrivdCommand` RPC + `GET /api/system/privd/status` + hardened non-root systemd units + `install.sh --privsep`)** | `crates/panelku-privd`, `panelku-core`, `panelku-ops`, `packaging/`, `install.sh` | **P1** | ✅ Selesai |
+| **Fase v8-5** | **Deterministic AI-Ops Playbooks (6 built-in playbooks, prechecks, dry-run preview, auto config snapshots, risk-tier policy engine, 1-click rollback & `/ai-repair` UI tab)** | `panelku-plugins`, `templates/ai-repair/`, `public/js/ai-repair.js` | **P1** | ✅ Selesai |
+| **Fase v8-6** | **Fleet Threat-Intel Gossip Mesh (HMAC-signed + `/24` dedup), eBPF/XDP Fast-Drop config, Litestream Continuous SQLite HA (`<60s` RPO), & OpenTelemetry + SLO Burn-Rate Observability** | `panelku-security`, `panelku-data`, `panelku-server`, `panelku-core` | **P2** | ✅ Selesai |
 
 ---
 

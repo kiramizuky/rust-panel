@@ -9,7 +9,7 @@ use sqlx::SqlitePool;
 
 use panelku_core::{ProcessRunner, ResourceLocks, SecretVault};
 
-use crate::{backup, database, mongodb, redis};
+use crate::{backup, database, litestream, mongodb, redis};
 
 #[derive(Clone)]
 pub struct DataCtx {
@@ -182,4 +182,11 @@ where
         .route("/api/backup/incremental/snapshots", get(backup::list_incremental_snapshots))
         .route("/api/backup/dr-drill", post(backup::run_dr_drill))
         .route("/api/backup/dr-drill/history", get(backup::dr_drill_history))
+        // Litestream Continuous SQLite HA Replication (Fase v8-6)
+        .route("/api/backup/litestream/status", get(litestream::get_status))
+        .route("/api/backup/litestream/config", post(litestream::save_config))
+        .route(
+            "/api/backup/litestream/restore-dry-run",
+            post(litestream::restore_dry_run),
+        )
 }

@@ -91,6 +91,7 @@ where
         .route("/api/monitor/cleanup/run", post(monitor::run_cleanup))
         // System Services
         .route("/api/system/topology", get(system::get_topology))
+        .route("/api/system/privd/status", get(system::privd_status))
         .route("/api/system/services", get(system::get_services_status).post(system::manage_service))
         .route("/api/system/services/status", get(system::get_services_status))
         .route("/api/system/services/manage", post(system::manage_service))

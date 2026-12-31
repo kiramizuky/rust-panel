@@ -1,0 +1,26 @@
+[Unit]
+Description=PanelKu Privilege Separation Daemon (panelku-privd)
+After=local-fs.target network.target
+Before=panelku-rust.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=root
+Group=panelku
+RuntimeDirectory=panelku
+RuntimeDirectoryMode=0750
+Environment="PANELKU_PRIVD_SOCKET=/run/panelku/privd.sock"
+Environment="PANELKU_PRIVD_GROUP=panelku"
+ExecStart=/opt/panelku-rust/bin/panelku-privd
+Restart=always
+RestartSec=2
+UMask=0007
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelModules=true
+RestrictRealtime=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

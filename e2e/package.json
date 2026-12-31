@@ -1,0 +1,13 @@
+{
+  "name": "panelku-e2e",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Playwright E2E smoke suite for PanelKu Rust",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.50.0"
+  }
+}

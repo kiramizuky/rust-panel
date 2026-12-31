@@ -80,6 +80,9 @@
     <button class="air-tab" data-tab="autofix" data-lp-click="AIRepairPage.switchTab" data-lp-arg="autofix">
       <i class="bi bi-wrench me-1"></i> Auto-Fix
     </button>
+    <button class="air-tab" data-tab="playbooks" data-lp-click="AIRepairPage.switchTab" data-lp-arg="playbooks">
+      <i class="bi bi-diagram-3 me-1"></i> AI-Ops Playbooks
+    </button>
     <button class="air-tab" data-tab="trends" data-lp-click="AIRepairPage.switchTab" data-lp-arg="trends">
       <i class="bi bi-graph-up-arrow me-1"></i> Predictive Alerts
     </button>
@@ -142,6 +145,102 @@
         <div class="lp-glass-card" style="background:rgba(0,0,0,0.08);">
           <h6 style="font-size:13px;font-weight:600;margin-bottom:8px;"><i class="bi bi-check-circle text-success me-1"></i> Fix Result</h6>
           <pre id="fixResultOutput" style="font-family:monospace;font-size:12px;line-height:1.5;white-space:pre-wrap;color:var(--text-secondary);margin:0;"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab: AI-Ops Playbooks (Fase v8-5) -->
+  <div id="tab-playbooks" class="air-tab-content" style="padding:20px;">
+    <div class="row g-3">
+      <div class="col-12">
+        <div class="lp-glass-card" style="background:var(--pk-surface-2);border:1px solid var(--pk-border);">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <div>
+              <h6 style="font-size:13.5px;font-weight:700;margin:0;color:var(--text-primary);">
+                <i class="bi bi-shield-check text-primary me-1"></i> Execution Policy Engine
+              </h6>
+              <div style="font-size:11.5px;color:var(--text-muted);">
+                Separate AI suggestions from privileged execution with risk-tiered approvals &amp; automatic snapshots
+              </div>
+            </div>
+            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="AIRepairPage.savePlaybookPolicy">
+              <i class="bi bi-floppy me-1"></i> Save Policy
+            </button>
+          </div>
+          <div class="row g-2" style="font-size:12.5px;">
+            <div class="col-12 col-md-4">
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="pbAutonomousMode">
+                <label class="form-check-label" for="pbAutonomousMode">Autonomous Mode</label>
+              </div>
+            </div>
+            <div class="col-12 col-md-4">
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="pbAutoLow" checked>
+                <label class="form-check-label" for="pbAutoLow">Auto-execute Low Risk</label>
+              </div>
+            </div>
+            <div class="col-12 col-md-4">
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="pbAutoSnapshot" checked>
+                <label class="form-check-label" for="pbAutoSnapshot">Auto-Snapshot Before Exec</label>
+              </div>
+            </div>
+            <div class="col-12 col-md-4">
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="pbRequireMedium" checked>
+                <label class="form-check-label" for="pbRequireMedium">Require Approval (Medium)</label>
+              </div>
+            </div>
+            <div class="col-12 col-md-4">
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="pbRequireHigh" checked>
+                <label class="form-check-label" for="pbRequireHigh">Require Approval (High)</label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12">
+        <h5 style="font-size:14px;font-weight:600;margin-bottom:10px;color:var(--text-primary);">
+          <i class="bi bi-diagram-3 text-info me-1"></i> Sandboxed Playbook Catalog
+        </h5>
+        <div id="pbCatalogContainer" class="row g-2"></div>
+      </div>
+
+      <div class="col-12" id="pbOutputArea" style="display:none;">
+        <div class="lp-glass-card" style="background:var(--pk-surface-2);border:1px solid var(--pk-border);">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <h6 id="pbOutputTitle" style="font-size:13px;font-weight:600;margin:0;color:var(--text-primary);">Playbook Output</h6>
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="AIRepairPage.closePlaybookOutput"><i class="bi bi-x-lg"></i></button>
+          </div>
+          <pre id="pbOutputPre" style="margin:0;font-family:monospace;font-size:11.5px;white-space:pre-wrap;color:var(--text-secondary);max-height:260px;overflow-y:auto;"></pre>
+        </div>
+      </div>
+
+      <div class="col-12">
+        <h5 style="font-size:14px;font-weight:600;margin-bottom:10px;color:var(--text-primary);">
+          <i class="bi bi-clock-history text-warning me-1"></i> Deterministic Audit &amp; 1-Click Rollback
+        </h5>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-0" style="font-size:12px;color:var(--text-secondary);">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Playbook</th>
+                <th>Risk</th>
+                <th>Status</th>
+                <th>Snapshot</th>
+                <th>Actor</th>
+                <th class="text-end">Action</th>
+              </tr>
+            </thead>
+            <tbody id="pbRunsBody">
+              <tr><td colspan="7" class="text-center text-muted py-3">No playbook executions yet</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

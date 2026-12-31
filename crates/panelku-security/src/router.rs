@@ -290,6 +290,14 @@ where
         // V6: Fleet Mesh Defense, Enterprise Interop & AI Co-Pilot
         .route("/api/fleet/mesh-bans", get(interop::list_mesh_bans))
         .route("/api/fleet/mesh-ban", post(interop::create_mesh_ban))
+        .route("/api/fleet/gossip/status", get(mesh_xdp::gossip_status))
+        .route("/api/fleet/gossip/broadcast", post(mesh_xdp::gossip_broadcast))
+        .route("/api/fleet/gossip/ingest", post(mesh_xdp::gossip_ingest))
+        .route("/api/gateway/xdp/status", get(mesh_xdp::xdp_status))
+        .route(
+            "/api/gateway/xdp/config",
+            post(mesh_xdp::save_xdp_config),
+        )
         .route(
             "/api/fleet/agent/telemetry",
             post(interop::agent_telemetry_sync),

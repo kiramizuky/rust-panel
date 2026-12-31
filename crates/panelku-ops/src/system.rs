@@ -119,6 +119,50 @@ pub async fn get_locale() -> Result<impl IntoResponse, AppError> {
     Ok(ok(json!({ "locale": "id", "supported": ["id", "en"] }), "Locale retrieved"))
 }
 
+pub async fn privd_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let client = panelku_core::privd::PrivdClient::from_env();
+    let socket_exists = client.is_available();
+    let reachable = if socket_exists {
+        client
+            .send(panelku_core::privd::PrivdCommand::Ping, 1500)
+            .await
+            .map(|r| r.ok)
+            .unwrap_or(false)
+    } else {
+        false
+    };
+
+    let uid: Option<u32> = tokio::fs::read_to_string("/proc/self/status")
+        .await
+        .ok()
+        .and_then(|txt| {
+            txt.lines()
+                .find(|l| l.starts_with("Uid:"))
+                .and_then(|l| l.split_whitespace().nth(2))
+                .and_then(|s| s.parse::<u32>().ok())
+        });
+    let running_as_root = uid.map(|u| u == 0).unwrap_or(false);
+    let mode = match (reachable, running_as_root) {
+        (true, false) => "privsep",
+        (true, true) => "privsep-hybrid",
+        (false, true) => "legacy-root",
+        (false, false) => "non-root-no-privd",
+    };
+
+    Ok(ok(
+        json!({
+            "socketPath": client.socket_path().to_string_lossy(),
+            "socketExists": socket_exists,
+            "reachable": reachable,
+            "runningAsRoot": running_as_root,
+            "uid": uid,
+            "mode": mode,
+        }),
+        "Privilege separation daemon status retrieved",
+    ))
+}
+
 pub async fn check_panel_update(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
     Ok(ok(

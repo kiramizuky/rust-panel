@@ -23,6 +23,7 @@ const AIRepairPage = {
     const content = document.getElementById(`tab-${tabId}`);
     if (content) content.classList.add('active');
     if (tabId === 'diagnostic') this.runDiagnostic();
+    if (tabId === 'playbooks') this.loadPlaybooks();
     if (tabId === 'trends') this.loadTrends();
   },
 
@@ -437,6 +438,153 @@ const AIRepairPage = {
         ` : ''}
       </div>
     `;
+  },
+
+  // ── Deterministic AI-Ops Playbooks (Fase v8-5) ──────
+  async loadPlaybooks() {
+    try {
+      const res = await LP.get('/ai-repair/playbooks');
+      if (!res?.success || !res.data) return;
+      const d = res.data;
+      const p = d.policy || {};
+      const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = !!v; };
+      setChk('pbAutonomousMode', p.autonomousMode);
+      setChk('pbAutoLow', p.autoExecuteLowRisk !== false);
+      setChk('pbRequireMedium', p.requireApprovalMedium !== false);
+      setChk('pbRequireHigh', p.requireApprovalHigh !== false);
+      setChk('pbAutoSnapshot', p.autoSnapshotBeforeExec !== false);
+      this._renderPlaybooks(LP.asArray(d.playbooks));
+      this._renderPlaybookRuns(LP.asArray(d.runs));
+    } catch {
+      LP.toast('Failed to load AI-Ops playbooks', 'error');
+    }
+  },
+
+  _renderPlaybooks(items) {
+    const container = document.getElementById('pbCatalogContainer');
+    if (!container) return;
+    if (!items.length) {
+      container.innerHTML = '<div class="col-12 text-muted" style="font-size:12px;">No playbooks available.</div>';
+      return;
+    }
+    container.innerHTML = items.map(pb => {
+      const riskCls = pb.riskLevel === 'high' ? 'danger' : (pb.riskLevel === 'medium' ? 'warning' : 'success');
+      return `<div class="col-12 col-md-6">
+        <div class="lp-glass-card h-100" style="padding:14px;background:var(--pk-surface-2);border:1px solid var(--pk-border);">
+          <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+            <div style="font-size:13px;font-weight:700;color:var(--text-primary);">${LP.escHtml(pb.name)}</div>
+            <span class="lp-badge lp-badge-${riskCls}" style="font-size:9.5px;text-transform:uppercase;">${LP.escHtml(pb.riskLevel)}</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:8px;">${LP.escHtml(pb.description)}</div>
+          <div style="font-size:10.5px;color:var(--text-muted);margin-bottom:10px;">
+            <i class="bi bi-check2-circle me-1"></i>${LP.escHtml((pb.prechecks || []).join(' · '))}
+          </div>
+          <div class="d-flex gap-2 flex-wrap">
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-on-click="${LP.registerInlineHandler('click', function () { AIRepairPage.dryRunPlaybook(pb.id); })}">
+              <i class="bi bi-eye me-1"></i> Dry-Run
+            </button>
+            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-on-click="${LP.registerInlineHandler('click', function () { AIRepairPage.executePlaybook(pb.id); })}">
+              <i class="bi bi-play-fill me-1"></i> Execute
+            </button>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+  },
+
+  _renderPlaybookRuns(runs) {
+    const tbody = document.getElementById('pbRunsBody');
+    if (!tbody) return;
+    if (!runs.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-3">No playbook executions yet</td></tr>';
+      return;
+    }
+    tbody.innerHTML = runs.map(r => {
+      const stCls = r.status === 'success' ? 'success' : (r.status === 'rolled_back' ? 'warning' : 'danger');
+      const rCls = r.riskLevel === 'high' ? 'danger' : (r.riskLevel === 'medium' ? 'warning' : 'success');
+      const ts = r.timestamp ? new Date(r.timestamp).toLocaleString() : '—';
+      const canRollback = !r.rolledBack && Array.isArray(r.snapshotFiles) && r.snapshotFiles.length > 0;
+      return `<tr>
+        <td style="font-family:monospace;font-size:11px;white-space:nowrap;">${LP.escHtml(ts)}</td>
+        <td style="color:var(--text-primary);font-weight:500;">${LP.escHtml(r.playbookName || r.playbookId)}</td>
+        <td><span class="lp-badge lp-badge-${rCls}" style="font-size:9px;">${LP.escHtml(r.riskLevel)}</span></td>
+        <td><span class="lp-badge lp-badge-${stCls}" style="font-size:9px;">${LP.escHtml(String(r.status).replace(/_/g, ' '))}</span></td>
+        <td>${canRollback || r.rolledBack ? `${(r.snapshotFiles || []).length} file(s)` : '—'}</td>
+        <td>${LP.escHtml(r.executedBy || '—')}</td>
+        <td class="text-end">${canRollback ? `<button type="button" class="btn-lp btn-lp-warning btn-lp-sm" style="font-size:10px;padding:2px 8px;" data-lp-on-click="${LP.registerInlineHandler('click', function () { AIRepairPage.rollbackPlaybookRun(r.runId); })}"><i class="bi bi-arrow-counterclockwise me-1"></i>Rollback</button>` : '—'}</td>
+      </tr>`;
+    }).join('');
+  },
+
+  async savePlaybookPolicy() {
+    const payload = {
+      autonomousMode: !!document.getElementById('pbAutonomousMode')?.checked,
+      autoExecuteLowRisk: !!document.getElementById('pbAutoLow')?.checked,
+      requireApprovalMedium: !!document.getElementById('pbRequireMedium')?.checked,
+      requireApprovalHigh: !!document.getElementById('pbRequireHigh')?.checked,
+      autoSnapshotBeforeExec: !!document.getElementById('pbAutoSnapshot')?.checked,
+    };
+    const res = await LP.post('/ai-repair/playbooks/policy', payload);
+    if (res?.success) {
+      LP.toast('AI-Ops playbook policy saved', 'success');
+      await this.loadPlaybooks();
+    } else {
+      LP.toast(res?.message || 'Failed to save policy', 'error');
+    }
+  },
+
+  async dryRunPlaybook(id) {
+    const res = await LP.post(`/ai-repair/playbooks/${encodeURIComponent(id)}/dry-run`, {});
+    if (res?.success) {
+      this._showPlaybookOutput(`Dry-Run Preview: ${id}`, JSON.stringify(res.data, null, 2));
+      LP.toast('Dry-run preview completed', 'info');
+    } else {
+      LP.toast(res?.message || 'Dry-run failed', 'error');
+    }
+  },
+
+  async executePlaybook(id) {
+    const approved = await LP.confirm(`Execute playbook "${id}" with policy checks and pre-execution snapshot?`, 'Execute Playbook');
+    if (!approved) return;
+    const res = await LP.post(`/ai-repair/playbooks/${encodeURIComponent(id)}/execute`, {
+      adminApproved: true,
+      reason: 'Manual execution via AI-Ops Playbooks UI',
+    });
+    if (res?.success) {
+      this._showPlaybookOutput(`Execution Result: ${id}`, JSON.stringify(res.data, null, 2));
+      LP.toast('Playbook executed successfully', 'success');
+      await this.loadPlaybooks();
+    } else {
+      this._showPlaybookOutput(`Execution Failed: ${id}`, res?.message || 'Unknown error');
+      LP.toast(res?.message || 'Playbook execution failed', 'error');
+    }
+  },
+
+  async rollbackPlaybookRun(runId) {
+    const approved = await LP.confirm(`Restore config snapshot from run ${runId} and reload service?`, 'Rollback Playbook');
+    if (!approved) return;
+    const res = await LP.post(`/ai-repair/playbooks/runs/${encodeURIComponent(runId)}/rollback`, {});
+    if (res?.success) {
+      this._showPlaybookOutput(`Rollback Completed: ${runId}`, JSON.stringify(res.data, null, 2));
+      LP.toast('Snapshot restored successfully', 'success');
+      await this.loadPlaybooks();
+    } else {
+      LP.toast(res?.message || 'Rollback failed', 'error');
+    }
+  },
+
+  _showPlaybookOutput(title, text) {
+    const area = document.getElementById('pbOutputArea');
+    const titleEl = document.getElementById('pbOutputTitle');
+    const pre = document.getElementById('pbOutputPre');
+    if (area) area.style.display = 'block';
+    if (titleEl) titleEl.textContent = title;
+    if (pre) pre.textContent = text;
+  },
+
+  closePlaybookOutput() {
+    const area = document.getElementById('pbOutputArea');
+    if (area) area.style.display = 'none';
   },
 
   // ── Helpers ──────────────────────────────────────────

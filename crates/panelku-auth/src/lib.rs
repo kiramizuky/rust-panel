@@ -5,6 +5,7 @@ pub mod password;
 pub mod rbac;
 pub mod router;
 pub mod totp;
+pub mod webauthn;
 
 pub use jwt::verify_token;
 pub use parity::seed_default_admin;

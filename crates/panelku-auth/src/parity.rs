@@ -714,39 +714,17 @@ fn store_passkey_challenge(challenge: &str, user_id: Option<String>) {
     }
 }
 
-fn decode_b64_flexible(input: &str) -> Result<Vec<u8>, AppError> {
-    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-    use base64::Engine;
-    let trimmed = input.trim();
-    URL_SAFE_NO_PAD
-        .decode(trimmed)
-        .or_else(|_| STANDARD.decode(trimmed))
-        .map_err(|_| AppError::BadRequest("Invalid base64 payload in clientDataJSON".into()))
-}
-
 fn consume_passkey_challenge(
     client_data_b64: Option<&str>,
     direct_challenge: Option<&str>,
     expected_type: &str,
     expected_user: Option<&str>,
+    expected_rp_id: &str,
 ) -> Result<(), AppError> {
     let challenge_str = if let Some(cd_b64) = client_data_b64.map(str::trim).filter(|s| !s.is_empty())
     {
-        let raw = decode_b64_flexible(cd_b64)?;
-        let parsed: Value = serde_json::from_slice(&raw)
-            .map_err(|_| AppError::BadRequest("Malformed clientDataJSON".into()))?;
-        if parsed.get("type").and_then(|v| v.as_str()) != Some(expected_type) {
-            return Err(AppError::BadRequest(format!(
-                "Invalid WebAuthn ceremony type (expected {expected_type})"
-            )));
-        }
-        parsed
-            .get("challenge")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| AppError::BadRequest("Missing challenge in clientDataJSON".into()))?
-            .to_string()
+        let raw = crate::webauthn::decode_b64_flexible(cd_b64)?;
+        crate::webauthn::verify_client_data(&raw, expected_type, expected_rp_id)?
     } else if let Some(ch) = direct_challenge.map(str::trim).filter(|s| !s.is_empty()) {
         ch.to_string()
     } else {
@@ -773,9 +751,13 @@ fn consume_passkey_challenge(
     Ok(())
 }
 
-pub async fn passkey_register_options(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+pub async fn passkey_register_options(
+    user: AuthUser,
+    headers: axum::http::HeaderMap,
+) -> Result<impl IntoResponse, AppError> {
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use base64::Engine;
+    let rp_id = crate::webauthn::extract_rp_id(&headers);
     let mut challenge = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut challenge);
     let challenge_b64 = URL_SAFE_NO_PAD.encode(challenge);
@@ -785,12 +767,13 @@ pub async fn passkey_register_options(user: AuthUser) -> Result<impl IntoRespons
         json!({
             "challenge": challenge_b64,
             "timeout": 60000,
-            "rp": { "name": "PanelKu" },
+            "rp": { "id": rp_id, "name": "PanelKu" },
             "user": { "id": user.id, "name": user.username, "displayName": user.username },
             "pubKeyCredParams": [
                 { "type": "public-key", "alg": -7 },
-                { "type": "public-key", "alg": -257 }
+                { "type": "public-key", "alg": -8 }
             ],
+            "authenticatorSelection": { "userVerification": "preferred" },
         }),
         "WebAuthn registration options",
     ))
@@ -801,6 +784,7 @@ pub async fn passkey_register_options(user: AuthUser) -> Result<impl IntoRespons
 pub struct PasskeyRegisterVerifyBody {
     pub credential_id: Option<String>,
     pub public_key: Option<String>,
+    pub attestation_object: Option<String>,
     #[serde(rename = "clientDataJSON")]
     pub client_data_json: Option<String>,
     pub challenge: Option<String>,
@@ -814,8 +798,10 @@ pub struct PasskeyRegisterVerifyBody {
 pub async fn passkey_register_verify(
     user: AuthUser,
     State(ctx): State<AuthCtx>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<PasskeyRegisterVerifyBody>,
 ) -> Result<impl IntoResponse, AppError> {
+    let rp_id = crate::webauthn::extract_rp_id(&headers);
     let nested_resp = body.response.as_ref();
     let cred_id_owned = body
         .credential_id
@@ -830,25 +816,8 @@ pub async fn passkey_register_verify(
         })
         .unwrap_or("")
         .to_string();
-    let pub_key_owned = body
-        .public_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            nested_resp
-                .and_then(|r| r["response"]["attestationObject"].as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or("")
-        .to_string();
-    let cred_id = cred_id_owned.as_str();
-    let pub_key = pub_key_owned.as_str();
-    if cred_id.is_empty() || pub_key.is_empty() {
-        return Err(AppError::BadRequest(
-            "credentialId dan publicKey wajib diisi".into(),
-        ));
+    if cred_id_owned.is_empty() {
+        return Err(AppError::BadRequest("credentialId wajib diisi".into()));
     }
 
     let client_data_ref = body
@@ -860,8 +829,45 @@ pub async fn passkey_register_verify(
         body.challenge.as_deref(),
         "webauthn.create",
         Some(&user.id),
+        &rp_id,
     )?;
 
+    let attestation_ref = body
+        .attestation_object
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            nested_resp
+                .and_then(|r| r["response"]["attestationObject"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+
+    let (stored_key_json, init_counter, derived_aaguid) = if let Some(att_b64) = attestation_ref {
+        let (cose_key, counter, aaguid_opt) =
+            crate::webauthn::parse_attestation_and_extract_key(att_b64, &rp_id)?;
+        let serialized = serde_json::to_string(&cose_key)
+            .map_err(|e| AppError::Internal(format!("Failed to serialize COSE key: {e}")))?;
+        (serialized, counter as i64, aaguid_opt.or(body.aaguid.clone()))
+    } else if let Some(raw_pk) = body.public_key.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
+        let parsed: crate::webauthn::StoredCoseKey = serde_json::from_str(raw_pk).map_err(|_| {
+            AppError::BadRequest(
+                "publicKey must be a valid WebAuthn COSE JSON key (EC2 ES256 or OKP Ed25519)"
+                    .into(),
+            )
+        })?;
+        let serialized = serde_json::to_string(&parsed)
+            .map_err(|e| AppError::Internal(format!("Failed to serialize COSE key: {e}")))?;
+        (serialized, 0i64, body.aaguid.clone())
+    } else {
+        return Err(AppError::BadRequest(
+            "attestationObject atau publicKey wajib diisi".into(),
+        ));
+    };
+
+    let cred_id = cred_id_owned.as_str();
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let transports_vec: Vec<String> = body.transports.unwrap_or_else(|| {
@@ -885,15 +891,16 @@ pub async fn passkey_register_verify(
 
     sqlx::query(
         "INSERT INTO passkeys (id, user_id, credential_id, public_key, counter, device_name, transports, aaguid, created_at)
-         VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )
     .bind(&id)
     .bind(&user.id)
     .bind(cred_id)
-    .bind(pub_key)
+    .bind(&stored_key_json)
+    .bind(init_counter)
     .bind(device_name)
     .bind(&transports_json)
-    .bind(&body.aaguid)
+    .bind(&derived_aaguid)
     .bind(&now)
     .execute(&ctx.db)
     .await?;
@@ -905,25 +912,79 @@ pub async fn passkey_register_verify(
         "auth.passkey.register",
         "auth",
         Some(id.clone()),
-        Some(json!({ "deviceName": device_name }).to_string()),
+        Some(json!({ "deviceName": device_name, "rpId": rp_id, "counter": init_counter }).to_string()),
     );
 
     Ok(ok(
-        json!({ "id": id, "credentialId": cred_id, "deviceName": device_name, "verified": true }),
+        json!({
+            "id": id,
+            "credentialId": cred_id,
+            "deviceName": device_name,
+            "rpId": rp_id,
+            "verified": true,
+        }),
         "Passkey berhasil didaftarkan",
     ))
 }
 
-pub async fn passkey_auth_options() -> Result<impl IntoResponse, AppError> {
+#[derive(Deserialize, Default)]
+pub struct PasskeyAuthOptionsQuery {
+    pub username: Option<String>,
+}
+
+pub async fn passkey_auth_options(
+    State(ctx): State<AuthCtx>,
+    headers: axum::http::HeaderMap,
+    Query(q): Query<PasskeyAuthOptionsQuery>,
+) -> Result<impl IntoResponse, AppError> {
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use base64::Engine;
+    let rp_id = crate::webauthn::extract_rp_id(&headers);
     let mut challenge = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut challenge);
     let challenge_b64 = URL_SAFE_NO_PAD.encode(challenge);
     store_passkey_challenge(&challenge_b64, None);
 
+    let mut allow_credentials: Vec<Value> = Vec::new();
+    if let Some(uname) = q.username.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT p.credential_id, p.transports
+             FROM passkeys p
+             INNER JOIN users u ON u.id = p.user_id
+             WHERE u.username = ?1 OR u.email = ?1",
+        )
+        .bind(uname)
+        .fetch_all(&ctx.db)
+        .await
+        .unwrap_or_default();
+        for (cid, tr_opt) in rows {
+            let transports: Vec<String> = tr_opt
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            allow_credentials.push(json!({
+                "type": "public-key",
+                "id": cid,
+                "transports": transports,
+            }));
+        }
+    }
+
+    let options = json!({
+        "challenge": challenge_b64,
+        "timeout": 60000,
+        "rpId": rp_id,
+        "userVerification": "preferred",
+        "allowCredentials": allow_credentials,
+    });
+
     Ok(ok(
-        json!({ "challenge": challenge_b64, "timeout": 60000 }),
+        json!({
+            "challenge": challenge_b64,
+            "timeout": 60000,
+            "rpId": rp_id,
+            "challengeKey": challenge_b64,
+            "options": options,
+        }),
         "WebAuthn authentication options",
     ))
 }
@@ -931,30 +992,184 @@ pub async fn passkey_auth_options() -> Result<impl IntoResponse, AppError> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PasskeyAuthVerifyBody {
-    pub credential_id: String,
+    pub credential_id: Option<String>,
     #[serde(rename = "clientDataJSON")]
     pub client_data_json: Option<String>,
+    pub authenticator_data: Option<String>,
+    pub signature: Option<String>,
     pub challenge: Option<String>,
     pub counter: Option<i64>,
+    #[serde(default)]
+    pub response: Option<Value>,
 }
+
+type PasskeyLoginRow = (
+    String,
+    String,
+    String,
+    i64,
+    String,
+    String,
+    String,
+    i64,
+    i64,
+    i64,
+);
 
 pub async fn passkey_auth_verify(
     State(ctx): State<AuthCtx>,
     headers: axum::http::HeaderMap,
     Json(body): Json<PasskeyAuthVerifyBody>,
 ) -> Result<impl IntoResponse, AppError> {
-    let cred_id = body.credential_id.trim();
-    if cred_id.is_empty() {
-        return Err(AppError::BadRequest("credentialId wajib diisi".into()));
+    let rp_id = crate::webauthn::extract_rp_id(&headers);
+    let nested = body.response.as_ref();
+
+    let cred_id = body
+        .credential_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            nested
+                .and_then(|r| r["id"].as_str().or_else(|| r["rawId"].as_str()))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .ok_or_else(|| AppError::BadRequest("credentialId wajib diisi".into()))?
+        .to_string();
+
+    let client_data_b64 = body
+        .client_data_json
+        .as_deref()
+        .or_else(|| nested.and_then(|r| r["response"]["clientDataJSON"].as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::BadRequest("clientDataJSON wajib diisi".into()))?;
+    let auth_data_b64 = body
+        .authenticator_data
+        .as_deref()
+        .or_else(|| nested.and_then(|r| r["response"]["authenticatorData"].as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::BadRequest("authenticatorData wajib diisi".into()))?;
+    let signature_b64 = body
+        .signature
+        .as_deref()
+        .or_else(|| nested.and_then(|r| r["response"]["signature"].as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::BadRequest("signature wajib diisi".into()))?;
+
+    let raw_client_data = crate::webauthn::decode_b64_flexible(client_data_b64)?;
+    let raw_auth_data = crate::webauthn::decode_b64_flexible(auth_data_b64)?;
+    let raw_sig = crate::webauthn::decode_b64_flexible(signature_b64)?;
+
+    consume_passkey_challenge(
+        Some(client_data_b64),
+        body.challenge.as_deref(),
+        "webauthn.get",
+        None,
+        &rp_id,
+    )?;
+
+    let row: Option<PasskeyLoginRow> = sqlx::query_as(
+        "SELECT p.id, p.user_id, p.public_key, p.counter, u.username, u.email, u.role_id, u.is_active, u.is_super_admin, u.must_change_password
+         FROM passkeys p
+         INNER JOIN users u ON u.id = p.user_id
+         WHERE p.credential_id = ?1",
+    )
+    .bind(&cred_id)
+    .fetch_optional(&ctx.db)
+    .await?;
+
+    let Some((passkey_id, user_id, public_key_json, stored_counter, username, email, role_id, is_active, is_super_admin, must_change_pw)) = row
+    else {
+        return Err(AppError::Unauthorized("Passkey credential not registered".into()));
+    };
+
+    if is_active == 0 {
+        return Err(AppError::Forbidden("Account is disabled".into()));
     }
 
-    // Fail closed: cryptographic WebAuthn assertion verification (authenticatorData +
-    // clientDataJSON + COSE public key signature) is not yet implemented on this server.
-    // Never issue tokens based on credentialId + challenge alone.
-    let _ = (&ctx, &headers, &body.counter, &body.client_data_json, &body.challenge);
-    Err::<axum::response::Response, AppError>(AppError::Forbidden(
-        "WebAuthn cryptographic signature verification is not enabled on this server. Please sign in with username/password and 2FA.".into(),
-    ))
+    let new_counter = match crate::webauthn::verify_assertion(
+        &public_key_json,
+        &rp_id,
+        stored_counter.max(0) as u32,
+        &raw_client_data,
+        &raw_auth_data,
+        &raw_sig,
+    ) {
+        Ok(cnt) => cnt,
+        Err(err) => {
+            panelku_core::audit::record_audit(
+                &ctx.db,
+                &user_id,
+                &username,
+                "auth.passkey.verify_failed",
+                "auth",
+                Some(passkey_id),
+                Some(json!({ "error": err.to_string() }).to_string()),
+            );
+            return Err(err);
+        }
+    };
+
+    let now = Utc::now().to_rfc3339();
+    let _ = sqlx::query(
+        "UPDATE passkeys SET counter = ?1, last_used_at = ?2 WHERE id = ?3",
+    )
+    .bind(new_counter as i64)
+    .bind(&now)
+    .bind(&passkey_id)
+    .execute(&ctx.db)
+    .await;
+
+    let (access_token, refresh_token) = crate::handlers::issue_session_tokens(
+        &ctx,
+        &user_id,
+        &username,
+        &role_id,
+        is_super_admin != 0,
+        &headers,
+    )
+    .await?;
+
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user_id,
+        &username,
+        "auth.passkey.login",
+        "auth",
+        Some(passkey_id),
+        Some(json!({ "rpId": rp_id, "counter": new_counter }).to_string()),
+    );
+
+    let mut resp = ok(
+        json!({
+            "accessToken": access_token,
+            "refreshToken": refresh_token,
+            "verified": true,
+            "mustChangePassword": must_change_pw != 0,
+            "user": {
+                "id": user_id,
+                "username": username,
+                "email": email,
+                "roleId": role_id,
+                "isActive": true,
+                "isSuperAdmin": is_super_admin != 0,
+            }
+        }),
+        "Passkey authentication successful",
+    )
+    .into_response();
+    if let Ok(cookie) = axum::http::HeaderValue::from_str(&crate::handlers::refresh_cookie_header(
+        &refresh_token,
+        &headers,
+    )) {
+        resp.headers_mut()
+            .append(axum::http::header::SET_COOKIE, cookie);
+    }
+    Ok(resp)
 }
 
 // --- SSO & LDAP Config ---
