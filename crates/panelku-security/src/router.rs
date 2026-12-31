@@ -9,7 +9,7 @@ use sqlx::SqlitePool;
 
 use panelku_core::{ProcessRunner, ResourceLocks, SecretVault};
 
-use crate::{agent, autoheal, cluster, fim, firewall, gateway, hardening, hijack, interop, kev, ransomware, secops, soar, soc_live, updater, vulnerabilities, waf, xdr};
+use crate::{agent, autoheal, cluster, fim, firewall, gateway, hardening, hijack, interop, kev, mesh_xdp, ransomware, secops, soar, soc_live, updater, vulnerabilities, waf, xdr};
 
 #[derive(Clone)]
 pub struct SecurityCtx {

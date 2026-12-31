@@ -230,14 +230,21 @@ async fn append_gossip_log(db: &sqlx::SqlitePool, pkt: GossipBanPacket) {
 
 async fn insert_blocklist_cidrs(db: &sqlx::SqlitePool, cidrs: &[String], reason: &str) {
     let now = chrono::Utc::now().to_rfc3339();
-    for cidr in cidrs {
+    for entry in cidrs {
+        let (ip_col, cidr_col) = if entry.contains('/') {
+            ("", entry.as_str())
+        } else {
+            (entry.as_str(), "")
+        };
         let id = uuid::Uuid::new_v4().to_string();
         let _ = sqlx::query(
-            "INSERT OR IGNORE INTO gateway_blocklist (id, ip_or_cidr, source, reason, created_at)
-             VALUES (?1, ?2, 'fleet_gossip', ?3, ?4)",
+            "INSERT INTO gateway_blocked_ips (id, ip, cidr, source, reason, expires_at, synced_nft, created_at)
+             VALUES (?1, ?2, ?3, 'fleet_gossip', ?4, NULL, 0, ?5)
+             ON CONFLICT(ip, cidr) DO UPDATE SET reason = excluded.reason, synced_nft = 0",
         )
         .bind(&id)
-        .bind(cidr)
+        .bind(ip_col)
+        .bind(cidr_col)
         .bind(reason)
         .bind(&now)
         .execute(db)
@@ -313,7 +320,7 @@ pub async fn gossip_broadcast(
     append_gossip_log(&ctx.db, pkt.clone()).await;
 
     let peers: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT host, port FROM cluster_nodes WHERE status = 'online'",
+        "SELECT ip_address, port FROM cluster_nodes WHERE status = 'online'",
     )
     .fetch_all(&ctx.db)
     .await

@@ -221,13 +221,15 @@ async fn reconcile_updater_history(ctx: &SecurityCtx) -> Result<Vec<Value>, AppE
             dirty = true;
         }
         if !obj.contains_key("branch") {
-            if let Some(detail) = obj.get("detail").and_then(Value::as_str) {
-                if let Some(rest) = detail.strip_prefix("Branch:") {
-                    if let Some(branch_tok) = rest.split_whitespace().next() {
-                        obj.insert("branch".into(), json!(branch_tok));
-                        dirty = true;
-                    }
-                }
+            let parsed_branch = obj
+                .get("detail")
+                .and_then(Value::as_str)
+                .and_then(|d| d.strip_prefix("Branch:"))
+                .and_then(|rest| rest.split_whitespace().next())
+                .map(str::to_string);
+            if let Some(branch_tok) = parsed_branch {
+                obj.insert("branch".into(), json!(branch_tok));
+                dirty = true;
             }
         }
 

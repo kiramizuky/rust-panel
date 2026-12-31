@@ -55,7 +55,7 @@
             <div class="lp-glass-card" style="text-align:center;padding:20px;">
               <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.8px;margin-bottom:8px;">Current Version</div>
               <div id="ovCurrentVersion" style="font-size:28px;font-weight:700;color:var(--accent-primary);font-family:monospace;">—</div>
-              <div id="ovCurrentBranch" style="font-size:12px;color:var(--text-secondary);margin-top:4px;"><span class="lp-badge lp-badge-ghost">master</span></div>
+              <div id="ovCurrentBranch" style="font-size:12px;color:var(--text-secondary);margin-top:4px;"><span class="lp-badge lp-badge-ghost">main</span></div>
             </div>
           </div>
           <div class="col-12 col-md-6 col-lg-3">
@@ -76,7 +76,7 @@
             <div class="lp-glass-card" style="text-align:center;padding:20px;">
               <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.8px;margin-bottom:8px;">Update Channel</div>
               <div id="ovChannel" style="font-size:20px;font-weight:700;color:var(--accent-success);">stable</div>
-              <div id="ovNodeVersion" style="font-size:11px;color:var(--text-muted);margin-top:4px;">Node: —</div>
+              <div id="ovNodeVersion" style="font-size:11px;color:var(--text-muted);margin-top:4px;">Engine: rust-axum</div>
             </div>
           </div>
 
@@ -125,8 +125,8 @@
                   <span style="color:var(--text-muted);">Last Restart</span>
                   <span id="ovLastRestart" style="color:var(--text-primary);font-family:monospace;">—</span>
                 </div>
-                <button class="btn-lp btn-lp-ghost btn-lp-sm w-100 mt-3" id="btnRebuildNativeSidebar" data-lp-click="UpdaterPage.rebuildNative" style="font-size:11px;" title="Rebuild native C++ modules (node-pty, better-sqlite3)">
-                  <i class="bi bi-tools me-1"></i> Rebuild Native Addons
+                <button class="btn-lp btn-lp-ghost btn-lp-sm w-100 mt-3" id="btnRebuildNativeSidebar" data-lp-click="UpdaterPage.rebuildNative" style="font-size:11px;" title="Verify statically compiled PanelKu Rust binary">
+                  <i class="bi bi-tools me-1"></i> Verify Rust Binary
                 </button>
               </div>
             </div>
@@ -178,13 +178,13 @@
                 <div class="col-4">
                   <label class="lp-label" style="font-size:12px;">Method</label>
                   <select id="upMethod" class="lp-input" style="font-size:13px;">
-                    <option value="git">Git Pull</option>
-                    <option value="npm">NPM Only</option>
+                    <option value="git">Git Pull &amp; Cargo Build</option>
+                    <option value="cargo">Cargo Rebuild Only</option>
                   </select>
                 </div>
                 <div class="col-4">
                   <label class="lp-label" style="font-size:12px;">Branch</label>
-                  <input type="text" id="upBranch" class="lp-input" value="master" style="font-size:13px;">
+                  <input type="text" id="upBranch" class="lp-input" value="main" style="font-size:13px;">
                 </div>
                 <div class="col-4">
                   <label class="lp-label" style="font-size:12px;">Channel</label>
@@ -309,7 +309,7 @@ Ready. Configure options above and click "Update Panel".
                 <div class="col-6">
                   <label class="lp-label" style="font-size:12px;">Update Branch</label>
                   <select id="schBranch" class="lp-input" style="font-size:13px;">
-                    <option value="master">master (stable)</option>
+                    <option value="main">main (stable)</option>
                     <option value="develop">develop</option>
                     <option value="custom">Custom</option>
                   </select>
@@ -349,8 +349,8 @@ Ready. Configure options above and click "Update Panel".
                   <i class="bi bi-heart-pulse text-danger me-1"></i> Health Check
                 </div>
                 <div style="display:flex;gap:8px;">
-                  <button class="btn-lp btn-lp-ghost btn-lp-sm" id="btnRebuildNativeTab" data-lp-click="UpdaterPage.rebuildNative" style="font-size:11px;" title="Rebuild native C++ modules (node-pty, better-sqlite3)">
-                    <i class="bi bi-tools me-1"></i> Rebuild Native Addons
+                  <button class="btn-lp btn-lp-ghost btn-lp-sm" id="btnRebuildNativeTab" data-lp-click="UpdaterPage.rebuildNative" style="font-size:11px;" title="Verify statically compiled PanelKu Rust binary">
+                    <i class="bi bi-tools me-1"></i> Verify Rust Binary
                   </button>
                   <button class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="UpdaterPage.refreshHealth">
                     <i class="bi bi-arrow-repeat me-1"></i> Run Now

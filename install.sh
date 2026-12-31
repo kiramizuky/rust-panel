@@ -498,6 +498,10 @@ cmd_update() {
   sync_repo
   build_binary
 
+  if systemctl is-active --quiet panelku-privd; then
+    info "Merestart service panelku-privd..."
+    systemctl restart panelku-privd || warn "Gagal restart panelku-privd"
+  fi
   info "Merestart service $SERVICE_NAME..."
   systemctl restart "$SERVICE_NAME"
   sleep 2
