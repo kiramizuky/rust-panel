@@ -9,7 +9,7 @@ use sqlx::SqlitePool;
 
 use panelku_core::{ProcessRunner, ResourceLocks, SecretVault};
 
-use crate::{agent, autoheal, cluster, fim, firewall, gateway, hardening, hijack, interop, ransomware, secops, soar, soc_live, updater, vulnerabilities, waf, xdr};
+use crate::{agent, autoheal, cluster, fim, firewall, gateway, hardening, hijack, interop, kev, ransomware, secops, soar, soc_live, updater, vulnerabilities, waf, xdr};
 
 #[derive(Clone)]
 pub struct SecurityCtx {
@@ -58,6 +58,20 @@ where
         .route(
             "/api/vulnerabilities/ignore/{id}",
             post(vulnerabilities::ignore_finding),
+        )
+        // CISA KEV & Future-CVE Intelligence
+        .route("/api/vulnerabilities/kev/status", get(kev::get_kev_status))
+        .route("/api/vulnerabilities/kev/catalog", get(kev::search_kev_catalog))
+        .route("/api/vulnerabilities/kev/sync", post(kev::sync_kev_feed))
+        .route("/api/vulnerabilities/kev/live-scan", post(kev::live_cve_scan))
+        .route("/api/vulnerabilities/kev/custom", post(kev::add_custom_cve))
+        .route(
+            "/api/vulnerabilities/kev/custom/{cve_id}",
+            delete(kev::delete_custom_cve),
+        )
+        .route(
+            "/api/vulnerabilities/kev/virtual-patch",
+            post(kev::apply_virtual_patch),
         )
         // Baseline Hardening Profiles
         .route("/api/hardening/profiles", get(hardening::list_profiles))

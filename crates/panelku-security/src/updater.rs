@@ -55,7 +55,42 @@ async fn run_git_with_ssh(args: &[&str], timeout_ms: u64) -> panelku_core::guard
     run_safe_command("git", args, timeout_ms).await
 }
 
-async fn append_updater_history(db: &sqlx::SqlitePool, action: &str, status: &str, detail: &str) {
+struct HistoryEntryInput<'a> {
+    action: &'a str,
+    status: &'a str,
+    detail: &'a str,
+    branch: Option<&'a str>,
+    channel: Option<&'a str>,
+    method: Option<&'a str>,
+    previous_commit: Option<&'a str>,
+    job_id: Option<&'a str>,
+}
+
+async fn current_git_short_sha() -> String {
+    let out = run_safe_command("git", &["-C", REPO_DIR, "rev-parse", "--short", "HEAD"], 3000).await;
+    if out.ok {
+        out.stdout.trim().to_string()
+    } else {
+        String::new()
+    }
+}
+
+async fn save_updater_history(db: &sqlx::SqlitePool, history: &[Value]) {
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let _ = sqlx::query(
+        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
+         VALUES (?1, 'updater_history', ?2, 'json', 'updater', ?3, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(&id)
+    .bind(serde_json::to_string(history).unwrap_or_else(|_| "[]".into()))
+    .bind(&now)
+    .execute(db)
+    .await;
+}
+
+async fn record_updater_history(db: &sqlx::SqlitePool, input: HistoryEntryInput<'_>) {
     let row: Option<(Option<String>,)> =
         sqlx::query_as("SELECT value FROM settings WHERE key = 'updater_history'")
             .fetch_optional(db)
@@ -65,42 +100,239 @@ async fn append_updater_history(db: &sqlx::SqlitePool, action: &str, status: &st
         .and_then(|(v,)| v)
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    history.insert(
-        0,
-        json!({
-            "id": uuid::Uuid::new_v4().to_string(),
-            "timestamp": chrono::Utc::now().to_rfc3339(),
-            "action": action,
-            "version": env!("CARGO_PKG_VERSION"),
-            "status": status,
-            "detail": detail,
-        }),
-    );
+    let ver = env!("CARGO_PKG_VERSION");
+    let mut entry = serde_json::Map::new();
+    entry.insert("id".into(), json!(uuid::Uuid::new_v4().to_string()));
+    entry.insert("timestamp".into(), json!(chrono::Utc::now().to_rfc3339()));
+    entry.insert("action".into(), json!(input.action));
+    entry.insert("type".into(), json!(input.action));
+    entry.insert("version".into(), json!(ver));
+    entry.insert("fromVersion".into(), json!(ver));
+    entry.insert("toVersion".into(), json!(ver));
+    entry.insert("status".into(), json!(input.status));
+    entry.insert("detail".into(), json!(input.detail));
+    if let Some(branch) = input.branch {
+        entry.insert("branch".into(), json!(branch));
+    }
+    if let Some(channel) = input.channel {
+        entry.insert("channel".into(), json!(channel));
+    }
+    if let Some(method) = input.method {
+        entry.insert("method".into(), json!(method));
+    }
+    if let Some(prev) = input.previous_commit.filter(|s| !s.is_empty()) {
+        entry.insert("previousCommit".into(), json!(prev));
+    }
+    if let Some(job_id) = input.job_id.filter(|s| !s.is_empty()) {
+        entry.insert("jobId".into(), json!(job_id));
+    }
+    history.insert(0, Value::Object(entry));
     history.truncate(50);
-    let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-    let _ = sqlx::query(
-        "INSERT INTO settings (id, key, value, type, group_name, created_at, updated_at)
-         VALUES (?1, 'updater_history', ?2, 'json', 'updater', ?3, ?3)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    save_updater_history(db, &history).await;
+}
+
+async fn append_updater_history(db: &sqlx::SqlitePool, action: &str, status: &str, detail: &str) {
+    record_updater_history(
+        db,
+        HistoryEntryInput {
+            action,
+            status,
+            detail,
+            branch: None,
+            channel: None,
+            method: None,
+            previous_commit: None,
+            job_id: None,
+        },
     )
-    .bind(&id)
-    .bind(serde_json::to_string(&history).unwrap_or_else(|_| "[]".into()))
-    .bind(&now)
-    .execute(db)
     .await;
+}
+
+fn tail_process_log(proc: &panelku_core::process::ProcessState, max_lines: usize) -> String {
+    let start = proc.logs.len().saturating_sub(max_lines);
+    proc.logs[start..]
+        .iter()
+        .map(|l| l.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+async fn reconcile_updater_history(ctx: &SecurityCtx) -> Result<Vec<Value>, AppError> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'updater_history'")
+            .fetch_optional(&ctx.db)
+            .await?;
+    let mut history: Vec<Value> = row
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+
+    let last_job_id: Option<String> =
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT value FROM settings WHERE key = 'updater_last_job_id'",
+        )
+        .fetch_optional(&ctx.db)
+        .await
+        .unwrap_or(None)
+        .flatten();
+
+    let needs_sha = history.iter().any(|entry| {
+        matches!(
+            entry.get("status").and_then(Value::as_str),
+            Some("started") | Some("running")
+        )
+    });
+    let cur_sha = if needs_sha {
+        current_git_short_sha().await
+    } else {
+        String::new()
+    };
+
+    let current_ver = env!("CARGO_PKG_VERSION");
+    let mut dirty = false;
+
+    for (idx, entry) in history.iter_mut().enumerate() {
+        let Some(obj) = entry.as_object_mut() else {
+            continue;
+        };
+
+        let action_val = obj
+            .get("type")
+            .and_then(Value::as_str)
+            .or_else(|| obj.get("action").and_then(Value::as_str))
+            .unwrap_or("update")
+            .to_string();
+
+        if !obj.contains_key("type") {
+            obj.insert("type".into(), json!(action_val));
+            dirty = true;
+        }
+        if !obj.contains_key("action") {
+            obj.insert("action".into(), json!(action_val));
+            dirty = true;
+        }
+        if !obj.contains_key("toVersion") {
+            let ver = obj
+                .get("version")
+                .and_then(Value::as_str)
+                .unwrap_or(current_ver)
+                .to_string();
+            obj.insert("toVersion".into(), json!(ver));
+            dirty = true;
+        }
+        if !obj.contains_key("branch") {
+            if let Some(detail) = obj.get("detail").and_then(Value::as_str) {
+                if let Some(rest) = detail.strip_prefix("Branch:") {
+                    if let Some(branch_tok) = rest.split_whitespace().next() {
+                        obj.insert("branch".into(), json!(branch_tok));
+                        dirty = true;
+                    }
+                }
+            }
+        }
+
+        let status = obj
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if status == "started" || status == "running" {
+            let job_id = obj
+                .get("jobId")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| if idx == 0 { last_job_id.clone() } else { None });
+            let proc_opt = job_id.as_deref().and_then(|jid| ctx.processes.get(jid));
+
+            match proc_opt {
+                Some(proc) if proc.status == "running" => {
+                    obj.insert("status".into(), json!("running"));
+                }
+                Some(proc) if proc.status == "completed" => {
+                    obj.insert("status".into(), json!("success"));
+                    obj.insert("toVersion".into(), json!(current_ver));
+                    if !cur_sha.is_empty() {
+                        obj.insert("newCommit".into(), json!(cur_sha));
+                    }
+                    let log_tail = tail_process_log(&proc, 120);
+                    if !log_tail.is_empty() {
+                        obj.insert("log".into(), json!(log_tail));
+                    }
+                    dirty = true;
+                }
+                Some(proc) => {
+                    obj.insert("status".into(), json!("failed"));
+                    let log_tail = tail_process_log(&proc, 120);
+                    if !log_tail.is_empty() {
+                        obj.insert("log".into(), json!(log_tail));
+                    }
+                    if let Some(err_msg) = proc.error.as_deref().filter(|s| !s.is_empty()) {
+                        let base = obj
+                            .get("detail")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let updated_detail = if base.is_empty() {
+                            err_msg.to_string()
+                        } else if !base.contains(err_msg) {
+                            format!("{base} — {err_msg}")
+                        } else {
+                            base
+                        };
+                        obj.insert("detail".into(), json!(updated_detail));
+                    }
+                    dirty = true;
+                }
+                None => {
+                    // Process runner resets after panel restart triggered by install.sh update
+                    obj.insert("status".into(), json!("success"));
+                    obj.insert("toVersion".into(), json!(current_ver));
+                    if !cur_sha.is_empty() {
+                        obj.insert("newCommit".into(), json!(cur_sha));
+                    }
+                    dirty = true;
+                }
+            }
+        }
+    }
+
+    if dirty {
+        save_updater_history(&ctx.db, &history).await;
+    }
+
+    Ok(history)
+}
+
+fn format_uptime(secs: u64) -> String {
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    let mins = (secs % 3_600) / 60;
+    if days > 0 {
+        format!("{days}d {hours}h {mins}m")
+    } else if hours > 0 {
+        format!("{hours}h {mins}m")
+    } else {
+        format!("{mins}m")
+    }
 }
 
 pub async fn get_version(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("updater", "read")?;
     let branch = run_safe_command("git", &["-C", REPO_DIR, "rev-parse", "--abbrev-ref", "HEAD"], 3000).await;
     let commit = run_safe_command("git", &["-C", REPO_DIR, "rev-parse", "--short", "HEAD"], 3000).await;
+    let last_updated = run_safe_command("git", &["-C", REPO_DIR, "log", "-1", "--format=%cI"], 3000).await;
     Ok(ok(
         json!({
             "current": env!("CARGO_PKG_VERSION"),
             "panelVersion": env!("CARGO_PKG_VERSION"),
             "branch": if branch.ok { branch.stdout.trim() } else { "main" },
             "commit": if commit.ok { commit.stdout.trim() } else { "" },
+            "lastUpdated": if last_updated.ok && !last_updated.stdout.trim().is_empty() {
+                Value::String(last_updated.stdout.trim().to_string())
+            } else {
+                Value::Null
+            },
+            "channel": "stable",
             "engine": "rust-axum",
         }),
         "Version retrieved",
@@ -127,6 +359,7 @@ pub async fn check_updates(
             },
             "hasUpdate": commits_behind > 0,
             "commitsBehind": commits_behind,
+            "behindCount": commits_behind,
             "panelVersion": env!("CARGO_PKG_VERSION"),
             "engine": "rust-axum",
         }),
@@ -147,6 +380,9 @@ pub async fn get_status(
 
     if let Some((Some(job_id),)) = row {
         if let Some(proc) = ctx.processes.get(&job_id) {
+            if proc.status != "running" {
+                let _ = reconcile_updater_history(&ctx).await;
+            }
             let log_text: String = proc
                 .logs
                 .iter()
@@ -166,6 +402,7 @@ pub async fn get_status(
         }
     }
 
+    let _ = reconcile_updater_history(&ctx).await;
     Ok(ok(
         json!({ "id": null, "status": "idle", "running": false, "log": "" }),
         "Updater idle",
@@ -191,6 +428,21 @@ pub async fn run_update(
         .filter(|b| !b.is_empty() && b.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '/' | '.')))
         .unwrap_or("main")
         .to_string();
+    let channel = body
+        .channel
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .unwrap_or("stable")
+        .to_string();
+    let method = body
+        .method
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .unwrap_or("git")
+        .to_string();
+    let prev_sha = current_git_short_sha().await;
 
     let ssh_export = detect_git_ssh_command()
         .await
@@ -225,7 +477,20 @@ pub async fn run_update(
     .execute(&ctx.db)
     .await;
 
-    append_updater_history(&ctx.db, "update", "started", &format!("Branch: {branch}")).await;
+    record_updater_history(
+        &ctx.db,
+        HistoryEntryInput {
+            action: "update",
+            status: "started",
+            detail: &format!("Branch: {branch} ({channel})"),
+            branch: Some(&branch),
+            channel: Some(&channel),
+            method: Some(&method),
+            previous_commit: Some(&prev_sha),
+            job_id: Some(&process_id),
+        },
+    )
+    .await;
 
     Ok(ok(
         json!({ "jobId": process_id, "processId": process_id }),
@@ -297,17 +562,49 @@ pub async fn get_health(
         .await
         .is_ok();
     let svc = run_safe_command("systemctl", &["is-active", "panelku-rust"], 3000).await;
+    let restart_out = run_safe_command(
+        "systemctl",
+        &["show", "panelku-rust", "--property=ActiveEnterTimestamp", "--value"],
+        3000,
+    )
+    .await;
     let mut cargo = run_safe_command("cargo", &["--version"], 3000).await;
     if !cargo.ok {
         cargo = run_safe_command("/root/.cargo/bin/cargo", &["--version"], 3000).await;
     }
+    let svc_ok = svc.ok && svc.stdout.trim() == "active";
+    let overall = if db_ok && svc_ok {
+        "healthy"
+    } else if db_ok {
+        "degraded"
+    } else {
+        "unhealthy"
+    };
+    let uptime = tokio::fs::read_to_string("/proc/uptime")
+        .await
+        .ok()
+        .and_then(|s| s.split_whitespace().next().and_then(|n| n.parse::<f64>().ok()))
+        .map(|s| format_uptime(s as u64));
+    let last_restart = if restart_out.ok && !restart_out.stdout.trim().is_empty() {
+        Some(restart_out.stdout.trim().to_string())
+    } else {
+        None
+    };
     let checks = vec![
         json!({ "name": "SQLite Database", "status": if db_ok { "ok" } else { "error" }, "detail": if db_ok { "Connected" } else { "Error" } }),
-        json!({ "name": "Systemd Service", "status": if svc.ok && svc.stdout.trim() == "active" { "ok" } else { "warn" }, "detail": svc.stdout.trim() }),
+        json!({ "name": "Systemd Service", "status": if svc_ok { "ok" } else { "warn" }, "detail": svc.stdout.trim() }),
         json!({ "name": "Rust Toolchain", "status": if cargo.ok { "ok" } else { "warn" }, "detail": cargo.stdout.trim() }),
     ];
     Ok(ok(
-        json!({ "healthy": db_ok, "checks": checks }),
+        json!({
+            "healthy": db_ok,
+            "overall": overall,
+            "checks": checks,
+            "results": checks,
+            "timestamp": chrono::Utc::now().to_rfc3339(),
+            "uptime": uptime,
+            "lastRestart": last_restart,
+        }),
         "Health check completed",
     ))
 }
@@ -325,14 +622,7 @@ pub async fn get_history(
     State(ctx): State<SecurityCtx>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("updater", "read")?;
-    let row: Option<(Option<String>,)> =
-        sqlx::query_as("SELECT value FROM settings WHERE key = 'updater_history'")
-            .fetch_optional(&ctx.db)
-            .await?;
-    let history: Value = row
-        .and_then(|(v,)| v)
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| json!([]));
+    let history = reconcile_updater_history(&ctx).await?;
     Ok(ok(history, "Update history retrieved"))
 }
 
@@ -363,7 +653,13 @@ pub async fn list_backups(user: AuthUser) -> Result<impl IntoResponse, AppError>
                         .and_then(|d| chrono::DateTime::<chrono::Utc>::from_timestamp(d.as_secs() as i64, 0))
                         .map(|dt| dt.to_rfc3339())
                         .unwrap_or_default();
-                    backups.push(json!({ "name": name, "size": meta.len(), "created": created }));
+                    backups.push(json!({
+                        "name": name,
+                        "size": meta.len(),
+                        "created": created,
+                        "createdAt": created,
+                        "type": "backup",
+                    }));
                 }
             }
         }
@@ -398,6 +694,7 @@ pub async fn create_backup(
 
 #[derive(Deserialize)]
 pub struct RollbackBody {
+    #[serde(alias = "restoreBackup")]
     pub backup: Option<String>,
     pub commit: Option<String>,
 }

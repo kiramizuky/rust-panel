@@ -7,6 +7,7 @@ pub mod gateway;
 pub mod hardening;
 pub mod hijack;
 pub mod interop;
+pub mod kev;
 pub mod middleware;
 pub mod ransomware;
 pub mod router;

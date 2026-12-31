@@ -158,6 +158,7 @@ fn enrich_finding(mut f: Value) -> Value {
         let cur_cat = obj.get("category").and_then(|v| v.as_str()).unwrap_or("");
         let mapped_cat = match cur_cat {
             "" => category,
+            "kev" => "kev",
             "web" => "websites",
             "ssh" | "kernel" | "packages" => "os",
             "network" | "security" => "cis",
@@ -448,6 +449,22 @@ pub async fn run_scan(
         }));
     }
 
+    // 11. CISA KEV & Live Future-CVE Correlation (OSV.dev + Distro Advisories + Custom 0-Days)
+    if scan_type.is_empty() || scan_type == "full" || scan_type == "all" || scan_type == "kev" {
+        let kev_findings = crate::kev::scan_host_kev_findings(&ctx.db, &ctx.storage_dir).await;
+        let mut cve_penalty: i64 = 0;
+        for kf in kev_findings {
+            let is_kev = kf["is_kev"].as_bool().unwrap_or(false);
+            let pen = if is_kev { 25 } else { 10 };
+            if cve_penalty < 50 {
+                let applied = pen.min(50 - cve_penalty);
+                score -= applied;
+                cve_penalty += applied;
+            }
+            findings.push(kf);
+        }
+    }
+
     let mut findings: Vec<Value> = findings.into_iter().map(enrich_finding).collect();
     if !scan_type.is_empty() && scan_type != "full" && scan_type != "all" {
         findings.retain(|f| f["category"].as_str().unwrap_or("") == scan_type);
@@ -456,6 +473,7 @@ pub async fn run_scan(
     let summary = json!({
         "scanType": scan_type,
         "totalFindings": findings.len(),
+        "critical": findings.iter().filter(|f| f["severity"] == "critical").count(),
         "high": findings.iter().filter(|f| f["severity"] == "high").count(),
         "medium": findings.iter().filter(|f| f["severity"] == "medium").count(),
         "low": findings.iter().filter(|f| f["severity"] == "low").count(),

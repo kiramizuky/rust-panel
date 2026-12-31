@@ -86,6 +86,7 @@
           <li><a class="dropdown-item" href="#" id="actScanPlugins"><i class="bi bi-puzzle-fill text-danger me-2"></i>Scan Plugins &amp; Security Tools</a></li>
           <li><a class="dropdown-item" href="#" id="actScanCis"><i class="bi bi-shield-check text-primary me-2"></i>Scan CIS Benchmark</a></li>
           <li><a class="dropdown-item" href="#" id="actScanContainers"><i class="bi bi-box-seam text-info me-2"></i>Scan Containers &amp; Images</a></li>
+          <li><a class="dropdown-item" href="#" id="actScanKev"><i class="bi bi-fire text-danger me-2"></i>Scan CISA KEV &amp; Live CVEs</a></li>
         </ul>
       </div>
 
@@ -205,6 +206,7 @@
         <button class="vuln-tab" data-cat="plugins"><i class="bi bi-puzzle me-1"></i>Plugins &amp; Tools</button>
         <button class="vuln-tab" data-cat="cis"><i class="bi bi-shield-check me-1"></i>CIS Compliance</button>
         <button class="vuln-tab" data-cat="containers"><i class="bi bi-box-seam me-1"></i>Containers</button>
+        <button class="vuln-tab" data-cat="kev"><i class="bi bi-fire text-danger me-1"></i>CISA KEV &amp; Live CVE</button>
       </div>
 
       <!-- Right controls: Status filter & Search -->
@@ -321,6 +323,157 @@
           </button>
         </div>
       </div>
+    </div>
+  </div>
+</div>
+
+<div class="lp-glass-card mt-4 p-4" id="kevIntelCard" style="background:var(--pk-surface-1);border:1px solid var(--pk-border);">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3">
+    <div>
+      <h5 class="m-0 fw-bold" style="font-size:15px;color:var(--text-primary);"><i class="bi bi-fire text-danger me-2"></i>CISA KEV &amp; Future CVE Threat Intelligence</h5>
+      <div style="font-size:12px;color:var(--text-muted);">Bundled offline catalog + live CISA auto-sync + real-time OSV.dev correlation + 1-click Edge WAF virtual patching</div>
+    </div>
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="VulnerabilitiesPage.syncKevFeed">
+        <i class="bi bi-cloud-download me-1"></i>Sync Live CISA Feed
+      </button>
+      <button type="button" class="btn-lp btn-lp-secondary btn-lp-sm" data-lp-click="VulnerabilitiesPage.runLiveCveScan">
+        <i class="bi bi-radar me-1"></i>Live Host CVE Check
+      </button>
+      <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" data-lp-click="VulnerabilitiesPage.openCustomCveModal">
+        <i class="bi bi-plus-circle me-1"></i>+ Add Custom / 0-Day CVE
+      </button>
+    </div>
+  </div>
+
+  <!-- KEV Summary Chips -->
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-2">
+      <div class="p-2 rounded text-center" style="background:var(--pk-surface-2);border:1px solid var(--pk-border);">
+        <div class="text-muted" style="font-size:10px;text-transform:uppercase;">Catalog Version</div>
+        <div class="fw-bold font-mono" id="kevCatalogVer" style="font-size:13px;color:var(--text-primary);">--</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="p-2 rounded text-center" style="background:var(--pk-surface-2);border:1px solid var(--pk-border);">
+        <div class="text-muted" style="font-size:10px;text-transform:uppercase;">Total KEVs</div>
+        <div class="fw-bold font-mono" id="kevTotalCount" style="font-size:13px;color:var(--text-primary);">--</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="p-2 rounded text-center" style="background:var(--pk-surface-2);border:1px solid var(--pk-border);">
+        <div class="text-muted" style="font-size:10px;text-transform:uppercase;">Server / Linux Relevant</div>
+        <div class="fw-bold font-mono text-danger" id="kevServerCount" style="font-size:13px;">--</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="p-2 rounded text-center" style="background:var(--pk-surface-2);border:1px solid var(--pk-border);">
+        <div class="text-muted" style="font-size:10px;text-transform:uppercase;">WAF Virtual Patches</div>
+        <div class="fw-bold font-mono text-success" id="kevVpatchCount" style="font-size:13px;">--</div>
+      </div>
+    </div>
+    <div class="col-12 col-md-3">
+      <div class="p-2 rounded text-center" style="background:var(--pk-surface-2);border:1px solid var(--pk-border);">
+        <div class="text-muted" style="font-size:10px;text-transform:uppercase;">Last Feed Sync</div>
+        <div class="fw-bold font-mono" id="kevLastSync" style="font-size:12px;color:var(--text-secondary);">Bundled Seed</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Search & Filters -->
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <div class="d-flex align-items-center gap-3 flex-wrap">
+      <input type="text" id="kevSearchInput" class="lp-input" placeholder="Search CVE, vendor, product..." style="width:260px;font-size:12.5px;padding:6px 12px;" data-lp-input="VulnerabilitiesPage.onKevSearch" data-lp-pass-value>
+      <div class="form-check form-switch m-0">
+        <input class="form-check-input" type="checkbox" id="kevServerOnlySwitch" checked data-lp-change="VulnerabilitiesPage.loadKevCatalog">
+        <label class="form-check-label small" for="kevServerOnlySwitch" style="color:var(--text-secondary);">Linux/Server Only</label>
+      </div>
+      <div class="form-check form-switch m-0">
+        <input class="form-check-input" type="checkbox" id="kevRansomwareSwitch" data-lp-change="VulnerabilitiesPage.loadKevCatalog">
+        <label class="form-check-label small" for="kevRansomwareSwitch" style="color:var(--text-secondary);">Ransomware Only</label>
+      </div>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      <span id="kevPageInfo" class="text-muted font-mono" style="font-size:11px;">Page 1</span>
+      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="VulnerabilitiesPage.prevKevPage"><i class="bi bi-chevron-left"></i></button>
+      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" data-lp-click="VulnerabilitiesPage.nextKevPage"><i class="bi bi-chevron-right"></i></button>
+    </div>
+  </div>
+
+  <!-- KEV Table -->
+  <div class="table-responsive">
+    <table class="lp-table" style="font-size:12px;">
+      <thead>
+        <tr>
+          <th>CVE ID</th>
+          <th>Vendor / Product</th>
+          <th>Vulnerability</th>
+          <th>Added / Due</th>
+          <th>Risk Flags</th>
+          <th style="text-align:right;">Action</th>
+        </tr>
+      </thead>
+      <tbody id="kevTableBody">
+        <tr><td colspan="6" class="text-center text-muted py-3">Loading CISA KEV catalog...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- ================= MODAL: ADD CUSTOM / 0-DAY CVE ================= -->
+<div class="modal fade" id="modalCustomCve" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form id="customCveForm" data-lp-submit="VulnerabilitiesPage.submitCustomCve">
+        <div class="modal-header">
+          <h5 class="modal-title d-flex align-items-center gap-2">
+            <i class="bi bi-shield-plus text-danger"></i> Add Custom / 0-Day CVE Advisory
+          </h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div class="row g-2 mb-2">
+            <div class="col-6">
+              <label class="lp-label">CVE ID</label>
+              <input type="text" id="custCveId" class="lp-input font-mono" placeholder="CVE-2026-99999" required>
+            </div>
+            <div class="col-6">
+              <label class="lp-label">Vendor</label>
+              <input type="text" id="custCveVendor" class="lp-input" placeholder="e.g. Apache">
+            </div>
+          </div>
+          <div class="mb-2">
+            <label class="lp-label">Affected Product</label>
+            <input type="text" id="custCveProduct" class="lp-input" placeholder="e.g. HTTP Server / OpenSSH" required>
+          </div>
+          <div class="mb-2">
+            <label class="lp-label">Advisory Title</label>
+            <input type="text" id="custCveTitle" class="lp-input" placeholder="Remote Code Execution in..." required>
+          </div>
+          <div class="mb-2">
+            <label class="lp-label">Description (Optional)</label>
+            <textarea id="custCveDesc" class="lp-input" rows="2" placeholder="Impact and affected versions..."></textarea>
+          </div>
+          <div class="mb-2">
+            <label class="lp-label">Edge WAF Virtual Patch Path / Pattern (Optional)</label>
+            <input type="text" id="custCvePattern" class="lp-input font-mono" placeholder="e.g. /vulnerable-endpoint">
+          </div>
+          <div class="d-flex gap-4 mt-2">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="custCveRansomware">
+              <label class="form-check-label small" for="custCveRansomware">Known Ransomware</label>
+            </div>
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="custCveApplyPatch" checked>
+              <label class="form-check-label small" for="custCveApplyPatch">Apply Edge WAF Virtual Patch</label>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn-lp btn-lp-primary"><i class="bi bi-save me-1"></i>Save Advisory</button>
+        </div>
+      </form>
     </div>
   </div>
 </div>

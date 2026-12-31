@@ -154,6 +154,13 @@ fn detect_l7_self_attack(path: &str, query: &str, ua: &str) -> Option<&'static s
             "/etc/shadow",
             "..%2f..%2f..%2f",
             "../../../",
+            "/..;/",
+            "%ad",
+            "%{(#",
+            "%25%7b(%23",
+            "php://input",
+            "php://filter",
+            "/cgi-bin/.",
         ];
         if EXPLOIT_PATTERNS.iter().any(|p| combined.contains(p)) {
             return Some("l7_exploit_probe");

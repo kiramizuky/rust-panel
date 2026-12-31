@@ -21,6 +21,201 @@ const VulnerabilitiesPage = {
     this.bindEvents();
     await this.loadSummary();
     await this.loadFindings();
+    this.loadKevStatus();
+    this.loadKevCatalog();
+  },
+
+  _kevPage: 0,
+  _kevLimit: 15,
+  _kevTotal: 0,
+  _kevQuery: '',
+  _kevSearchTimer: null,
+  _customCveModal: null,
+
+  async loadKevStatus() {
+    try {
+      const res = await LP.get('/vulnerabilities/kev/status');
+      if (!res?.success || !res.data) return;
+      const d = res.data;
+      const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      set('kevCatalogVer', d.catalogVersion || '--');
+      set('kevTotalCount', d.totalCount ?? 0);
+      set('kevServerCount', d.serverRelevantCount ?? 0);
+      set('kevVpatchCount', d.virtualPatchesCount ?? 0);
+      set('kevLastSync', d.lastSyncedAt ? new Date(d.lastSyncedAt).toLocaleString() : 'Bundled Seed');
+    } catch (_) {}
+  },
+
+  onKevSearch(val) {
+    this._kevQuery = String(val || '').trim();
+    this._kevPage = 0;
+    if (this._kevSearchTimer) clearTimeout(this._kevSearchTimer);
+    this._kevSearchTimer = setTimeout(() => this.loadKevCatalog(), 220);
+  },
+
+  prevKevPage() {
+    if (this._kevPage <= 0) return;
+    this._kevPage--;
+    this.loadKevCatalog();
+  },
+
+  nextKevPage() {
+    if ((this._kevPage + 1) * this._kevLimit >= this._kevTotal) return;
+    this._kevPage++;
+    this.loadKevCatalog();
+  },
+
+  async loadKevCatalog() {
+    const tbody = document.getElementById('kevTableBody');
+    const info = document.getElementById('kevPageInfo');
+    if (!tbody) return;
+    const serverOnly = document.getElementById('kevServerOnlySwitch')?.checked !== false;
+    const ransomware = document.getElementById('kevRansomwareSwitch')?.checked === true;
+    const params = new URLSearchParams({
+      serverOnly: String(serverOnly),
+      ransomware: String(ransomware),
+      limit: String(this._kevLimit),
+      offset: String(this._kevPage * this._kevLimit),
+    });
+    if (this._kevQuery) params.set('q', this._kevQuery);
+    try {
+      const res = await LP.get(`/vulnerabilities/kev/catalog?${params.toString()}`);
+      if (!res?.success || !res.data) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-danger py-3">Failed loading KEV catalog.</td></tr>';
+        return;
+      }
+      const items = LP.asArray(res.data, 'items');
+      this._kevTotal = res.data.total || 0;
+      const totalPages = Math.max(1, Math.ceil(this._kevTotal / this._kevLimit));
+      if (info) info.textContent = `Page ${this._kevPage + 1} / ${totalPages} (${this._kevTotal})`;
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">No matching KEV entries.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map(e => {
+        const cve = String(e.cveID || '');
+        const isRw = String(e.knownRansomwareCampaignUse || '').toLowerCase() === 'known';
+        const hPatch = LP.registerInlineHandler('click', () => VulnerabilitiesPage.virtualPatchCve(cve));
+        const hDel = LP.registerInlineHandler('click', () => VulnerabilitiesPage.deleteCustomCve(cve));
+        return `<tr>
+          <td class="font-mono fw-semibold" style="white-space:nowrap;">${LP.escHtml(cve)}</td>
+          <td><div style="font-weight:600;color:var(--text-primary);">${LP.escHtml(e.vendorProject || '-')}</div><div class="text-muted" style="font-size:11px;">${LP.escHtml(e.product || '-')}</div></td>
+          <td><div style="color:var(--text-primary);max-width:340px;">${LP.escHtml(e.vulnerabilityName || '')}</div></td>
+          <td class="font-mono" style="font-size:11px;white-space:nowrap;"><div>${LP.escHtml(e.dateAdded || '-')}</div><div class="text-muted">Due: ${LP.escHtml(e.dueDate || '-')}</div></td>
+          <td>
+            <div class="d-flex gap-1 flex-wrap">
+              ${e.isCustom ? '<span class="lp-badge lp-badge-info" style="font-size:9.5px;">CUSTOM 0-DAY</span>' : '<span class="lp-badge lp-badge-danger" style="font-size:9.5px;">CISA KEV</span>'}
+              ${isRw ? '<span class="lp-badge lp-badge-warning" style="font-size:9.5px;">RANSOMWARE</span>' : ''}
+            </div>
+          </td>
+          <td style="text-align:right;white-space:nowrap;">
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-info" data-lp-on-click="${hPatch}" title="Apply Edge WAF Virtual Patch"><i class="bi bi-shield-lock me-1"></i>Patch</button>
+            ${e.isCustom ? `<button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-danger" data-lp-on-click="${hDel}" title="Delete Custom CVE"><i class="bi bi-trash"></i></button>` : ''}
+          </td>
+        </tr>`;
+      }).join('');
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="6" class="text-center text-danger py-3">${LP.escHtml(err.message)}</td></tr>`;
+    }
+  },
+
+  async syncKevFeed() {
+    LP.loading(true, 'Syncing live CISA KEV catalog...');
+    try {
+      const res = await LP.post('/vulnerabilities/kev/sync', {});
+      if (res?.success) {
+        const added = res.data?.newCvesCount || 0;
+        LP.toast(`CISA KEV synced (v${res.data?.catalogVersion || ''}, +${added} new CVEs)`, 'success');
+        await Promise.all([this.loadKevStatus(), this.loadKevCatalog()]);
+      } else {
+        LP.toast(res?.message || 'Failed syncing KEV feed', 'error');
+      }
+    } finally {
+      LP.loading(false);
+    }
+  },
+
+  async runLiveCveScan() {
+    LP.loading(true, 'Checking installed packages against OSV.dev & CISA KEV...');
+    try {
+      const res = await LP.post('/vulnerabilities/kev/live-scan', {});
+      if (res?.success && res.data) {
+        const total = res.data.total || 0;
+        const kev = res.data.kevMatches || 0;
+        LP.toast(`Live CVE check complete: ${total} CVEs (${kev} CISA KEV matches)`, kev > 0 ? 'warning' : 'success');
+        await this.loadSummary();
+        await this.loadFindings();
+      } else {
+        LP.toast(res?.message || 'Live CVE scan failed', 'error');
+      }
+    } finally {
+      LP.loading(false);
+    }
+  },
+
+  async virtualPatchCve(cveId) {
+    if (!cveId) return;
+    try {
+      let res = await LP.post('/vulnerabilities/kev/virtual-patch', { cveId });
+      if (!res?.success) {
+        const pat = await LP.prompt(
+          `No default HTTP signature found for ${cveId}. Enter a URL path or pattern to block in Edge WAF (e.g. /admin-api/exploit):`,
+          '',
+          `Virtual Patch ${cveId}`
+        );
+        if (!pat) return;
+        res = await LP.post('/vulnerabilities/kev/virtual-patch', { cveId, ruleType: 'path', pattern: pat.trim() });
+      }
+      if (res?.success) {
+        LP.toast(res.message || `Virtual patch enabled for ${cveId}`, 'success');
+        this.loadKevStatus();
+      } else {
+        LP.toast(res?.message || 'Virtual patch failed', 'error');
+      }
+    } catch (err) {
+      LP.toast(err.message || 'Virtual patch error', 'error');
+    }
+  },
+
+  openCustomCveModal() {
+    const el = document.getElementById('modalCustomCve');
+    if (!el || typeof bootstrap === 'undefined') return;
+    if (!this._customCveModal) this._customCveModal = new bootstrap.Modal(el);
+    this._customCveModal.show();
+  },
+
+  async submitCustomCve(ev) {
+    if (ev && ev.preventDefault) ev.preventDefault();
+    const payload = {
+      cveId: (document.getElementById('custCveId')?.value || '').trim().toUpperCase(),
+      vendor: (document.getElementById('custCveVendor')?.value || '').trim(),
+      product: (document.getElementById('custCveProduct')?.value || '').trim(),
+      title: (document.getElementById('custCveTitle')?.value || '').trim(),
+      description: (document.getElementById('custCveDesc')?.value || '').trim(),
+      wafPattern: (document.getElementById('custCvePattern')?.value || '').trim(),
+      ransomware: Boolean(document.getElementById('custCveRansomware')?.checked),
+      applyVirtualPatch: Boolean(document.getElementById('custCveApplyPatch')?.checked),
+    };
+    const res = await LP.post('/vulnerabilities/kev/custom', payload);
+    if (res?.success) {
+      LP.toast(res.message || 'Custom / 0-Day CVE saved', 'success');
+      if (this._customCveModal) this._customCveModal.hide();
+      document.getElementById('customCveForm')?.reset();
+      await Promise.all([this.loadKevStatus(), this.loadKevCatalog()]);
+    } else {
+      LP.toast(res?.message || 'Failed saving custom CVE', 'error');
+    }
+  },
+
+  async deleteCustomCve(cveId) {
+    if (!(await LP.confirm(`Delete custom advisory ${cveId}?`, 'Delete Custom CVE'))) return;
+    const res = await LP.del(`/vulnerabilities/kev/custom/${encodeURIComponent(cveId)}`);
+    if (res?.success) {
+      LP.toast(`Deleted ${cveId}`, 'success');
+      await Promise.all([this.loadKevStatus(), this.loadKevCatalog()]);
+    } else {
+      LP.toast(res?.message || 'Delete failed', 'error');
+    }
   },
 
   async loadCisBenchmark() {
@@ -125,6 +320,7 @@ const VulnerabilitiesPage = {
       { id: 'actScanPlugins', type: 'plugins' },
       { id: 'actScanCis', type: 'cis' },
       { id: 'actScanContainers', type: 'containers' },
+      { id: 'actScanKev', type: 'kev' },
     ];
     scanTypes.forEach(({ id, type }) => {
       const el = document.getElementById(id);
@@ -452,6 +648,9 @@ const VulnerabilitiesPage = {
             <span class="lp-badge" style="background: ${c.bg}; color: ${c.text}; border: 1px solid ${c.border}55; font-weight: 700;">
               ${f.severity.toUpperCase()}
             </span>
+            ${f.is_kev ? `<span class="lp-badge lp-badge-danger" style="font-size:10px;font-weight:700;"><i class="bi bi-fire me-1"></i>CISA KEV</span>` : ''}
+            ${f.ransomware_use === 'Known' ? `<span class="lp-badge lp-badge-warning" style="font-size:10px;font-weight:700;">RANSOMWARE</span>` : ''}
+            ${f.due_date ? `<span class="lp-badge lp-badge-ghost font-mono" style="font-size:10px;">Due: ${this.escapeHtml(f.due_date)}</span>` : ''}
             ${f.cve_id ? `
               <span class="lp-badge lp-badge-ghost" style="font-family: monospace; font-size: 11px;">
                 <i class="bi bi-tag-fill me-1"></i>${this.escapeHtml(f.cve_id)}
@@ -515,7 +714,12 @@ const VulnerabilitiesPage = {
 
         <!-- Action Bar -->
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 pt-2" style="border-top: 1px solid rgba(255, 255, 255, 0.06);">
-          <div class="d-flex align-items-center gap-2">
+          <div class="d-flex align-items-center gap-2 flex-wrap">
+            ${!isFixed && f.cve_id ? `
+              <button type="button" class="btn-lp btn-lp-sm btn-lp-ghost text-info d-flex align-items-center gap-1" data-lp-on-click="${LP.registerInlineHandler('click', () => VulnerabilitiesPage.virtualPatchCve(f.cve_id))}">
+                <i class="bi bi-shield-lock"></i> Virtual Patch
+              </button>
+            ` : ''}
             ${!isFixed && f.auto_fix_command ? `
               <button class="btn-lp btn-lp-sm btn-lp-primary btn-auto-remediate d-flex align-items-center gap-1" data-id="${f.id}">
                 <i class="bi bi-magic"></i> Auto-Fix

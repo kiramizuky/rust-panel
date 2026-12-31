@@ -427,10 +427,10 @@ Ready. Configure options above and click "Update Panel".
 <!-- Diff Preview Modal -->
 <div class="modal fade" id="diffModal" tabindex="-1">
   <div class="modal-dialog modal-lg modal-dialog-scrollable">
-    <div class="modal-content" style="background:rgba(15,20,30,0.95);border:1px solid var(--glass-border);">
-      <div class="modal-header" style="border-bottom:1px solid var(--glass-border);">
+    <div class="modal-content" style="background:var(--pk-surface-1);color:var(--text-primary);border:1px solid var(--pk-border);">
+      <div class="modal-header" style="border-bottom:1px solid var(--pk-border);">
         <h5 class="modal-title" style="font-size:15px;"><i class="bi bi-file-diff text-warning me-1"></i> Diff Preview</h5>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
       </div>
       <div class="modal-body" style="padding:0;">
         <pre id="diffPreviewContent" style="margin:0;padding:15px;font-family:monospace;font-size:11px;line-height:1.5;color:var(--text-secondary);overflow-x:auto;white-space:pre-wrap;max-height:60vh;">Loading diff...</pre>
@@ -442,19 +442,19 @@ Ready. Configure options above and click "Update Panel".
 <!-- Rollback Confirm Modal -->
 <div class="modal fade" id="rollbackConfirmModal" tabindex="-1">
   <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content" style="background:rgba(15,20,30,0.95);border:1px solid var(--glass-border);">
-      <div class="modal-header" style="border-bottom:1px solid var(--glass-border);">
+    <div class="modal-content" style="background:var(--pk-surface-1);color:var(--text-primary);border:1px solid var(--pk-border);">
+      <div class="modal-header" style="border-bottom:1px solid var(--pk-border);">
         <h5 class="modal-title" style="font-size:15px;color:var(--accent-warning);">
           <i class="bi bi-exclamation-triangle me-1"></i> Confirm Rollback
         </h5>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
       </div>
       <div class="modal-body" style="font-size:13px;color:var(--text-secondary);">
         <p>Are you sure you want to perform a rollback?</p>
         <ul id="rbConfirmDetails" style="font-size:12px;"></ul>
         <p class="text-warning" style="font-size:12px;"><i class="bi bi-exclamation-circle me-1"></i> The panel will restart after rollback.</p>
       </div>
-      <div class="modal-footer" style="border-top:1px solid var(--glass-border);">
+      <div class="modal-footer" style="border-top:1px solid var(--pk-border);">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
         <button type="button" class="btn-lp btn-lp-warning" id="btnConfirmRollback" data-lp-click="UpdaterPage.confirmRollback">
           <i class="bi bi-arrow-counterclockwise me-1"></i> Execute Rollback
@@ -467,10 +467,10 @@ Ready. Configure options above and click "Update Panel".
 <!-- Update Confirmation Modal -->
 <div class="modal fade" id="updateConfirmModal" tabindex="-1">
   <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content" style="background:rgba(15,20,30,0.95);border:1px solid var(--glass-border);">
-      <div class="modal-header" style="border-bottom:1px solid var(--glass-border);">
+    <div class="modal-content" style="background:var(--pk-surface-1);color:var(--text-primary);border:1px solid var(--pk-border);">
+      <div class="modal-header" style="border-bottom:1px solid var(--pk-border);">
         <h5 class="modal-title" style="font-size:15px;"><i class="bi bi-cloud-download text-primary me-1"></i> Confirm Update</h5>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
       </div>
       <div class="modal-body" style="font-size:13px;color:var(--text-secondary);">
         <div id="upConfirmDetails"></div>
@@ -479,7 +479,7 @@ Ready. Configure options above and click "Update Panel".
           The panel will restart after the update.
         </p>
       </div>
-      <div class="modal-footer" style="border-top:1px solid var(--glass-border);">
+      <div class="modal-footer" style="border-top:1px solid var(--pk-border);">
         <button type="button" class="btn-lp btn-lp-ghost" data-bs-dismiss="modal">Cancel</button>
         <button type="button" class="btn-lp btn-lp-primary" id="btnConfirmUpdate" data-lp-click="UpdaterPage.confirmUpdate">
           <i class="bi bi-cloud-download me-1"></i> Start Update

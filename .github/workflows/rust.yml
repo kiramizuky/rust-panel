@@ -74,6 +74,9 @@ jobs:
           done
           echo "Verified JS syntax across public/js/*.js."
 
+      - name: Run Frontend-Backend Contract & Handler Audit
+        run: node scripts/audit-contracts.js
+
       - name: Scan for leaked secrets & sensitive files
         run: |
           LEAKED_FILES="$(find . -path './.git' -prune -o -path './target' -prune -o -type f \( -name '.env' -o -name '*.db' -o -name '*.sqlite' -o -name '*.key' -o -name '*.pem' -o -name '*.p12' -o -name '*.pfx' \) -print)"

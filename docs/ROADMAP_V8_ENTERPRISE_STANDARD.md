@@ -29,7 +29,7 @@ Dokumen ini menetapkan rencana pengembangan berstandar tinggi (*enterprise-grade
 
 ---
 
-## 3. Enam Pilar Arsitektur Standar Enterprise
+## 3. Tujuh Pilar Arsitektur Standar Enterprise
 
 ### Pilar 1 — Privilege Separation Daemon (`panelku-server` Non-Root + `panelku-privd`)
 - **Masalah saat ini:** proses web/API berjalan dalam konteks hak istimewa penuh (`root`) agar dapat mengelola `systemctl`, `nftables`, `nginx`, `certbot`, dan `sysctl`.
@@ -76,18 +76,27 @@ Dokumen ini menetapkan rencana pengembangan berstandar tinggi (*enterprise-grade
   - Tambahkan panel **SLO Burn-Rate & Alert Routing Rules** (escalating policy: Telegram → WhatsApp → Webhook/Email).
   - **Acceptance Criteria:** kehilangan disk total dapat dipulihkan ke node baru dalam `< 5 menit` dengan kehilangan data `< 60 detik`.
 
+### Pilar 7 — Continuous CISA KEV, Live Future-CVE Intelligence (OSV.dev + Distro Advisories) & Edge Virtual Patching
+- **Sumber Awal:** katalog resmi `docs/known_exploited_vulnerabilities.json` (1.882 CVE aktif dieksploitasi, 519 relevan dengan stack Linux/Server/Web/DB/Container).
+- **4 Lapis Pertahanan CVE Saat Ini & Masa Depan:**
+  1. **Bundled + Live-Synced CISA KEV Catalog**: seed offline dari `docs/known_exploited_vulnerabilities.json` + pembaruan atomik ke `storage/threat_intel/kev_live.json` melalui sinkronisasi terjadwal tiap 12 jam dari feed resmi CISA atau *custom mirror* (SSRF-validated).
+  2. **Real-Time Future CVE Discovery (`OSV.dev` Batch API + Distro Security Advisories)**: pemindaian versi paket server kritis terinstal (`dpkg-query` / `rpm`) terhadap `https://api.osv.dev/v1/querybatch` dan metadata keamanan distro (`dnf updateinfo list cves`) untuk mendeteksi CVE baru pada hari publikasinya bahkan sebelum masuk katalog KEV, lalu dikorelasikan silang dengan KEV untuk eskalasi `CRITICAL` + penanda `RANSOMWARE`.
+  3. **Custom / Zero-Day Advisory Registry**: API & UI bagi admin/SOC (termasuk server *air-gapped*) untuk mendaftarkan CVE 0-day baru secara manual lengkap dengan opsi auto-virtual-patch.
+  4. **1-Click Edge WAF Virtual Patching & Proactive Alerting**: pembuatan otomatis aturan blokir L7 di `waf_rules` + signature eksploit KEV di `SecurityMiddlewareState` (`/..;/`, `%ad` PHP-CGI, Struts OGNL, `php://input`, `php://filter`, `/cgi-bin/.`) untuk menahan eksploitasi sebelum jadwal patching, disertai alert otomatis via Telegram/WhatsApp/Panel Notification.
+- **Acceptance Criteria:** server mendeteksi baik CVE di katalog KEV maupun CVE baru di masa depan dari OSV.dev, dapat dimitigasi dengan 1-klik Virtual Patch WAF, dan terpantau penuh di `/vulnerabilities`.
+
 ---
 
 ## 4. Tahapan Eksekusi Terukur
 
-| Fase | Fokus Utama | Crate / Area | Prioritas |
-|---|---|---|---|
-| **Fase v8-1** | `scripts/audit-contracts.js` di CI + `utoipa` OpenAPI 3.1 auto-spec + Playwright smoke suite | `panelku-server`, `.github/`, `scripts/` | **P0** |
-| **Fase v8-2** | Full WebAuthn/FIDO2 (`webauthn-rs`) + Ed25519 signed plugins/updates + `cargo-deny` & SBOM | `panelku-auth`, `panelku-security`, `packaging/` | **P0** |
-| **Fase v8-3** | Privilege separation daemon (`panelku-privd`) + systemd non-root sandbox untuk `panelku-server` | `crates/panelku-privd`, `panelku-rust.service`, `install.sh` | **P1** |
-| **Fase v8-4** | Deterministic AI-Ops Playbooks (precheck, dry-run, auto-snapshot, policy engine, 1-click rollback) | `panelku-plugins`, `panelku-security`, `templates/ai-repair/` | **P1** |
-| **Fase v8-5** | Fleet Threat-Intel Gossip Mesh + opsi eBPF/XDP fast drop + adaptive DDoS baseline | `panelku-security`, `panelku-agent` | **P2** |
-| **Fase v8-6** | Litestream continuous SQLite replication, OpenTelemetry tracing, & SLO burn-rate dashboard | `panelku-data`, `panelku-server`, `templates/analytics/` | **P2** |
+| Fase | Fokus Utama | Crate / Area | Prioritas | Status |
+|---|---|---|---|---|
+| **Fase v8-1** | **CISA KEV + Live Future-CVE Engine** (OSV.dev batch, Custom 0-Day Registry, 1-Click WAF Virtual Patch, L7 KEV signatures, 12h scheduled sync & alert) + `scripts/audit-contracts.js` CI gate | `panelku-security`, `panelku-server`, `templates/vulnerabilities/`, `.github/` | **P0** | ✅ Selesai |
+| **Fase v8-2** | `utoipa` OpenAPI 3.1 auto-spec + Playwright E2E smoke suite | `panelku-server`, `scripts/` | **P0** | ⏳ Planned |
+| **Fase v8-3** | Full WebAuthn/FIDO2 (`webauthn-rs`) + Ed25519 signed plugins/updates + `cargo-deny` & SBOM | `panelku-auth`, `panelku-security`, `packaging/` | **P0** | ⏳ Planned |
+| **Fase v8-4** | Privilege separation daemon (`panelku-privd`) + systemd non-root sandbox untuk `panelku-server` | `crates/panelku-privd`, `panelku-rust.service`, `install.sh` | **P1** | ⏳ Planned |
+| **Fase v8-5** | Deterministic AI-Ops Playbooks (precheck, dry-run, auto-snapshot, policy engine, 1-click rollback) | `panelku-plugins`, `panelku-security`, `templates/ai-repair/` | **P1** | ⏳ Planned |
+| **Fase v8-6** | Fleet Threat-Intel Gossip Mesh + opsi eBPF/XDP fast drop + Litestream HA SQLite + OpenTelemetry SLO | `panelku-security`, `panelku-agent`, `panelku-data` | **P2** | ⏳ Planned |
 
 ---
 

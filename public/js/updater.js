@@ -66,7 +66,10 @@ const UpdaterPage = (() => {
         document.getElementById('ovCurrentCommit').textContent = d.commit ? d.commit.substring(0, 12) + '...' : '—';
         document.getElementById('ovLastUpdated').textContent = 'Last update: ' + (d.lastUpdated ? new Date(d.lastUpdated).toLocaleString() : '—');
         document.getElementById('ovChannel').textContent = d.channel || 'stable';
-        document.getElementById('ovNodeVersion').textContent = 'Node: ' + (d.nodeVersion || '—');
+        const runtimeText = d.nodeVersion
+          ? 'Node: ' + d.nodeVersion
+          : (d.engine ? 'Engine: ' + d.engine : '—');
+        document.getElementById('ovNodeVersion').textContent = runtimeText;
         const branchInput = document.getElementById('upBranch');
         if (branchInput && d.branch) {
           branchInput.value = d.branch;
@@ -107,17 +110,18 @@ const UpdaterPage = (() => {
         }
 
         // Diff stats
+        const behind = d.behindCount ?? d.commitsBehind ?? 0;
         const diffCard = document.getElementById('ovDiffStatsCard');
         if (d.diffStats && d.diffStats.files > 0) {
           diffCard.style.display = 'block';
           document.getElementById('ovDiffFiles').textContent = d.diffStats.files + ' files';
           document.getElementById('ovDiffInsertions').textContent = '+' + d.diffStats.insertions;
           document.getElementById('ovDiffDeletions').textContent = '-' + d.diffStats.deletions;
-          document.getElementById('ovBehindCount').textContent = d.behindCount + ' commits behind';
+          document.getElementById('ovBehindCount').textContent = behind + ' commits behind';
         } else {
           diffCard.style.display = d.hasUpdate ? 'block' : 'none';
           if (d.hasUpdate) {
-            document.getElementById('ovBehindCount').textContent = d.behindCount + ' commits behind';
+            document.getElementById('ovBehindCount').textContent = behind + ' commits behind';
           }
         }
       }
@@ -223,7 +227,7 @@ const UpdaterPage = (() => {
 
     content.innerHTML = entries.map(e => {
       const shortHash = e.hash ? e.hash.substring(0, 8) : '????';
-      return `<div style="display:flex;gap:10px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.04);font-size:12px;line-height:1.5;">
+      return `<div style="display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--pk-border);font-size:12px;line-height:1.5;">
         <code style="color:var(--accent-warning);font-family:monospace;white-space:nowrap;min-width:70px;">${shortHash}</code>
         <span style="color:var(--text-secondary);">${LP.escHtml(e.message)}</span>
       </div>`;
@@ -265,7 +269,7 @@ const UpdaterPage = (() => {
     const itemsHtml = data.results.map(r => {
       const statusColor = r.status === 'ok' ? 'var(--accent-success)' : (r.status === 'warn' ? 'var(--accent-warning)' : 'var(--accent-danger)');
       const statusIcon = r.status === 'ok' ? 'bi-check-circle' : (r.status === 'warn' ? 'bi-exclamation-circle' : 'bi-x-circle');
-      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.04);">
+      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--pk-border);">
         <span style="font-size:12px;color:var(--text-secondary);">${r.name}</span>
         <span style="font-size:12px;color:${statusColor};">
           <i class="bi ${statusIcon} me-1"></i> <span title="${LP.escHtml(r.detail || '')}">${r.status}</span>
@@ -361,33 +365,70 @@ const UpdaterPage = (() => {
     }
 
     container.innerHTML = updates.map(entry => {
-      const statusColor = entry.status === 'success' ? 'var(--accent-success)' : (entry.status === 'failed_rolled_back' ? 'var(--accent-warning)' : 'var(--accent-danger)');
-      const _statusIcon = entry.status === 'success' ? 'bi-check-circle-fill' : (entry.status === 'failed_rolled_back' ? 'bi-arrow-counterclockwise' : 'bi-x-circle-fill');
-      const typeIcon = entry.type === 'rollback' ? 'bi-arrow-counterclockwise' : 'bi-cloud-download';
-      const typeColor = entry.type === 'rollback' ? 'var(--accent-warning)' : 'var(--accent-primary)';
+      const rawType = String(entry.type || entry.action || 'update').toLowerCase();
+      let typeLabel = rawType;
+      let typeIcon = 'bi-cloud-download';
+      let typeColor = 'var(--accent-primary)';
+      if (rawType === 'rollback') {
+        typeLabel = 'Rollback';
+        typeIcon = 'bi-arrow-counterclockwise';
+        typeColor = 'var(--accent-warning)';
+      } else if (rawType === 'backup') {
+        typeLabel = 'System Backup';
+        typeIcon = 'bi-archive';
+        typeColor = 'var(--accent-info, #38bdf8)';
+      } else if (rawType === 'update') {
+        typeLabel = 'Panel Update';
+      }
 
-      const fromVer = entry.fromVersion || '—';
-      const toVer = entry.toVersion || '—';
-      const fromHash = entry.previousCommit ? entry.previousCommit.substring(0, 8) : '';
-      const toHash = entry.newCommit ? entry.newCommit.substring(0, 8) : '';
+      const rawStatus = String(entry.status || 'completed').toLowerCase();
+      let statusColor = 'var(--accent-danger)';
+      let statusLabel = rawStatus.replace(/_/g, ' ');
+      if (rawStatus === 'success' || rawStatus === 'completed') {
+        statusColor = 'var(--accent-success)';
+        statusLabel = 'success';
+      } else if (['started', 'running', 'restarting', 'verifying'].includes(rawStatus)) {
+        statusColor = 'var(--accent-info, #38bdf8)';
+      } else if (rawStatus === 'failed_rolled_back' || rawStatus === 'rolled_back') {
+        statusColor = 'var(--accent-warning)';
+        statusLabel = 'rolled back';
+      }
 
+      const fromVer = entry.fromVersion || entry.version || '';
+      const toVer = entry.toVersion || entry.version || '';
+      const fromHash = entry.previousCommit ? String(entry.previousCommit).substring(0, 8) : '';
+      const toHash = (entry.newCommit || entry.commit) ? String(entry.newCommit || entry.commit).substring(0, 8) : '';
       const ts = entry.timestamp ? new Date(entry.timestamp).toLocaleString() : '—';
 
-      return `<div style="padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.04);">
+      let versionHtml = '';
+      if (fromVer && toVer && fromVer !== toVer) {
+        versionHtml = `<span>v${LP.escHtml(fromVer)} → v${LP.escHtml(toVer)}</span>`;
+      } else if (toVer || fromVer) {
+        versionHtml = `<span class="lp-badge lp-badge-ghost" style="font-size:10px;">v${LP.escHtml(toVer || fromVer)}</span>`;
+      }
+
+      let hashHtml = '';
+      if (fromHash && toHash && fromHash !== toHash) {
+        hashHtml = `<code style="color:var(--accent-warning);font-family:monospace;margin-left:6px;">${LP.escHtml(fromHash)}</code><span style="color:var(--text-muted);margin:0 4px;">→</span><code style="color:var(--accent-primary);font-family:monospace;">${LP.escHtml(toHash)}</code>`;
+      } else if (toHash || fromHash) {
+        hashHtml = `<code style="color:var(--accent-primary);font-family:monospace;margin-left:6px;">${LP.escHtml(toHash || fromHash)}</code>`;
+      }
+
+      return `<div style="padding:10px 0;border-bottom:1px solid var(--pk-border);">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:6px;">
           <div style="display:flex;align-items:center;gap:8px;">
             <i class="bi ${typeIcon}" style="color:${typeColor};font-size:16px;"></i>
-            <span style="font-weight:600;font-size:13px;text-transform:capitalize;color:var(--text-primary);">${entry.type}</span>
-            <span class="lp-badge" style="background:${statusColor}20;color:${statusColor};border:1px solid ${statusColor}40;font-size:10px;">${entry.status.replace(/_/g, ' ')}</span>
+            <span style="font-weight:600;font-size:13px;color:var(--text-primary);">${LP.escHtml(typeLabel)}</span>
+            <span class="lp-badge" style="background:${statusColor}20;color:${statusColor};border:1px solid ${statusColor}40;font-size:10px;text-transform:capitalize;">${LP.escHtml(statusLabel)}</span>
           </div>
-          <span style="font-size:11px;color:var(--text-muted);font-family:monospace;">${ts}</span>
+          <span style="font-size:11px;color:var(--text-muted);font-family:monospace;">${LP.escHtml(ts)}</span>
         </div>
-        <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;">
-          ${fromVer !== toVer ? `<span>${fromVer} → ${toVer}</span>` : ''}
-          ${fromHash ? `<code style="color:var(--accent-warning);font-family:monospace;margin-left:8px;">${fromHash}</code>` : ''}
-          ${toHash && toHash !== fromHash ? `<span style="color:var(--text-muted);margin:0 4px;">→</span><code style="color:var(--accent-primary);font-family:monospace;">${toHash}</code>` : ''}
-          ${entry.branch ? `<span class="lp-badge lp-badge-ghost" style="font-size:9px;margin-left:6px;">${entry.branch}</span>` : ''}
-          ${entry.channel ? `<span class="lp-badge lp-badge-ghost" style="font-size:9px;">${entry.channel}</span>` : ''}
+        <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;display:flex;align-items:center;flex-wrap:wrap;gap:6px;">
+          ${versionHtml}
+          ${hashHtml}
+          ${entry.branch ? `<span class="lp-badge lp-badge-ghost" style="font-size:9px;">${LP.escHtml(entry.branch)}</span>` : ''}
+          ${entry.channel ? `<span class="lp-badge lp-badge-ghost" style="font-size:9px;">${LP.escHtml(entry.channel)}</span>` : ''}
+          ${entry.detail ? `<span style="color:var(--text-muted);">${LP.escHtml(entry.detail)}</span>` : ''}
         </div>
         ${entry.log ? `<div style="margin-top:4px;">
           <button class="btn-lp btn-lp-ghost btn-lp-sm" style="font-size:10px;padding:2px 6px;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { UpdaterPage.toggleHistoryLog(this)
@@ -452,13 +493,14 @@ const UpdaterPage = (() => {
 
     container.innerHTML = backups.map(b => {
       const size = b.size ? formatSize(b.size) : '?';
-      const ts = b.createdAt ? new Date(b.createdAt).toLocaleString() : '—';
-      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.04);font-size:12px;">
+      const tsRaw = b.createdAt || b.created;
+      const ts = tsRaw ? new Date(tsRaw).toLocaleString() : '—';
+      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--pk-border);font-size:12px;">
         <div>
           <div style="color:var(--text-primary);font-weight:500;">${LP.escHtml(b.name)}</div>
           <div style="color:var(--text-muted);font-size:10px;">${ts} · ${size}</div>
         </div>
-        <span class="lp-badge lp-badge-success" style="font-size:9px;">${b.type || 'backup'}</span>
+        <span class="lp-badge lp-badge-success" style="font-size:9px;">${LP.escHtml(b.type || 'backup')}</span>
       </div>`;
     }).join('');
   }
@@ -729,7 +771,7 @@ const UpdaterPage = (() => {
     logEl.textContent = 'Rolling back...\n';
 
     try {
-      const payload = method === 'commit' ? { commit } : { restoreBackup: backup };
+      const payload = method === 'commit' ? { commit } : { backup, restoreBackup: backup };
       const res = await LP.post('/updater/rollback', payload);
       if (res?.success && res.data?.success) {
         logEl.textContent += res.data?.log || 'Rollback completed.\n';

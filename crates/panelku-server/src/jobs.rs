@@ -1186,6 +1186,22 @@ pub fn start_background_jobs(
             .await;
         }
     });
+
+    // 11. CISA KEV Feed Sync & Host Future-CVE Correlation (every 12 hours)
+    let db_kev = db.clone();
+    let storage_kev = storage_dir.clone();
+    let vault_kev = vault.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(12 * 3600));
+        loop {
+            interval.tick().await;
+            if let Some(alert_msg) =
+                panelku_security::kev::scheduled_kev_sync_and_scan(&db_kev, &storage_kev).await
+            {
+                dispatch_alerts(&db_kev, &vault_kev, &alert_msg).await;
+            }
+        }
+    });
 }
 
 async fn find_system_ai_user_id(db: &SqlitePool, vault: &SecretVault) -> Option<String> {
