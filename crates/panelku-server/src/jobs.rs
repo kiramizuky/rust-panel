@@ -466,6 +466,7 @@ pub fn start_background_jobs(
     let vault_dr = vault.clone();
     let storage_dr = storage_dir.clone();
     let db_bak = db.clone();
+    let storage_bak = storage_dir.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
         interval.tick().await;
@@ -485,7 +486,7 @@ pub fn start_background_jobs(
                 continue;
             };
 
-            let backups_dir = storage_dir.join("backups");
+            let backups_dir = storage_bak.join("backups");
             let _ = tokio::fs::create_dir_all(&backups_dir).await;
             let mut changed = false;
 
