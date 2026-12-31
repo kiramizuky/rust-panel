@@ -17,6 +17,134 @@ const TerminalPage = (() => {
 
   let heartbeatTimer = null;
   let pendingTabsQueue = [];
+  let themeObserver = null;
+
+  const TERM_THEMES = {
+    dark: {
+      background: '#0b0f19',
+      foreground: '#f1f5f9',
+      cursor: '#6366f1',
+      cursorAccent: '#0b0f19',
+      selectionBackground: 'rgba(99, 102, 241, 0.32)',
+      black: '#1e293b',
+      red: '#f87171',
+      green: '#4ade80',
+      yellow: '#facc15',
+      blue: '#60a5fa',
+      magenta: '#c084fc',
+      cyan: '#22d3ee',
+      white: '#e2e8f0',
+      brightBlack: '#64748b',
+      brightRed: '#fca5a5',
+      brightGreen: '#86efac',
+      brightYellow: '#fde047',
+      brightBlue: '#93c5fd',
+      brightMagenta: '#d8b4fe',
+      brightCyan: '#67e8f9',
+      brightWhite: '#ffffff',
+    },
+    light: {
+      background: '#f8fafc',
+      foreground: '#0f172a',
+      cursor: '#4f46e5',
+      cursorAccent: '#ffffff',
+      selectionBackground: 'rgba(79, 70, 229, 0.20)',
+      black: '#0f172a',
+      red: '#dc2626',
+      green: '#15803d',
+      yellow: '#b45309',
+      blue: '#1d4ed8',
+      magenta: '#7e22ce',
+      cyan: '#0e7490',
+      white: '#334155',
+      brightBlack: '#475569',
+      brightRed: '#b91c1c',
+      brightGreen: '#166534',
+      brightYellow: '#92400e',
+      brightBlue: '#1e40af',
+      brightMagenta: '#6b21a8',
+      brightCyan: '#155e75',
+      brightWhite: '#0f172a',
+    },
+    hc: {
+      background: '#000000',
+      foreground: '#ffffff',
+      cursor: '#fde047',
+      cursorAccent: '#000000',
+      selectionBackground: 'rgba(253, 224, 71, 0.35)',
+      black: '#000000',
+      red: '#ff6b6b',
+      green: '#4ade80',
+      yellow: '#fde047',
+      blue: '#60a5fa',
+      magenta: '#e879f9',
+      cyan: '#22d3ee',
+      white: '#ffffff',
+      brightBlack: '#cbd5e1',
+      brightRed: '#fca5a5',
+      brightGreen: '#86efac',
+      brightYellow: '#fef08a',
+      brightBlue: '#93c5fd',
+      brightMagenta: '#f0abfc',
+      brightCyan: '#67e8f9',
+      brightWhite: '#ffffff',
+    },
+  };
+
+  function getTermPref() {
+    try {
+      const v = localStorage.getItem('lp_term_theme');
+      if (v === 'dark' || v === 'light') return v;
+    } catch (_) {}
+    return 'auto';
+  }
+
+  function resolveEffectiveTermMode() {
+    const pref = getTermPref();
+    if (pref === 'dark' || pref === 'light') return pref;
+    const root = document.documentElement;
+    if (root && (root.classList.contains('high-contrast') || root.getAttribute('data-theme') === 'high-contrast')) {
+      return 'hc';
+    }
+    if (root && root.classList.contains('light-mode')) {
+      return 'light';
+    }
+    return 'dark';
+  }
+
+  function applyThemeToAllTabs() {
+    const mode = resolveEffectiveTermMode();
+    const palette = TERM_THEMES[mode] || TERM_THEMES.dark;
+    const pref = getTermPref();
+
+    const lbl = document.getElementById('termThemeLabel');
+    if (lbl) {
+      lbl.textContent = pref === 'auto' ? 'Auto' : (pref === 'light' ? 'Light' : 'Dark');
+    }
+
+    const container = document.getElementById('terminalsContainer');
+    if (container) {
+      container.style.backgroundColor = palette.background;
+      container.setAttribute('data-term-mode', mode);
+    }
+
+    Object.keys(tabs).forEach(id => {
+      const tab = tabs[id];
+      if (tab && tab.term) {
+        tab.term.options.theme = palette;
+        tab.term.options.minimumContrastRatio = mode === 'hc' ? 7 : 4.5;
+      }
+    });
+  }
+
+  function cycleTermTheme() {
+    const current = getTermPref();
+    const next = current === 'auto' ? 'dark' : (current === 'dark' ? 'light' : 'auto');
+    try {
+      localStorage.setItem('lp_term_theme', next);
+    } catch (_) {}
+    applyThemeToAllTabs();
+  }
 
   function startHeartbeat() {
     stopHeartbeat();
@@ -63,6 +191,12 @@ const TerminalPage = (() => {
   async function init() {
     await LP.init();
     if (!LP.state.accessToken) return;
+
+    applyThemeToAllTabs();
+    if (!themeObserver && typeof MutationObserver !== 'undefined') {
+      themeObserver = new MutationObserver(() => applyThemeToAllTabs());
+      themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] });
+    }
 
     const urlParams = new URLSearchParams(window.location.search);
     nodeId = urlParams.get('nodeId');
@@ -325,7 +459,7 @@ const TerminalPage = (() => {
     btn.id = `btn-${tabId}`;
     btn.innerHTML = `Tab ${tabCounter} <i class="bi bi-x" data-lp-on-click="${LP.registerInlineHandler('click', function (event) { event.stopPropagation(); TerminalPage.closeTab((tabId))
     })}"></i>`;
-    btn.onclick = () => switchTab(tabId);
+    btn.addEventListener('click', () => switchTab(tabId));
     btn.style.fontSize = '12px';
     tabList.appendChild(btn);
 
@@ -337,14 +471,23 @@ const TerminalPage = (() => {
     termDiv.style.display = 'none';
     container.appendChild(termDiv);
 
-    // Initialize xterm with 10,000 lines scrollback
+    // Initialize xterm with opaque canvas (sharp subpixel font rendering) & theme-synced ANSI palette
+    const mode = resolveEffectiveTermMode();
+    const palette = TERM_THEMES[mode] || TERM_THEMES.dark;
+    if (container) {
+      container.style.backgroundColor = palette.background;
+      container.setAttribute('data-term-mode', mode);
+    }
     const term = new Terminal({
-      fontFamily: '"JetBrains Mono", "Fira Code", "Cascadia Code", monospace',
+      fontFamily: '"JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, monospace',
       fontSize: 14,
-      lineHeight: 1.4,
-      theme: { background: 'transparent', foreground: '#e6edf3', cursor: '#6366f1', selectionBackground: 'rgba(99, 102, 241, 0.3)' },
+      lineHeight: 1.3,
+      fontWeight: '400',
+      fontWeightBold: '600',
+      theme: palette,
+      minimumContrastRatio: mode === 'hc' ? 7 : 4.5,
       cursorBlink: true,
-      allowTransparency: true,
+      allowTransparency: false,
       scrollback: 10000,
     });
     const fitAddon = new FitAddon.FitAddon();
@@ -656,8 +799,8 @@ const TerminalPage = (() => {
         // Format explanation
         let formatted = text
           .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-          .replace(/`{3}([\s\S]+?)`{3}/g, '<pre style="background:#05070d; padding:8px; border-radius:6px; font-family:monospace; margin-top:5px; white-space:pre-wrap;">$1</pre>')
-          .replace(/`([^`]+)`/g, '<code style="background:rgba(255,255,255,0.1); padding:2px 4px; border-radius:4px; font-family:monospace;">$1</code>')
+          .replace(/`{3}([\s\S]+?)`{3}/g, '<pre style="background:var(--pk-surface-2); border:1px solid var(--pk-border); color:var(--text-primary); padding:8px; border-radius:6px; font-family:monospace; margin-top:5px; white-space:pre-wrap;">$1</pre>')
+          .replace(/`([^`]+)`/g, '<code style="background:var(--pk-surface-2); border:1px solid var(--pk-border); padding:2px 4px; border-radius:4px; font-family:monospace;">$1</code>')
           .replace(/\*\*([^\*]+)\*\*/g, '<strong>$1</strong>')
           .replace(/\n/g, '<br>');
 
@@ -690,14 +833,14 @@ const TerminalPage = (() => {
 
     // Append user message
     const userDiv = document.createElement('div');
-    userDiv.style.cssText = 'background:rgba(99,102,241,0.25); padding:10px 14px; border-radius:12px; max-width:85%; align-self:flex-end; color:#fff; word-break:break-word; line-height:1.4;';
+    userDiv.style.cssText = 'background:rgba(99,102,241,0.18); padding:10px 14px; border-radius:12px; max-width:85%; align-self:flex-end; color:var(--text-primary); word-break:break-word; line-height:1.4; border:1px solid rgba(99,102,241,0.3);';
     userDiv.textContent = message;
     container.appendChild(userDiv);
     container.scrollTop = container.scrollHeight;
 
     // Typing indicator
     const typingDiv = document.createElement('div');
-    typingDiv.style.cssText = 'background:rgba(255,255,255,0.05); padding:10px 14px; border-radius:12px; max-width:85%; align-self:flex-start; color:var(--text-muted); font-style:italic;';
+    typingDiv.style.cssText = 'background:var(--pk-surface-1); padding:10px 14px; border-radius:12px; max-width:85%; align-self:flex-start; color:var(--text-muted); font-style:italic; border:1px solid var(--pk-border);';
     typingDiv.innerHTML = '<span class="spinner-border spinner-border-sm text-primary me-2"></span>AI is analyzing...';
     container.appendChild(typingDiv);
     container.scrollTop = container.scrollHeight;
@@ -711,7 +854,7 @@ const TerminalPage = (() => {
 
       if (res?.success && res.data) {
         const aiDiv = document.createElement('div');
-        aiDiv.style.cssText = 'background:rgba(255,255,255,0.05); padding:12px 14px; border-radius:12px; max-width:90%; align-self:flex-start; color:var(--text-secondary); line-height:1.5;';
+        aiDiv.style.cssText = 'background:var(--pk-surface-1); padding:12px 14px; border-radius:12px; max-width:90%; align-self:flex-start; color:var(--text-secondary); line-height:1.5; border:1px solid var(--pk-border);';
 
         let text = res.data.answer || '';
         text = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -729,10 +872,10 @@ const TerminalPage = (() => {
               <button class="btn btn-sm btn-primary py-0 px-2" style="font-size:11px;" data-lp-on-click="${LP.registerInlineHandler('click', function (_event) { TerminalPage.insertCodeFromB64((b64))
     })}"><i class="bi bi-play-fill"></i> Run in Terminal</button>
             </div>
-            <pre style="background:#05070d; padding:10px; border-radius:6px; font-family:'JetBrains Mono', monospace; font-size:12.5px; border:1px solid rgba(255,255,255,0.08); white-space:pre-wrap; margin:0;">${code}</pre>
+            <pre style="background:var(--pk-surface-2); color:var(--text-primary); padding:10px; border-radius:6px; font-family:'JetBrains Mono', monospace; font-size:12.5px; border:1px solid var(--pk-border); white-space:pre-wrap; margin:0;">${code}</pre>
           </div>`;
         });
-        text = text.replace(/`([^`]+)`/g, '<code style="background:rgba(255,255,255,0.1); padding:2px 4px; border-radius:4px; font-family:monospace;">$1</code>');
+        text = text.replace(/`([^`]+)`/g, '<code style="background:var(--pk-surface-2); border:1px solid var(--pk-border); padding:2px 4px; border-radius:4px; font-family:monospace;">$1</code>');
         text = text.replace(/\*\*([^\*]+)\*\*/g, '<strong>$1</strong>');
         text = text.replace(/\n/g, '<br>');
 
@@ -808,6 +951,7 @@ const TerminalPage = (() => {
     addTab,
     switchTab,
     closeTab,
+    cycleTermTheme,
     insertSnippet,
     sendKey,
     insertCodeToTerminal,
