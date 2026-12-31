@@ -163,6 +163,189 @@ pub async fn privd_status(user: AuthUser) -> Result<impl IntoResponse, AppError>
     ))
 }
 
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmActionBody {
+    pub confirm: Option<bool>,
+}
+
+/// Reclaim Linux page/dentry/inode caches safely (`sync` + `vm.drop_caches=3`).
+pub async fn clean_memory(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "execute")?;
+    let (before_used, total_mem) = tokio::task::spawn_blocking(|| {
+        use sysinfo::{MemoryRefreshKind, RefreshKind, System};
+        let s = System::new_with_specifics(
+            RefreshKind::nothing().with_memory(MemoryRefreshKind::everything()),
+        );
+        (s.used_memory(), s.total_memory())
+    })
+    .await
+    .unwrap_or((0, 0));
+
+    let _ = run_safe_command("sync", &[], 5000).await;
+    let mut dropped = tokio::fs::write("/proc/sys/vm/drop_caches", b"3\n")
+        .await
+        .is_ok();
+    if !dropped {
+        let privd = panelku_core::privd::PrivdClient::from_env();
+        if privd.is_available() {
+            dropped = privd
+                .send(
+                    panelku_core::privd::PrivdCommand::SysctlSet {
+                        key: "vm.drop_caches".into(),
+                        value: "3".into(),
+                    },
+                    5000,
+                )
+                .await
+                .map(|r| r.ok)
+                .unwrap_or(false);
+        }
+    }
+
+    if !dropped {
+        return Err(AppError::Internal(
+            "Unable to write /proc/sys/vm/drop_caches (requires root or panelku-privd)".into(),
+        ));
+    }
+
+    let after_used = tokio::task::spawn_blocking(|| {
+        use sysinfo::{MemoryRefreshKind, RefreshKind, System};
+        let s = System::new_with_specifics(
+            RefreshKind::nothing().with_memory(MemoryRefreshKind::everything()),
+        );
+        s.used_memory()
+    })
+    .await
+    .unwrap_or(before_used);
+    let freed_bytes = before_used.saturating_sub(after_used);
+
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "system.memory.clean",
+        "system",
+        None,
+        Some(json!({ "freedBytes": freed_bytes }).to_string()),
+    );
+
+    Ok(ok(
+        json!({
+            "cleaned": true,
+            "freedBytes": freed_bytes,
+            "usedBytes": after_used,
+            "totalBytes": total_mem,
+        }),
+        "System memory caches reclaimed",
+    ))
+}
+
+/// Confirmed system reboot endpoint for mobile/CLI clients.
+pub async fn power_reboot(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+    body: Option<Json<ConfirmActionBody>>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "execute")?;
+    let confirmed = body.and_then(|Json(b)| b.confirm).unwrap_or(false);
+    if !confirmed {
+        return Err(AppError::BadRequest(
+            "Reboot requires { \"confirm\": true }".into(),
+        ));
+    }
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "system.power.reboot",
+        "system",
+        None,
+        None,
+    );
+    tokio::spawn(async {
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        let _ = run_safe_command("systemctl", &["reboot"], 5000).await;
+    });
+    Ok(ok(json!({ "rebooting": true }), "System reboot initiated"))
+}
+
+/// Single round-trip mobile overview aggregating host resources + security posture.
+pub async fn mobile_overview(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("system", "read")?;
+    let (cpu_pct, cores, mem_used, mem_total, uptime, hostname) =
+        tokio::task::spawn_blocking(|| {
+            use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
+            let mut s = System::new_with_specifics(
+                RefreshKind::nothing()
+                    .with_cpu(CpuRefreshKind::everything())
+                    .with_memory(MemoryRefreshKind::everything()),
+            );
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            s.refresh_cpu_usage();
+            let host = System::host_name().unwrap_or_else(|| "localhost".into());
+            (
+                s.global_cpu_usage(),
+                s.cpus().len(),
+                s.used_memory(),
+                s.total_memory(),
+                System::uptime(),
+                host,
+            )
+        })
+        .await
+        .unwrap_or((0.0, 1, 0, 0, 0, "localhost".into()));
+
+    let load = sysinfo::System::load_average();
+    let blocked_ips: i64 =
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM gateway_blocked_ips")
+            .fetch_one(&ctx.db)
+            .await
+            .unwrap_or(0);
+    let open_xdr_alerts: i64 = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM xdr_alerts WHERE status IN ('open', 'new')",
+    )
+    .fetch_one(&ctx.db)
+    .await
+    .unwrap_or(0);
+    let honeypot_hits: i64 =
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM honeypot_hits")
+            .fetch_one(&ctx.db)
+            .await
+            .unwrap_or(0);
+
+    Ok(ok(
+        json!({
+            "hostname": hostname,
+            "panelVersion": env!("CARGO_PKG_VERSION"),
+            "engine": "rust-axum",
+            "uptimeSeconds": uptime,
+            "cpu": {
+                "usagePercent": (cpu_pct * 10.0).round() / 10.0,
+                "cores": cores,
+                "loadAvg": [load.one, load.five, load.fifteen],
+            },
+            "memory": {
+                "usedBytes": mem_used,
+                "totalBytes": mem_total,
+                "usedPercent": if mem_total > 0 { ((mem_used as f64 / mem_total as f64) * 100.0).round() } else { 0.0 },
+            },
+            "security": {
+                "blockedIps": blocked_ips,
+                "openXdrAlerts": open_xdr_alerts,
+                "honeypotHits": honeypot_hits,
+            }
+        }),
+        "Mobile overview retrieved",
+    ))
+}
+
 pub async fn check_panel_update(user: AuthUser) -> Result<impl IntoResponse, AppError> {
     user.require_permission("system", "read")?;
     Ok(ok(

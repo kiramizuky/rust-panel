@@ -92,6 +92,9 @@ where
         // System Services
         .route("/api/system/topology", get(system::get_topology))
         .route("/api/system/privd/status", get(system::privd_status))
+        .route("/api/mobile/overview", get(system::mobile_overview))
+        .route("/api/system/memory/clean", post(system::clean_memory))
+        .route("/api/system/power/reboot", post(system::power_reboot))
         .route("/api/system/services", get(system::get_services_status).post(system::manage_service))
         .route("/api/system/services/status", get(system::get_services_status))
         .route("/api/system/services/manage", post(system::manage_service))
@@ -158,6 +161,7 @@ where
         .route("/api/terminal/recordings/{id}", get(terminal::get_recording))
         .route("/api/terminal/copilot/generate", post(terminal::copilot_assist))
         .route("/api/terminal/copilot/explain", post(terminal::copilot_assist))
+        .route("/api/terminal/ws-ticket", post(terminal::issue_ws_ticket))
         .route("/api/terminal/ws", get(terminal::terminal_ws))
         // Cron
         .route("/api/cron", get(cron::list_crons).post(cron::create_cron))

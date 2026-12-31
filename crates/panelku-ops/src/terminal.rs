@@ -17,6 +17,36 @@ use crate::router::OpsCtx;
 #[derive(Deserialize)]
 pub struct WsAuthQuery {
     pub token: Option<String>,
+    pub ticket: Option<String>,
+}
+
+static WS_TICKETS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, (String, String, std::time::Instant)>>,
+> = std::sync::OnceLock::new();
+
+fn ws_ticket_store(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, String, std::time::Instant)>>
+{
+    WS_TICKETS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Issue a single-use, 30-second WebSocket ticket authenticated via JWT or `X-API-Key`
+/// so mobile/CLI clients never pass long-lived API keys in WebSocket query strings.
+pub async fn issue_ws_ticket(user: AuthUser) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("terminal", "execute")?;
+    let ticket = format!("wst_{}", uuid::Uuid::new_v4().simple());
+    if let Ok(mut map) = ws_ticket_store().lock() {
+        let ttl = std::time::Duration::from_secs(30);
+        map.retain(|_, (_, _, ts)| ts.elapsed() < ttl);
+        map.insert(
+            ticket.clone(),
+            (user.id.clone(), user.username.clone(), std::time::Instant::now()),
+        );
+    }
+    Ok(ok(
+        json!({ "ticket": ticket, "expiresInSeconds": 30 }),
+        "WebSocket ticket issued",
+    ))
 }
 
 #[derive(Deserialize)]
@@ -138,11 +168,29 @@ pub async fn terminal_ws(
     Query(q): Query<WsAuthQuery>,
     ws: WebSocketUpgrade,
 ) -> Result<impl IntoResponse, AppError> {
-    let token = q.token.ok_or_else(|| AppError::Unauthorized("WebSocket token required".into()))?;
-    let auth_user = panelku_auth::rbac::authenticate_jwt_user(&ctx.db, &ctx.app_secret, &token).await?;
-    auth_user.require_permission("terminal", "execute")?;
+    let (user_id, username) = if let Some(ticket) =
+        q.ticket.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
+        let mut map = ws_ticket_store()
+            .lock()
+            .map_err(|_| AppError::Internal("Ticket store unavailable".into()))?;
+        let ttl = std::time::Duration::from_secs(30);
+        map.retain(|_, (_, _, ts)| ts.elapsed() < ttl);
+        let (uid, uname, _) = map
+            .remove(ticket)
+            .ok_or_else(|| AppError::Unauthorized("Invalid or expired WebSocket ticket".into()))?;
+        (uid, uname)
+    } else {
+        let token = q
+            .token
+            .ok_or_else(|| AppError::Unauthorized("WebSocket token or ticket required".into()))?;
+        let auth_user =
+            panelku_auth::rbac::authenticate_jwt_user(&ctx.db, &ctx.app_secret, &token).await?;
+        auth_user.require_permission("terminal", "execute")?;
+        (auth_user.id, auth_user.username)
+    };
 
-    Ok(ws.on_upgrade(move |socket| handle_pty_socket(socket, ctx, auth_user.id, auth_user.username)))
+    Ok(ws.on_upgrade(move |socket| handle_pty_socket(socket, ctx, user_id, username)))
 }
 
 async fn handle_pty_socket(

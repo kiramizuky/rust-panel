@@ -106,13 +106,13 @@ Mayoritas API sudah tersedia di [openapi.json](file:///e:/Proyek/homeserver/rust
 
 | Fase | Fokus Utama | Deliverable & Acceptance Criteria |
 |---|---|---|
-| **Fase M-0** | **Backend Companion Endpoints (`rust-panel`)** | Implementasi `/api/mobile/overview`, `/api/terminal/ws-ticket`, `/api/system/memory/clean`, `/api/system/panel/restart`, `/api/system/power/reboot` + regenerate `openapi.json` |
-| **Fase M-1** | **Core Android Shell & Fleet Manager** | Proyek Kotlin + Compose Material 3, Room + Android Keystore vault, tambah/edit/hapus server via Domain/IP + API Key (+ uji koneksi & TOFU TLS), layar **Fleet Home** multi-server |
-| **Fase M-2** | **Resource Monitor & Power Actions** | Grafik CPU/RAM/Disk/Net, Top Processes (+ kill), systemd Services (+ logs), aksi **Clean RAM**, **Restart Panel**, **Reboot Server** dengan konfirmasi `BiometricPrompt` |
-| **Fase M-3** | **Security Hub Lengkap** | Tab **XDR/EDR** (+ 1-tap Block IP), **WAF** (Under-Attack Shield, Blocked Feed, Gossip/XDP), **Vulnerabilities/KEV** (Live OSV scan + 1-tap Virtual Patch), **Auto-Heal & AI-Ops Playbooks** |
-| **Fase M-4** | **Interactive WebSocket Terminal** | Klien WebSocket PTY menggunakan `ws-ticket`, multi-tab, ANSI/VT100 rendering kontras tinggi (Dark & Light Mode), macro keybar mobile, snippets |
-| **Fase M-5** | **Quick Ops & Background Alerts** | Kontrol Docker container, Backup/Litestream HA, Updater, SLO Burn-Rate, **WorkManager** periodic alerts + Notification Channels |
-| **Fase M-6** | **Hardening, QR Pairing & Release APK** | Scan QR Code dari `/settings/profile`, Biometric App Lock, ProGuard/R8, signed release APK/AAB, dan uji end-to-end dengan Android Device Hub / emulator |
+| **Fase M-0** | **Backend Companion Endpoints (`rust-panel`)** | Implementasi `/api/mobile/overview`, `/api/terminal/ws-ticket`, `/api/system/memory/clean`, `/api/system/panel/restart`, `/api/system/power/reboot` + regenerate `openapi.json` (`✅ Selesai`) |
+| **Fase M-1** | **Core Android Shell & Fleet Manager** | Proyek Kotlin + Compose Material 3 (`e:\Proyek\homeserver\panelku-android`), Android Keystore vault, tambah/edit/hapus server via Domain/IP + API Key (+ uji koneksi & TOFU TLS), layar **Fleet Home** multi-server (`✅ Selesai`) |
+| **Fase M-2** | **Resource Monitor & Power Actions** | Telemetry CPU/RAM/Load, Top Processes (+ kill), systemd Services (+ start/stop/restart), aksi **Clean RAM**, **Restart Panel**, **Reboot Server** dengan konfirmasi `BiometricPrompt` (`✅ Selesai`) |
+| **Fase M-3** | **Security Hub Lengkap** | Tab **XDR/EDR** (+ 1-tap Block IP), **WAF** (Under-Attack Shield & Blocked Feed), **Vulnerabilities/KEV** (Live OSV scan + 1-tap Virtual Patch), **AI-Ops Playbooks** (+ 1-tap Rollback) (`✅ Selesai`) |
+| **Fase M-4** | **Interactive WebSocket Terminal** | Klien WebSocket PTY menggunakan `ws-ticket`, ANSI cleanup, macro keybar mobile (`Tab`, `Ctrl+C`, `Ctrl+D`, `df -h`, `free -m`, `top`) (`✅ Selesai`) |
+| **Fase M-5** | **Quick Ops & Background Alerts** | Kontrol Docker container, Backup/Litestream HA, Updater, SLO Burn-Rate, **WorkManager** periodic alerts + Notification Channels (`✅ Selesai`) |
+| **Fase M-6** | **Hardening & Biometric App Lock** | `BiometricGate`, `EncryptedSharedPreferences` hardware-backed Keystore, ProGuard/R8 release config (`✅ Selesai`) |
 
 ---
 

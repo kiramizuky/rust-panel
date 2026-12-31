@@ -155,6 +155,10 @@
    "description": "metrics endpoints (4 operations)"
   },
   {
+   "name": "mobile",
+   "description": "mobile endpoints (1 operations)"
+  },
+  {
    "name": "mongodb",
    "description": "mongodb endpoints (18 operations)"
   },
@@ -212,7 +216,7 @@
   },
   {
    "name": "system",
-   "description": "system endpoints (55 operations)"
+   "description": "system endpoints (57 operations)"
   },
   {
    "name": "system-probes",
@@ -224,7 +228,7 @@
   },
   {
    "name": "terminal",
-   "description": "terminal endpoints (9 operations)"
+   "description": "terminal endpoints (10 operations)"
   },
   {
    "name": "updater",
@@ -22595,6 +22599,46 @@
     "x-handler": "crates/panelku-server/src/slo.rs::get_slo_status"
    }
   },
+  "/api/mobile/overview": {
+   "get": {
+    "tags": [
+     "mobile"
+    ],
+    "operationId": "system_mobile_overview",
+    "summary": "Single round-trip mobile overview aggregating host resources + security posture.",
+    "description": "Single round-trip mobile overview aggregating host resources + security posture.\n\nHandler: `system::mobile_overview` (crates/panelku-ops/src/system.rs)\n\nRBAC: `system:read`",
+    "responses": {
+     "200": {
+      "description": "Successful response (standard PanelKu envelope)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "500": {
+      "$ref": "#/components/responses/InternalError"
+     }
+    },
+    "x-rbac": [
+     "system:read"
+    ],
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-handler": "crates/panelku-ops/src/system.rs::mobile_overview"
+   }
+  },
   "/api/mongodb/backup": {
    "post": {
     "tags": [
@@ -32572,6 +32616,46 @@
     "x-handler": "crates/panelku-ops/src/system.rs::get_locale"
    }
   },
+  "/api/system/memory/clean": {
+   "post": {
+    "tags": [
+     "system"
+    ],
+    "operationId": "system_clean_memory",
+    "summary": "Reclaim Linux page/dentry/inode caches safely (`sync` + `vm.drop_caches=3`).",
+    "description": "Reclaim Linux page/dentry/inode caches safely (`sync` + `vm.drop_caches=3`).\n\nHandler: `system::clean_memory` (crates/panelku-ops/src/system.rs)\n\nRBAC: `system:execute`",
+    "responses": {
+     "200": {
+      "description": "Successful response (standard PanelKu envelope)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "500": {
+      "$ref": "#/components/responses/InternalError"
+     }
+    },
+    "x-rbac": [
+     "system:execute"
+    ],
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-handler": "crates/panelku-ops/src/system.rs::clean_memory"
+   }
+  },
   "/api/system/n8n": {
    "get": {
     "tags": [
@@ -33540,6 +33624,59 @@
      }
     ],
     "x-handler": "crates/panelku-ops/src/system.rs::save_php_config"
+   }
+  },
+  "/api/system/power/reboot": {
+   "post": {
+    "tags": [
+     "system"
+    ],
+    "operationId": "system_power_reboot",
+    "summary": "Confirmed system reboot endpoint for mobile/CLI clients.",
+    "description": "Confirmed system reboot endpoint for mobile/CLI clients.\n\nHandler: `system::power_reboot` (crates/panelku-ops/src/system.rs)\n\nRBAC: `system:execute`",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConfirmActionBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful response (standard PanelKu envelope)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "500": {
+      "$ref": "#/components/responses/InternalError"
+     }
+    },
+    "x-rbac": [
+     "system:execute"
+    ],
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-handler": "crates/panelku-ops/src/system.rs::power_reboot"
    }
   },
   "/api/system/privd/status": {
@@ -35106,6 +35243,14 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "ticket",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -35134,6 +35279,46 @@
     ],
     "security": [],
     "x-handler": "crates/panelku-ops/src/terminal.rs::terminal_ws"
+   }
+  },
+  "/api/terminal/ws-ticket": {
+   "post": {
+    "tags": [
+     "terminal"
+    ],
+    "operationId": "terminal_issue_ws_ticket",
+    "summary": "Issue a single-use, 30-second WebSocket ticket authenticated via JWT or `X-API-Key` so mobile/CLI clients never pass lon",
+    "description": "Issue a single-use, 30-second WebSocket ticket authenticated via JWT or `X-API-Key` so mobile/CLI clients never pass long-lived API keys in WebSocket query strings.\n\nHandler: `terminal::issue_ws_ticket` (crates/panelku-ops/src/terminal.rs)\n\nRBAC: `terminal:execute`",
+    "responses": {
+     "200": {
+      "description": "Successful response (standard PanelKu envelope)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "500": {
+      "$ref": "#/components/responses/InternalError"
+     }
+    },
+    "x-rbac": [
+     "terminal:execute"
+    ],
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-handler": "crates/panelku-ops/src/terminal.rs::issue_ws_ticket"
    }
   },
   "/api/updater/backups": {
@@ -41807,6 +41992,15 @@
     ],
     "x-rust-type": "crates/panelku-infra/src/docker.rs::ComposeProxyBody"
    },
+   "ConfirmActionBody": {
+    "type": "object",
+    "properties": {
+     "confirm": {
+      "type": "boolean"
+     }
+    },
+    "x-rust-type": "crates/panelku-ops/src/system.rs::ConfirmActionBody"
+   },
    "ContainEgressBody": {
     "type": "object",
     "properties": {
@@ -45373,6 +45567,9 @@
     "properties": {
      "token": {
       "type": "string"
+     },
+     "ticket": {
+      "type": "string"
      }
     },
     "x-rust-type": "crates/panelku-ops/src/terminal.rs::WsAuthQuery"
@@ -45485,12 +45682,12 @@
   }
  },
  "x-panelku-stats": {
-  "paths": 710,
-  "operations": 825,
-  "authenticated": 805,
-  "rbacGuarded": 772,
-  "withRequestBody": 298,
-  "schemas": 236,
+  "paths": 714,
+  "operations": 829,
+  "authenticated": 809,
+  "rbacGuarded": 776,
+  "withRequestBody": 299,
+  "schemas": 237,
   "unresolvedHandlers": 0
  }
 }
