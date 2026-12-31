@@ -545,10 +545,12 @@ const ClusterPage = (() => {
         const diskUsedEl   = document.getElementById('fleetDiskUsed');
 
         if (nodesCountEl) nodesCountEl.textContent = s.totalNodes;
-        if (nodesRatioEl) nodesRatioEl.textContent = `${s.onlineNodes} online / ${s.offlineNodes} offline`;
-        if (cpusCountEl)  cpusCountEl.textContent = `${s.totalCores} Cores`;
-        if (ramTotalEl)   ramTotalEl.textContent = fmtBytes(s.totalMemoryBytes);
-        if (ramUsedEl)    ramUsedEl.textContent = `${fmtBytes(s.totalMemoryUsedBytes)} (${s.memoryUsedPercent}%)`;
+        const totalCores = Number(s.totalCores ?? 0);
+        const memPct = Number(s.memoryUsedPercent ?? 0);
+        if (nodesRatioEl) nodesRatioEl.textContent = `${s.onlineNodes ?? 0} online / ${s.offlineNodes ?? 0} offline`;
+        if (cpusCountEl)  cpusCountEl.textContent = `${totalCores} Cores`;
+        if (ramTotalEl)   ramTotalEl.textContent = fmtBytes(s.totalMemoryBytes || 0);
+        if (ramUsedEl)    ramUsedEl.textContent = `${fmtBytes(s.totalMemoryUsedBytes || 0)} (${memPct}%)`;
         if (diskTotalEl)  diskTotalEl.textContent = fmtBytes(s.totalDiskBytes);
         if (diskUsedEl)   diskUsedEl.textContent = `${fmtBytes(s.totalDiskUsedBytes)} (${s.diskUsedPercent}%)`;
 

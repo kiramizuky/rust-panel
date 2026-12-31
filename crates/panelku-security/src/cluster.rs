@@ -636,12 +636,35 @@ pub async fn fleet_summary(
     let online = rows.iter().filter(|(s,)| s == "online").count();
     let pending = rows.iter().filter(|(s,)| s == "pending").count();
     let offline = total.saturating_sub(online + pending);
+
+    let (total_cores, total_mem, used_mem) = tokio::task::spawn_blocking(|| {
+        use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
+        let sys = System::new_with_specifics(
+            RefreshKind::nothing()
+                .with_cpu(CpuRefreshKind::nothing())
+                .with_memory(MemoryRefreshKind::everything()),
+        );
+        (sys.cpus().len(), sys.total_memory(), sys.used_memory())
+    })
+    .await
+    .unwrap_or((1, 0, 0));
+
+    let mem_pct = if total_mem > 0 {
+        ((used_mem as f64 / total_mem as f64) * 100.0).round() as u64
+    } else {
+        0
+    };
+
     Ok(ok(
         json!({
             "totalNodes": total,
             "onlineNodes": online,
             "pendingNodes": pending,
             "offlineNodes": offline,
+            "totalCores": total_cores,
+            "totalMemoryBytes": total_mem,
+            "totalMemoryUsedBytes": used_mem,
+            "memoryUsedPercent": mem_pct,
         }),
         "Fleet summary retrieved",
     ))
