@@ -38,6 +38,14 @@
     "autoHealComplete": "Auto-Heal sweep completed",
     "updateStarted": "Panel update job started"
   },
+  "changelog": {
+    "title": "Version Changelog",
+    "subtitle": "Release details & features history",
+    "latestRelease": "Latest Release",
+    "viewOnGithub": "View on GitHub",
+    "releases": "Releases",
+    "reportIssue": "Report Issue"
+  },
   "errors": {
     "internal": "Internal server error",
     "notFound": "Resource not found",

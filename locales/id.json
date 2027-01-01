@@ -38,6 +38,14 @@
     "autoHealComplete": "Pemulihan Auto-Heal selesai",
     "updateStarted": "Pembaruan panel dimulai"
   },
+  "changelog": {
+    "title": "Catatan Perubahan Versi",
+    "subtitle": "Detail rilis & riwayat fitur",
+    "latestRelease": "Rilis Terbaru",
+    "viewOnGithub": "Lihat di GitHub",
+    "releases": "Rilis",
+    "reportIssue": "Laporkan Masalah"
+  },
   "errors": {
     "internal": "Kesalahan internal server",
     "notFound": "Sumber daya tidak ditemukan",

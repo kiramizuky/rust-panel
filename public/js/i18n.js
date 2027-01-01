@@ -387,6 +387,23 @@
     'DR Drill': 'Uji Pemulihan DR',
     'Threat Intelligence': 'Intelijen Ancaman',
     'Sync Threat Feeds': 'Sinkronisasi Feed Ancaman',
+    'Panel Changelog': 'Catatan Perubahan Panel',
+    'Release details & features history': 'Detail rilis & riwayat fitur',
+    'Version Changelog': 'Catatan Perubahan Versi',
+    'Latest Release': 'Rilis Terbaru',
+    'View on GitHub': 'Lihat di GitHub',
+    'GitHub Repository': 'Repositori GitHub',
+    'GitHub Releases': 'Rilis GitHub',
+    'Releases': 'Rilis',
+    'Report Issue': 'Laporkan Masalah',
+    'Account': 'Akun',
+    'My Profile': 'Profil Saya',
+    'Access & Identity': 'Akses & Identitas',
+    'Roles & RBAC': 'Peran & RBAC',
+    'Password Policy': 'Kebijakan Kata Sandi',
+    'Appearance & System': 'Tampilan & Sistem',
+    'Themes': 'Tema',
+    'Audit Log': 'Log Audit',
   };
 
   // Explicit Indonesian-authored phrases -> English
