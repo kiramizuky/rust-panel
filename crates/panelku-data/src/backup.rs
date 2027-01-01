@@ -848,11 +848,12 @@ pub async fn list_local_backups(
     Ok(ok(items, "Local backups retrieved"))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct CreateLocalBackupBody {
     #[serde(rename = "type")]
     pub kind: Option<String>,
-    pub target: String,
+    #[serde(default)]
+    pub target: Option<String>,
 }
 
 pub async fn create_local_backup(
@@ -861,7 +862,14 @@ pub async fn create_local_backup(
     Json(body): Json<CreateLocalBackupBody>,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("backup", "manage")?;
-    let target = body.target.trim().to_string();
+    let kind = body.kind.as_deref().unwrap_or("files");
+    let raw_target = body.target.as_deref().unwrap_or("").trim().to_string();
+    let is_default_storage = raw_target.is_empty() && kind != "database";
+    let target = if is_default_storage {
+        ctx.storage_dir.to_string_lossy().into_owned()
+    } else {
+        raw_target
+    };
     if target.is_empty() || target.contains("..") {
         return Err(AppError::BadRequest("Invalid backup target".into()));
     }
@@ -871,7 +879,6 @@ pub async fn create_local_backup(
         .map_err(|e| AppError::Internal(e.to_string()))?;
 
     let ts = chrono::Utc::now().format("%Y%m%d_%H%M%S");
-    let kind = body.kind.as_deref().unwrap_or("files");
     let guard = ctx
         .locks
         .try_acquire_owned("backup:local")
@@ -972,16 +979,17 @@ pub async fn create_local_backup(
         })
         .collect();
     let out_file = dir.join(format!("{safe_base}_{ts}.tar.gz"));
-    let (label, cmd, args) = (
-        format!("Backup {target}"),
-        "tar",
-        vec![
-            "-czf".into(),
-            out_file.to_string_lossy().into_owned(),
-            "--".into(),
-            target.clone(),
-        ],
-    );
+    let mut args = Vec::new();
+    if is_default_storage {
+        args.push("--exclude=backups".into());
+    }
+    args.extend([
+        "-czf".into(),
+        out_file.to_string_lossy().into_owned(),
+        "--".into(),
+        target.clone(),
+    ]);
+    let (label, cmd) = (format!("Backup {target}"), "tar");
 
     let process_id = ctx.processes.spawn_command(label, cmd, args, Some(guard)).await;
     Ok(ok(
