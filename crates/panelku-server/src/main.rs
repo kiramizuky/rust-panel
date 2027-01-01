@@ -150,6 +150,10 @@ async fn health() -> impl IntoResponse {
     )
 }
 
+async fn api_not_found() -> AppError {
+    AppError::NotFound("API endpoint not found".into())
+}
+
 async fn get_process_status(
     State(state): State<AppState>,
     _user: AuthUser,
@@ -287,6 +291,7 @@ async fn main() -> anyhow::Result<()> {
             "/favicon.png",
             ServeFile::new(config.static_dir.join("favicon.png")),
         )
+        .route("/api/{*rest}", axum::routing::any(api_not_found))
         .fallback_service(ServeDir::new(&config.static_dir))
         .layer(CompressionLayer::new())
         .layer(socketio_layer)

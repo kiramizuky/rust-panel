@@ -709,19 +709,36 @@ const ProfilePage = (() => {
     const input = document.getElementById('mobilePairingUri');
     const copyBtn = document.getElementById('btnCopyPairingUri');
     if (btn) btn.disabled = true;
+    const baseUrl = window.location.origin;
+    const label = window.location.hostname || 'PanelKu Server';
+    const tag = 'production';
+    const applyUri = (uri) => {
+      if (input) input.value = uri;
+      if (copyBtn) copyBtn.disabled = false;
+      LP.toast('Mobile pairing link generated', 'success');
+    };
     try {
-      const res = await LP.post('/auth/mobile-pairing', {
-        baseUrl: window.location.origin,
-        label: window.location.hostname || 'PanelKu Server',
-        tag: 'production',
-      });
+      let res = await LP.post('/auth/mobile-pairing', { baseUrl, label, tag }).catch(() => null);
       if (res?.success && res.data?.pairingUri) {
-        if (input) input.value = res.data.pairingUri;
-        if (copyBtn) copyBtn.disabled = false;
-        LP.toast('Mobile pairing link generated', 'success');
-      } else {
-        LP.toast(res?.message || 'Failed to generate pairing link', 'error');
+        applyUri(res.data.pairingUri);
+        return;
       }
+      // Fallback for older server binaries without /api/auth/mobile-pairing
+      const tokenName = `PanelKu Mobile (${new Date().toISOString().slice(0, 16).replace('T', ' ')})`;
+      let tokRes = await LP.post('/auth/tokens', { name: tokenName, scopes: ['*:*'], expiresDays: 365 }).catch(() => null);
+      if (!tokRes?.success || !tokRes.data?.token) {
+        tokRes = await LP.post('/auth/tokens', {
+          name: tokenName,
+          scopes: ['system:read', 'monitor:read'],
+          expiresDays: 365,
+        }).catch(() => null);
+      }
+      if (tokRes?.success && tokRes.data?.token) {
+        const uri = `panelku://pair?url=${encodeURIComponent(baseUrl)}&key=${encodeURIComponent(tokRes.data.token)}&label=${encodeURIComponent(label)}&tag=${encodeURIComponent(tag)}`;
+        applyUri(uri);
+        return;
+      }
+      LP.toast(res?.message || tokRes?.message || 'Failed to generate pairing link', 'error');
     } catch (err) {
       LP.toast(err.message || 'Error generating pairing link', 'error');
     } finally {
