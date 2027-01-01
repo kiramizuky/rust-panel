@@ -200,6 +200,7 @@ const LP = {
       this.state.accessToken = token;
       headers['Authorization'] = `Bearer ${token}`;
     }
+    headers['Accept-Language'] = (window.LP_I18N?.getLocale?.() || (typeof localStorage !== 'undefined' ? localStorage.getItem('lp_locale') : null) || 'en');
 
     let res;
     try {

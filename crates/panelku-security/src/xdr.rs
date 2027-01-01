@@ -965,17 +965,31 @@ pub struct XdrAlertsQuery {
     pub status: Option<String>,
     pub severity: Option<String>,
     pub limit: Option<i64>,
+    pub lang: Option<String>,
 }
 
 pub async fn list_alerts(
     user: AuthUser,
     State(ctx): State<SecurityCtx>,
     Query(q): Query<XdrAlertsQuery>,
+    headers: axum::http::HeaderMap,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("vulnerabilities", "read")?;
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
     let status = q.status.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let severity = q.severity.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let accept_lang = headers
+        .get(axum::http::header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let lang_hint = q
+        .lang
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(accept_lang)
+        .to_ascii_lowercase();
+    let is_en = lang_hint.starts_with("en");
 
     let rows: Vec<(
         String,
@@ -1011,7 +1025,7 @@ pub async fn list_alerts(
             |(id, rule_id, title, severity, level, tactic, tech, src_ip, count, st, ev_json, ar, created_at, updated_at)| {
                 let evidence: Value = serde_json::from_str(&ev_json).unwrap_or_else(|_| json!([]));
                 let (description, remediation) =
-                    remediation_for_alert(&rule_id, src_ip.as_deref());
+                    remediation_for_alert_lang(&rule_id, src_ip.as_deref(), is_en);
                 json!({
                     "id": id,
                     "ruleId": rule_id,
@@ -1038,6 +1052,95 @@ pub async fn list_alerts(
 }
 
 pub fn remediation_for_alert(rule_id: &str, src_ip: Option<&str>) -> (&'static str, Vec<String>) {
+    remediation_for_alert_lang(rule_id, src_ip, false)
+}
+
+pub fn remediation_for_alert_lang(
+    rule_id: &str,
+    src_ip: Option<&str>,
+    is_en: bool,
+) -> (&'static str, Vec<String>) {
+    if is_en {
+        let ip_label = src_ip
+            .filter(|s| !s.is_empty() && *s != "host")
+            .unwrap_or("source IP");
+        let (desc, steps) = match rule_id {
+            "XDR-1001" => (
+                "Repeated failed SSH login attempts detected from a single source.",
+                vec![
+                    format!("Ensure {ip_label} is blocked at Edge Gateway / Firewall (UFW/nftables)."),
+                    "Disable password-based SSH login (PasswordAuthentication no) and require SSH keys.".into(),
+                    "Consider changing the default SSH port or restricting SSH to Tailscale/VPN only.".into(),
+                ],
+            ),
+            "XDR-1002" => (
+                "Successful SSH login observed after brute-force attempts.",
+                vec![
+                    format!("IMMEDIATELY isolate active sessions from {ip_label} and check `who` / `last -a`."),
+                    "Rotate/reset passwords and revoke SSH authorized_keys for affected accounts.".into(),
+                    "Enable 2FA / MFA and audit files or cron jobs created after the login timestamp.".into(),
+                ],
+            ),
+            "XDR-1003" => (
+                "Repeated web attack probes (SQLi/XSS/LFI/Traversal) detected.",
+                vec![
+                    format!("Block {ip_label} in WAF / Edge Gateway or temporarily enable Under-Attack Shield."),
+                    "Check web server access logs to ensure attack probes did not return HTTP 200.".into(),
+                    "Verify WAF Core Rule Set (CRS) and CrowdSec protection are active for the domain.".into(),
+                ],
+            ),
+            "XDR-1004" => (
+                "Suspicious reverse shell or encoded payload execution detected.",
+                vec![
+                    "Identify and terminate active reverse shell processes: run `ps auxf`, `ss -tunap`, then `kill -9 <PID>`.".into(),
+                    "Decode/inspect any base64 or encrypted payload in evidence (e.g. `echo '<b64>' | base64 -d`) to locate C2 IPs.".into(),
+                    "Audit persistence & dropper directories in `/tmp`, `/dev/shm`, webroot, `crontab -l`, and `~/.ssh/authorized_keys`.".into(),
+                    "Block C2 IPs at Edge Gateway / Firewall (UFW/nftables) and enable Panic Lockdown if outbound connections persist.".into(),
+                ],
+            ),
+            "XDR-1005" => (
+                "Critical identity or SSH configuration file modification detected.",
+                vec![
+                    "Review recent modifications to `/etc/passwd`, `/etc/shadow`, `/etc/sudoers`, and `~/.ssh/authorized_keys`.".into(),
+                    "Verify no unauthorized users or unknown SSH keys were added.".into(),
+                    "Restore identity files from a clean backup if tampering is confirmed.".into(),
+                ],
+            ),
+            "XDR-1006" => (
+                "Suspicious persistence mechanism (cron or systemd) detected.",
+                vec![
+                    "Audit crontab entries (`crontab -l`, `/etc/cron*`) and systemd units (`systemctl list-unit-files`).".into(),
+                    "Remove or disable any suspicious jobs/units not created by an administrator.".into(),
+                    "Run a full vulnerability scan to locate the attacker's initial entry point.".into(),
+                ],
+            ),
+            "XDR-1007" => (
+                "Repeated sudo privilege escalation failures detected.",
+                vec![
+                    "Identify the local user repeatedly failing `sudo` authentication in evidence logs.".into(),
+                    "Revoke sudo privileges or temporarily lock the account if access is unauthorized.".into(),
+                    "Inspect active terminal sessions for signs of account misuse.".into(),
+                ],
+            ),
+            "XDR-1008" => (
+                "File Integrity Monitoring (FIM) detected unexpected changes.",
+                vec![
+                    "Compare changed file checksums in the File Integrity (FIM) tab against the official baseline.".into(),
+                    "If the change is not part of an authorized update/deploy, restore from backup snapshot.".into(),
+                    "If legitimate (e.g. after package updates), refresh the FIM baseline after verification.".into(),
+                ],
+            ),
+            _ => (
+                "Security anomaly correlation detected by the XDR engine.",
+                vec![
+                    format!("Inspect the evidence linked to {ip_label} and correlate with system audit logs."),
+                    "Block the threat source at Edge Gateway if malicious and update status to Investigating/Resolved.".into(),
+                ],
+            ),
+        };
+        return (desc, steps);
+    }
+
     let desc = CORRELATION_RULES
         .iter()
         .find(|r| r.id == rule_id)

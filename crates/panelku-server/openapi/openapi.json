@@ -41131,6 +41131,14 @@
        "type": "integer",
        "format": "int64"
       }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -46088,6 +46096,9 @@
      "limit": {
       "type": "integer",
       "format": "int64"
+     },
+     "lang": {
+      "type": "string"
      }
     },
     "x-rust-type": "crates/panelku-security/src/xdr.rs::XdrAlertsQuery"
