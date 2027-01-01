@@ -974,7 +974,11 @@ pub async fn export_timeline(
 // 4. Scheduled Executive & Compliance Reports (Fase 5)
 // ─────────────────────────────────────────────────────────────────────────────
 
-pub async fn build_executive_compliance_markdown(db: &SqlitePool) -> String {
+pub async fn build_executive_compliance_report(
+    db: &SqlitePool,
+    lang: &str,
+    format: &str,
+) -> String {
     let open_alerts: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM xdr_alerts WHERE status = 'open'")
         .fetch_one(db)
         .await
@@ -999,20 +1003,90 @@ pub async fn build_executive_compliance_markdown(db: &SqlitePool) -> String {
         .await
         .unwrap_or(0);
     let timeline = collect_timeline_events(db, "", "all", "all", 168).await;
+    let is_id = lang.eq_ignore_ascii_case("id") || lang.eq_ignore_ascii_case("in");
+    let now = Utc::now().to_rfc3339();
 
-    format!(
-        "# PanelKu Executive & Compliance Report\n\
-         - Generated: {}\n\
-         - Window: Last 7 days (168h)\n\n\
-         ## Security Posture Summary\n\
-         - Open XDR Alerts: {open_alerts} (Critical: {crit_alerts})\n\
-         - Active Blocked IPs (Edge Gateway): {blocked_ips}\n\
-         - Enabled Custom Sigma Rules: {custom_sigma}\n\
-         - Recorded Bastion/PTY Sessions: {recordings}\n\
-         - Correlated Timeline Events (7d): {}\n",
-        Utc::now().to_rfc3339(),
-        timeline.len()
-    )
+    match format.to_ascii_lowercase().as_str() {
+        "json" => serde_json::to_string_pretty(&json!({
+            "title": if is_id { "Laporan Eksekutif & Kepatuhan PanelKu" } else { "PanelKu Executive & Compliance Report" },
+            "language": if is_id { "id" } else { "en" },
+            "generatedAt": now,
+            "windowHours": 168,
+            "summary": {
+                "openXdrAlerts": open_alerts,
+                "criticalXdrAlerts": crit_alerts,
+                "blockedIps": blocked_ips,
+                "enabledCustomSigmaRules": custom_sigma,
+                "recordedBastionSessions": recordings,
+                "correlatedTimelineEvents7d": timeline.len(),
+            }
+        }))
+        .unwrap_or_else(|_| "{}".into()),
+        "html" => {
+            if is_id {
+                format!(
+                    "<h2>Laporan Eksekutif &amp; Kepatuhan PanelKu</h2>\
+                     <p>Dibuat: {now} | Periode: 7 hari terakhir (168 jam)</p>\
+                     <table border=\"1\" cellspacing=\"0\" cellpadding=\"6\">\
+                     <tr><th>Indikator</th><th>Nilai</th></tr>\
+                     <tr><td>Alert XDR Terbuka</td><td>{open_alerts} (Kritis: {crit_alerts})</td></tr>\
+                     <tr><td>IP Terblokir (Edge Gateway)</td><td>{blocked_ips}</td></tr>\
+                     <tr><td>Aturan Sigma Kustom Aktif</td><td>{custom_sigma}</td></tr>\
+                     <tr><td>Sesi Bastion/PTY Terekam</td><td>{recordings}</td></tr>\
+                     <tr><td>Peristiwa Timeline Terkorelasi (7h)</td><td>{}</td></tr>\
+                     </table>",
+                    timeline.len()
+                )
+            } else {
+                format!(
+                    "<h2>PanelKu Executive &amp; Compliance Report</h2>\
+                     <p>Generated: {now} | Window: Last 7 days (168h)</p>\
+                     <table border=\"1\" cellspacing=\"0\" cellpadding=\"6\">\
+                     <tr><th>Indicator</th><th>Value</th></tr>\
+                     <tr><td>Open XDR Alerts</td><td>{open_alerts} (Critical: {crit_alerts})</td></tr>\
+                     <tr><td>Active Blocked IPs (Edge Gateway)</td><td>{blocked_ips}</td></tr>\
+                     <tr><td>Enabled Custom Sigma Rules</td><td>{custom_sigma}</td></tr>\
+                     <tr><td>Recorded Bastion/PTY Sessions</td><td>{recordings}</td></tr>\
+                     <tr><td>Correlated Timeline Events (7d)</td><td>{}</td></tr>\
+                     </table>",
+                    timeline.len()
+                )
+            }
+        }
+        _ => {
+            if is_id {
+                format!(
+                    "# Laporan Eksekutif & Kepatuhan PanelKu\n\
+                     - Dibuat: {now}\n\
+                     - Periode: 7 hari terakhir (168 jam)\n\n\
+                     ## Ringkasan Postur Keamanan\n\
+                     - Alert XDR Terbuka: {open_alerts} (Kritis: {crit_alerts})\n\
+                     - IP Terblokir Aktif (Edge Gateway): {blocked_ips}\n\
+                     - Aturan Sigma Kustom Aktif: {custom_sigma}\n\
+                     - Sesi Bastion/PTY Terekam: {recordings}\n\
+                     - Peristiwa Timeline Terkorelasi (7h): {}\n",
+                    timeline.len()
+                )
+            } else {
+                format!(
+                    "# PanelKu Executive & Compliance Report\n\
+                     - Generated: {now}\n\
+                     - Window: Last 7 days (168h)\n\n\
+                     ## Security Posture Summary\n\
+                     - Open XDR Alerts: {open_alerts} (Critical: {crit_alerts})\n\
+                     - Active Blocked IPs (Edge Gateway): {blocked_ips}\n\
+                     - Enabled Custom Sigma Rules: {custom_sigma}\n\
+                     - Recorded Bastion/PTY Sessions: {recordings}\n\
+                     - Correlated Timeline Events (7d): {}\n",
+                    timeline.len()
+                )
+            }
+        }
+    }
+}
+
+pub async fn build_executive_compliance_markdown(db: &SqlitePool) -> String {
+    build_executive_compliance_report(db, "en", "markdown").await
 }
 
 pub async fn get_report_schedule(
@@ -1032,6 +1106,8 @@ pub async fn get_report_schedule(
             json!({
                 "enabled": false,
                 "frequency": "weekly",
+                "language": "en",
+                "format": "markdown",
                 "includeTimeline": true,
                 "includeCis": true,
                 "includeAlerts": true,
@@ -1046,6 +1122,8 @@ pub async fn get_report_schedule(
 pub struct ReportScheduleBody {
     pub enabled: Option<bool>,
     pub frequency: Option<String>,
+    pub language: Option<String>,
+    pub format: Option<String>,
     pub include_timeline: Option<bool>,
     pub include_cis: Option<bool>,
     pub include_alerts: Option<bool>,
@@ -1062,6 +1140,15 @@ pub async fn save_report_schedule(
         "monthly" => "monthly",
         _ => "weekly",
     };
+    let lang = match body.language.as_deref().unwrap_or("en") {
+        "id" | "in" => "id",
+        _ => "en",
+    };
+    let format = match body.format.as_deref().unwrap_or("markdown") {
+        "json" => "json",
+        "html" => "html",
+        _ => "markdown",
+    };
     let existing: Option<(Option<String>,)> =
         sqlx::query_as("SELECT value FROM settings WHERE key = 'soc_report_schedule'")
             .fetch_optional(&ctx.db)
@@ -1075,6 +1162,8 @@ pub async fn save_report_schedule(
     let cfg = json!({
         "enabled": body.enabled.unwrap_or(false),
         "frequency": freq,
+        "language": lang,
+        "format": format,
         "includeTimeline": body.include_timeline.unwrap_or(true),
         "includeCis": body.include_cis.unwrap_or(true),
         "includeAlerts": body.include_alerts.unwrap_or(true),
@@ -1099,11 +1188,25 @@ pub async fn generate_compliance_summary(
     user: AuthUser,
 ) -> Result<impl IntoResponse, AppError> {
     user.require_permission("security", "read")?;
-    let markdown = build_executive_compliance_markdown(&ctx.db).await;
+    let raw: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT value FROM settings WHERE key = 'soc_report_schedule'")
+            .fetch_optional(&ctx.db)
+            .await
+            .unwrap_or(None);
+    let cfg = raw
+        .and_then(|(v,)| v)
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .unwrap_or_else(|| json!({}));
+    let lang = cfg["language"].as_str().unwrap_or("en");
+    let format = cfg["format"].as_str().unwrap_or("markdown");
+    let content = build_executive_compliance_report(&ctx.db, lang, format).await;
     Ok(ok(
         json!({
             "generatedAt": Utc::now().to_rfc3339(),
-            "markdown": markdown,
+            "language": lang,
+            "format": format,
+            "content": content,
+            "markdown": content,
         }),
         "Executive compliance report generated",
     ))

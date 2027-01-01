@@ -1173,8 +1173,12 @@ pub fn start_background_jobs(
             if !due {
                 continue;
             }
-            let report =
-                panelku_security::soc_live::build_executive_compliance_markdown(&db_rep).await;
+            let lang = cfg["language"].as_str().unwrap_or("en");
+            let format = cfg["format"].as_str().unwrap_or("markdown");
+            let report = panelku_security::soc_live::build_executive_compliance_report(
+                &db_rep, lang, format,
+            )
+            .await;
             dispatch_alerts(&db_rep, &vault_rep, &report).await;
             let now = Utc::now().to_rfc3339();
             cfg["lastSentAt"] = json!(now);
