@@ -1,0 +1,46 @@
+{
+  "common": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "refresh": "Refresh",
+    "close": "Close",
+    "confirm": "Confirm",
+    "loading": "Loading...",
+    "noData": "No data available",
+    "online": "Online",
+    "offline": "Offline"
+  },
+  "auth": {
+    "unauthorized": "Authentication required",
+    "forbidden": "Insufficient permissions",
+    "invalidApiKey": "Invalid API key",
+    "pairingCreated": "Mobile pairing token created"
+  },
+  "monitor": {
+    "cpu": "CPU",
+    "ram": "Memory",
+    "load": "Load Average",
+    "services": "Systemd Services",
+    "processes": "Top Processes",
+    "ramCleaned": "RAM cache cleaned"
+  },
+  "security": {
+    "xdrAlerts": "XDR Alerts",
+    "wafBlocked": "WAF Blocked",
+    "underAttackEnabled": "Under-Attack Shield enabled",
+    "underAttackDisabled": "Under-Attack Shield disabled",
+    "ipBlocked": "IP address blocked",
+    "ipUnblocked": "IP address unblocked"
+  },
+  "ops": {
+    "backupCreated": "Backup snapshot created",
+    "autoHealComplete": "Auto-Heal sweep completed",
+    "updateStarted": "Panel update job started"
+  },
+  "errors": {
+    "internal": "Internal server error",
+    "notFound": "Resource not found",
+    "badRequest": "Invalid request payload"
+  }
+}

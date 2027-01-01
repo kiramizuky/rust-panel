@@ -2624,6 +2624,122 @@ pub async fn revoke_scoped_token(
     Ok(ok(json!({ "id": id, "revoked": true }), "Scoped API token dicabut"))
 }
 
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MobilePairingBody {
+    pub base_url: Option<String>,
+    pub label: Option<String>,
+    pub tag: Option<String>,
+}
+
+fn percent_encode_uri_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+pub async fn create_mobile_pairing(
+    user: AuthUser,
+    State(ctx): State<AuthCtx>,
+    body: Option<Json<MobilePairingBody>>,
+) -> Result<impl IntoResponse, AppError> {
+    let body = body.map(|b| b.0).unwrap_or_default();
+    let base_url = body
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("https://panel.example.com")
+        .trim_end_matches('/')
+        .to_string();
+    let label = body
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("PanelKu Server")
+        .to_string();
+    let tag = body
+        .tag
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("production")
+        .to_string();
+
+    let clean_scopes: Vec<String> = if user.is_super_admin {
+        vec!["*:*".to_string()]
+    } else if user.permissions.is_empty() {
+        vec!["system:read".to_string(), "monitor:read".to_string()]
+    } else {
+        user.permissions.iter().cloned().collect()
+    };
+
+    let id = Uuid::new_v4().to_string();
+    let plaintext = format!("pk_tok_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let token_hash = panelku_core::audit::sha256_hex(plaintext.as_bytes());
+    let prefix: String = plaintext.chars().take(16).collect();
+    let now = Utc::now();
+    let expires_at = (now + chrono::Duration::days(365)).to_rfc3339();
+    let name = format!("PanelKu Mobile ({})", now.format("%Y-%m-%d %H:%M"));
+
+    let mut all = load_scoped_tokens_vec(&ctx.db).await?;
+    all.insert(
+        0,
+        json!({
+            "id": id,
+            "name": name,
+            "userId": user.id,
+            "username": user.username,
+            "tokenPrefix": prefix,
+            "tokenHash": token_hash,
+            "scopes": clean_scopes,
+            "expiresAt": expires_at,
+            "revoked": false,
+            "createdAt": now.to_rfc3339(),
+        }),
+    );
+    save_scoped_tokens_vec(&ctx.db, &all).await?;
+
+    let pairing_uri = format!(
+        "panelku://pair?url={}&key={}&label={}&tag={}",
+        percent_encode_uri_component(&base_url),
+        percent_encode_uri_component(&plaintext),
+        percent_encode_uri_component(&label),
+        percent_encode_uri_component(&tag),
+    );
+
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "auth.mobile_pairing",
+        "auth",
+        Some(id.clone()),
+        Some(json!({ "name": name, "label": label }).to_string()),
+    );
+
+    Ok(ok(
+        json!({
+            "id": id,
+            "pairingUri": pairing_uri,
+            "token": plaintext,
+            "prefix": prefix,
+            "label": label,
+            "baseUrl": base_url,
+            "tag": tag,
+            "expiresAt": expires_at,
+        }),
+        "Mobile pairing token created",
+    ))
+}
+
 pub async fn get_enterprise_policy(
     user: AuthUser,
     State(ctx): State<AuthCtx>,

@@ -150,6 +150,21 @@ where
             delete(system::delete_vault_secret),
         )
         .route("/api/system/locale", get(system::get_locale))
+        // Enterprise Multi-Tenant Quotas & Blue/Green Deployments
+        .route(
+            "/api/system/tenants/quotas",
+            get(system::list_tenant_quotas).post(system::upsert_tenant_quota),
+        )
+        .route(
+            "/api/system/tenants/quotas/{user_id}",
+            delete(system::delete_tenant_quota),
+        )
+        .route(
+            "/api/deploy/bluegreen/config",
+            get(system::get_bluegreen_config).post(system::save_bluegreen_config),
+        )
+        .route("/api/deploy/bluegreen/switch", post(system::switch_bluegreen_slot))
+        .route("/api/deploy/bluegreen/rollback", post(system::rollback_bluegreen_slot))
         // Terminal PTY
         .route(
             "/api/terminal/sessions",

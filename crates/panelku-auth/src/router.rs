@@ -55,6 +55,7 @@ where
             get(parity::list_scoped_tokens).post(parity::create_scoped_token),
         )
         .route("/api/auth/tokens/{id}", delete(parity::revoke_scoped_token))
+        .route("/api/auth/mobile-pairing", post(parity::create_mobile_pairing))
         // Users
         .route("/api/users", get(handlers::list_users).post(handlers::create_user))
         .route("/api/users/me/profile", put(handlers::update_my_profile))

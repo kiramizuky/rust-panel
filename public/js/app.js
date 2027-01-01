@@ -890,6 +890,7 @@ const LP = {
   },
 
   setLocale(lang) {
+    if (window.LP_I18N) return window.LP_I18N.setLocale(lang);
     const locale = lang === 'id' ? 'id' : 'en';
     localStorage.setItem('lp_locale', locale);
     this.applyLocale(locale);
@@ -897,16 +898,27 @@ const LP = {
   },
 
   toggleLocale() {
+    if (window.LP_I18N) return window.LP_I18N.toggleLocale();
     const current = localStorage.getItem('lp_locale') || 'en';
     this.setLocale(current === 'id' ? 'en' : 'id');
   },
 
-  t(key, fallback = '') {
+  t(key, paramsOrFallback = '') {
+    if (window.LP_I18N) return window.LP_I18N.t(key, paramsOrFallback);
     const locale = localStorage.getItem('lp_locale') || 'en';
+    if (this._i18n?.messages && typeof key === 'string' && key.includes('.')) {
+      const val = key.split('.').reduce((acc, part) => (acc && acc[part] !== undefined ? acc[part] : undefined), this._i18n.messages);
+      if (typeof val === 'string') {
+        const params = paramsOrFallback && typeof paramsOrFallback === 'object' ? paramsOrFallback : {};
+        return val.replace(/\{\{(\w+)\}\}/g, (_, tok) => (params[tok] !== undefined ? String(params[tok]) : `{{${tok}}}`));
+      }
+    }
+    const fallback = typeof paramsOrFallback === 'string' ? paramsOrFallback : '';
     return this.I18N[locale]?.[key] || this.I18N.en[key] || fallback || key;
   },
 
   applyLocale(locale) {
+    if (window.LP_I18N) return window.LP_I18N.applyLocale(locale);
     const dict = this.I18N[locale === 'id' ? 'id' : 'en'];
     if (!dict) return;
     document.documentElement.setAttribute('lang', locale === 'id' ? 'id' : 'en');
@@ -1793,12 +1805,6 @@ const LP = {
       }
     } catch (_) {}
     return this._i18n;
-  },
-
-  t(key, params = {}) {
-    let val = key.split('.').reduce((acc, part) => (acc && acc[part] !== undefined ? acc[part] : undefined), this._i18n.messages);
-    if (typeof val !== 'string') return key;
-    return val.replace(/\{\{(\w+)\}\}/g, (_, tok) => (params[tok] !== undefined ? String(params[tok]) : `{{${tok}}}`));
   },
 
   _pageChange(containerId, dir) {

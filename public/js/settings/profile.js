@@ -704,6 +704,37 @@ const ProfilePage = (() => {
     }
   }
 
+  async function generateMobilePairing() {
+    const btn = document.getElementById('btnGenMobilePair');
+    const input = document.getElementById('mobilePairingUri');
+    const copyBtn = document.getElementById('btnCopyPairingUri');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await LP.post('/auth/mobile-pairing', {
+        baseUrl: window.location.origin,
+        label: window.location.hostname || 'PanelKu Server',
+        tag: 'production',
+      });
+      if (res?.success && res.data?.pairingUri) {
+        if (input) input.value = res.data.pairingUri;
+        if (copyBtn) copyBtn.disabled = false;
+        LP.toast('Mobile pairing link generated', 'success');
+      } else {
+        LP.toast(res?.message || 'Failed to generate pairing link', 'error');
+      }
+    } catch (err) {
+      LP.toast(err.message || 'Error generating pairing link', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function copyPairingUri() {
+    const input = document.getElementById('mobilePairingUri');
+    if (!input || !input.value) return;
+    LP.copy(input.value, 'Pairing link copied to clipboard');
+  }
+
   return {
     init,
     updateProfile,
@@ -712,6 +743,8 @@ const ProfilePage = (() => {
     regenerateApiKey,
     toggleApiKeyVisibility,
     copyApiKey,
+    generateMobilePairing,
+    copyPairingUri,
     toggle2FA,
     confirmEnable2FA,
     toggleAiFields,

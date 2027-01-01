@@ -59,6 +59,9 @@
         <i class="bi bi-stack" id="taskDrawerIcon" style="font-size:16px;"></i>
         <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-primary d-none" id="taskDrawerBadge" style="font-size:10px;padding:3px 6px;margin-left:-8px;margin-top:6px;">0</span>
       </button>
+      <button class="btn-lp btn-lp-ghost btn-lp-sm" id="langToggleBtn" data-lp-click="LP.toggleLocale" title="Switch Language (EN/ID)" style="border-radius:9px;height:36px;padding:0 10px;display:flex;align-items:center;gap:5px;font-size:12px;font-weight:700;">
+        <i class="bi bi-translate"></i><span id="lpLangBadge">EN</span>
+      </button>
       <button class="btn-lp btn-lp-ghost btn-lp-sm" id="themeToggleBtn" data-lp-click="LP.toggleTheme" title="Toggle Dark/Light Mode" style="border-radius:50%;width:36px;height:36px;padding:0;display:flex;align-items:center;justify-content:center;">
         <i class="bi bi-moon-fill" id="themeIcon"></i>
       </button>
@@ -371,6 +374,7 @@
     })();
   </script>
   <script src="/js/app.js?v={{ assetVersion }}"></script>
+  <script src="/js/i18n.js?v={{ assetVersion }}"></script>
   <script src="/js/report-export.js?v={{ assetVersion }}"></script>
   <script src="/js/task-drawer.js?v={{ assetVersion }}"></script>
   {% block script %}{% endblock %}

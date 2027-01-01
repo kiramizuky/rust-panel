@@ -1,0 +1,46 @@
+{
+  "common": {
+    "save": "Simpan",
+    "cancel": "Batal",
+    "delete": "Hapus",
+    "refresh": "Muat Ulang",
+    "close": "Tutup",
+    "confirm": "Konfirmasi",
+    "loading": "Memuat...",
+    "noData": "Tidak ada data tersedia",
+    "online": "Online",
+    "offline": "Offline"
+  },
+  "auth": {
+    "unauthorized": "Autentikasi diperlukan",
+    "forbidden": "Izin tidak mencukupi",
+    "invalidApiKey": "API key tidak valid",
+    "pairingCreated": "Token pairing mobile berhasil dibuat"
+  },
+  "monitor": {
+    "cpu": "CPU",
+    "ram": "Memori",
+    "load": "Rata-rata Beban",
+    "services": "Layanan Systemd",
+    "processes": "Proses Teratas",
+    "ramCleaned": "Cache RAM dibersihkan"
+  },
+  "security": {
+    "xdrAlerts": "Alert XDR",
+    "wafBlocked": "WAF Terblokir",
+    "underAttackEnabled": "Perisai Under-Attack diaktifkan",
+    "underAttackDisabled": "Perisai Under-Attack dinonaktifkan",
+    "ipBlocked": "Alamat IP diblokir",
+    "ipUnblocked": "Blokir alamat IP dibuka"
+  },
+  "ops": {
+    "backupCreated": "Snapshot cadangan dibuat",
+    "autoHealComplete": "Pemulihan Auto-Heal selesai",
+    "updateStarted": "Pembaruan panel dimulai"
+  },
+  "errors": {
+    "internal": "Kesalahan internal server",
+    "notFound": "Sumber daya tidak ditemukan",
+    "badRequest": "Payload permintaan tidak valid"
+  }
+}

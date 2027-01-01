@@ -115,8 +115,48 @@ pub async fn get_panel_version(user: AuthUser) -> Result<impl IntoResponse, AppE
     ))
 }
 
-pub async fn get_locale() -> Result<impl IntoResponse, AppError> {
-    Ok(ok(json!({ "locale": "id", "supported": ["id", "en"] }), "Locale retrieved"))
+#[derive(Deserialize, Default)]
+pub struct LocaleQuery {
+    pub lang: Option<String>,
+}
+
+const LOCALE_EN_JSON: &str = include_str!("../../../locales/en.json");
+const LOCALE_ID_JSON: &str = include_str!("../../../locales/id.json");
+
+pub async fn get_locale(
+    Query(q): Query<LocaleQuery>,
+    headers: axum::http::HeaderMap,
+) -> Result<impl IntoResponse, AppError> {
+    let accept = headers
+        .get(axum::http::header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let requested = q
+        .lang
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(accept)
+        .to_ascii_lowercase();
+    let locale = if requested.starts_with("id") || requested.starts_with("in") {
+        "id"
+    } else {
+        "en"
+    };
+    let raw = if locale == "id" {
+        LOCALE_ID_JSON
+    } else {
+        LOCALE_EN_JSON
+    };
+    let messages: Value = serde_json::from_str(raw).unwrap_or_else(|_| json!({}));
+    Ok(ok(
+        json!({
+            "locale": locale,
+            "supported": ["en", "id"],
+            "messages": messages,
+        }),
+        "Locale retrieved",
+    ))
 }
 
 pub async fn privd_status(user: AuthUser) -> Result<impl IntoResponse, AppError> {
@@ -1854,4 +1894,285 @@ pub async fn get_topology(
         }),
         "Infrastructure topology retrieved",
     ))
+}
+
+// ── Fase 3: Enterprise Multi-Tenant Resource Quotas ──────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TenantQuotaBody {
+    pub user_id: String,
+    #[serde(default = "default_quota_cpu")]
+    pub max_cpu_percent: u32,
+    #[serde(default = "default_quota_ram")]
+    pub max_ram_mb: u64,
+    #[serde(default = "default_quota_disk")]
+    pub max_disk_gb: u64,
+    #[serde(default = "default_quota_count")]
+    pub max_websites: u32,
+    #[serde(default = "default_quota_count")]
+    pub max_containers: u32,
+    pub billing_webhook_url: Option<String>,
+}
+
+fn default_quota_cpu() -> u32 { 100 }
+fn default_quota_ram() -> u64 { 2048 }
+fn default_quota_disk() -> u64 { 20 }
+fn default_quota_count() -> u32 { 5 }
+
+async fn load_settings_json(db: &sqlx::SqlitePool, key: &str) -> Value {
+    let raw: Option<Option<String>> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = ?1")
+            .bind(key)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+    raw.flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!([]))
+}
+
+async fn save_settings_json(
+    db: &sqlx::SqlitePool,
+    key: &str,
+    category: &str,
+    val: &Value,
+) -> Result<(), AppError> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let encoded = serde_json::to_string(val).unwrap_or_else(|_| "{}".into());
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO settings (id, key, value, type, category, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'json', ?4, ?5, ?5)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(id)
+    .bind(key)
+    .bind(encoded)
+    .bind(category)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn list_tenant_quotas(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "read")?;
+    let val = load_settings_json(&ctx.db, "enterprise_tenant_quotas").await;
+    let quotas = if val.is_array() { val } else { json!([]) };
+    Ok(ok(json!({ "quotas": quotas }), "Tenant quotas retrieved"))
+}
+
+pub async fn upsert_tenant_quota(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+    Json(body): Json<TenantQuotaBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "manage")?;
+    let uid = body.user_id.trim();
+    if uid.is_empty() {
+        return Err(AppError::BadRequest("userId is required".into()));
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    let entry = json!({
+        "userId": uid,
+        "maxCpuPercent": body.max_cpu_percent.clamp(10, 6400),
+        "maxRamMb": body.max_ram_mb.clamp(128, 1_048_576),
+        "maxDiskGb": body.max_disk_gb.clamp(1, 100_000),
+        "maxWebsites": body.max_websites.clamp(1, 10_000),
+        "maxContainers": body.max_containers.clamp(1, 10_000),
+        "billingWebhookUrl": body.billing_webhook_url.unwrap_or_default().trim(),
+        "updatedAt": now,
+    });
+    let mut items = load_settings_json(&ctx.db, "enterprise_tenant_quotas")
+        .await
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if let Some(pos) = items
+        .iter()
+        .position(|v| v["userId"].as_str() == Some(uid))
+    {
+        items[pos] = entry.clone();
+    } else {
+        items.push(entry.clone());
+    }
+    save_settings_json(&ctx.db, "enterprise_tenant_quotas", "enterprise", &Value::Array(items)).await?;
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "tenant.quota.upsert",
+        "settings",
+        Some(uid.to_string()),
+        Some(entry.to_string()),
+    );
+    Ok(ok(entry, "Tenant quota saved"))
+}
+
+pub async fn delete_tenant_quota(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+    Path(user_id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("settings", "manage")?;
+    let mut items = load_settings_json(&ctx.db, "enterprise_tenant_quotas")
+        .await
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let before = items.len();
+    items.retain(|v| v["userId"].as_str() != Some(user_id.as_str()));
+    if items.len() == before {
+        return Err(AppError::NotFound("Tenant quota not found".into()));
+    }
+    save_settings_json(&ctx.db, "enterprise_tenant_quotas", "enterprise", &Value::Array(items)).await?;
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "tenant.quota.delete",
+        "settings",
+        Some(user_id.clone()),
+        None,
+    );
+    Ok(ok(json!({ "userId": user_id, "deleted": true }), "Tenant quota deleted"))
+}
+
+// ── Fase 3: Blue/Green & PR Preview Deployments ──────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlueGreenConfigBody {
+    pub domain: String,
+    #[serde(default = "default_bg_slot")]
+    pub active_slot: String,
+    #[serde(default = "default_blue_port")]
+    pub blue_port: u16,
+    #[serde(default = "default_green_port")]
+    pub green_port: u16,
+    #[serde(default = "default_health_path")]
+    pub health_check_path: String,
+    pub pr_preview_prefix: Option<String>,
+}
+
+fn default_bg_slot() -> String { "blue".into() }
+fn default_blue_port() -> u16 { 3001 }
+fn default_green_port() -> u16 { 3002 }
+fn default_health_path() -> String { "/health".into() }
+
+async fn load_bluegreen(db: &sqlx::SqlitePool) -> Value {
+    let v = load_settings_json(db, "enterprise_bluegreen_config").await;
+    if v.is_object() {
+        v
+    } else {
+        json!({
+            "domain": "",
+            "activeSlot": "blue",
+            "previousSlot": "green",
+            "bluePort": 3001,
+            "greenPort": 3002,
+            "healthCheckPath": "/health",
+            "prPreviewPrefix": "pr-",
+            "lastSwitchedAt": null
+        })
+    }
+}
+
+pub async fn get_bluegreen_config(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "read")?;
+    Ok(ok(load_bluegreen(&ctx.db).await, "Blue/Green deployment config retrieved"))
+}
+
+pub async fn save_bluegreen_config(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+    Json(body): Json<BlueGreenConfigBody>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "manage")?;
+    let slot = if body.active_slot.eq_ignore_ascii_case("green") {
+        "green"
+    } else {
+        "blue"
+    };
+    let prev = if slot == "blue" { "green" } else { "blue" };
+    let cfg = json!({
+        "domain": body.domain.trim(),
+        "activeSlot": slot,
+        "previousSlot": prev,
+        "bluePort": body.blue_port,
+        "greenPort": body.green_port,
+        "healthCheckPath": body.health_check_path.trim(),
+        "prPreviewPrefix": body.pr_preview_prefix.unwrap_or_else(|| "pr-".into()).trim(),
+        "updatedAt": chrono::Utc::now().to_rfc3339(),
+    });
+    save_settings_json(&ctx.db, "enterprise_bluegreen_config", "deploy", &cfg).await?;
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "deploy.bluegreen.save",
+        "websites",
+        Some(body.domain.trim().to_string()),
+        Some(cfg.to_string()),
+    );
+    Ok(ok(cfg, "Blue/Green deployment config saved"))
+}
+
+pub async fn switch_bluegreen_slot(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "manage")?;
+    let mut cfg = load_bluegreen(&ctx.db).await;
+    let current = cfg["activeSlot"].as_str().unwrap_or("blue").to_string();
+    let next = if current == "blue" { "green" } else { "blue" };
+    cfg["previousSlot"] = json!(current);
+    cfg["activeSlot"] = json!(next);
+    cfg["lastSwitchedAt"] = json!(chrono::Utc::now().to_rfc3339());
+    save_settings_json(&ctx.db, "enterprise_bluegreen_config", "deploy", &cfg).await?;
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "deploy.bluegreen.switch",
+        "websites",
+        cfg["domain"].as_str().map(str::to_string),
+        Some(json!({ "from": current, "to": next }).to_string()),
+    );
+    Ok(ok(cfg, "Blue/Green active slot switched"))
+}
+
+pub async fn rollback_bluegreen_slot(
+    user: AuthUser,
+    State(ctx): State<OpsCtx>,
+) -> Result<impl IntoResponse, AppError> {
+    user.require_permission("websites", "manage")?;
+    let mut cfg = load_bluegreen(&ctx.db).await;
+    let current = cfg["activeSlot"].as_str().unwrap_or("blue").to_string();
+    let prev = cfg["previousSlot"]
+        .as_str()
+        .unwrap_or(if current == "blue" { "green" } else { "blue" })
+        .to_string();
+    cfg["previousSlot"] = json!(current);
+    cfg["activeSlot"] = json!(prev);
+    cfg["lastSwitchedAt"] = json!(chrono::Utc::now().to_rfc3339());
+    save_settings_json(&ctx.db, "enterprise_bluegreen_config", "deploy", &cfg).await?;
+    panelku_core::audit::record_audit(
+        &ctx.db,
+        &user.id,
+        &user.username,
+        "deploy.bluegreen.rollback",
+        "websites",
+        cfg["domain"].as_str().map(str::to_string),
+        Some(json!({ "restored": prev }).to_string()),
+    );
+    Ok(ok(cfg, "Blue/Green slot rolled back"))
 }

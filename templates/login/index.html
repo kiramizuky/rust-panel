@@ -189,7 +189,10 @@
       </div>
 
       <!-- Right Column: Login Form (1/4 screen on desktop) -->
-      <div class="col-lg-3 col-md-12 form-column">
+      <div class="col-lg-3 col-md-12 form-column" style="position:relative;">
+        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="langToggleBtn" data-lp-click="LP.toggleLocale" title="Switch Language (EN/ID)" style="position:absolute;top:16px;right:16px;border-radius:9px;height:34px;padding:0 10px;display:flex;align-items:center;gap:5px;font-size:12px;font-weight:700;">
+          <i class="bi bi-translate"></i><span id="lpLangBadge">EN</span>
+        </button>
         <div class="login-card-right">
           <div class="text-center mb-4">
             <img src="/images/logo.png" alt="Panelku Logo" style="width: 54px; height: 54px; border-radius: 12px; object-fit: cover; box-shadow: 0 4px 15px rgba(0,0,0,0.6); margin-bottom: 15px;">
@@ -320,6 +323,7 @@
 
   <script src="/js/bootstrap.bundle.min.js"></script>
   <script src="/js/app.js?v={{ assetVersion }}"></script>
+  <script src="/js/i18n.js?v={{ assetVersion }}"></script>
   <script>
     // ── SSO/LDAP Provider Status Check ──
     // Fetches config on page load; shows buttons only if configured/enabled.

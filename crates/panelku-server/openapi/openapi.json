@@ -87,6 +87,10 @@
    "description": "Database credentials, explorer & backups"
   },
   {
+   "name": "deploy",
+   "description": "deploy endpoints (4 operations)"
+  },
+  {
    "name": "dns",
    "description": "dns endpoints (14 operations)"
   },
@@ -216,7 +220,7 @@
   },
   {
    "name": "system",
-   "description": "system endpoints (57 operations)"
+   "description": "system endpoints (60 operations)"
   },
   {
    "name": "system-probes",
@@ -3907,6 +3911,53 @@
      }
     ],
     "x-handler": "crates/panelku-auth/src/handlers.rs::logout_all"
+   }
+  },
+  "/api/auth/mobile-pairing": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "operationId": "parity_create_mobile_pairing",
+    "summary": "Create mobile pairing",
+    "description": "Handler: `parity::create_mobile_pairing` (crates/panelku-auth/src/parity.rs)",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MobilePairingBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful response (standard PanelKu envelope)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "500": {
+      "$ref": "#/components/responses/InternalError"
+     }
+    },
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-handler": "crates/panelku-auth/src/parity.rs::create_mobile_pairing"
    }
   },
   "/api/auth/passkey/{id}": {
@@ -12536,6 +12587,177 @@
      }
     ],
     "x-handler": "crates/panelku-data/src/database.rs::list_tables"
+   }
+  },
+  "/api/deploy/bluegreen/config": {
+   "get": {
+    "tags": [
+     "deploy"
+    ],
+    "operationId": "system_get_bluegreen_config",
+    "summary": "Get bluegreen config",
+    "description": "Handler: `system::get_bluegreen_config` (crates/panelku-ops/src/system.rs)\n\nRBAC: `websites:read`",
+    "responses": {
+     "200": {
+      "description": "Successful response (standard PanelKu envelope)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "500": {
+      "$ref": "#/components/responses/InternalError"
+     }
+    },
+    "x-rbac": [
+     "websites:read"
+    ],
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-handler": "crates/panelku-ops/src/system.rs::get_bluegreen_config"
+   },
+   "post": {
+    "tags": [
+     "deploy"
+    ],
+    "operationId": "system_save_bluegreen_config",
+    "summary": "Save bluegreen config",
+    "description": "Handler: `system::save_bluegreen_config` (crates/panelku-ops/src/system.rs)\n\nRBAC: `websites:manage`",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BlueGreenConfigBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful response (standard PanelKu envelope)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "500": {
+      "$ref": "#/components/responses/InternalError"
+     }
+    },
+    "x-rbac": [
+     "websites:manage"
+    ],
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-handler": "crates/panelku-ops/src/system.rs::save_bluegreen_config"
+   }
+  },
+  "/api/deploy/bluegreen/rollback": {
+   "post": {
+    "tags": [
+     "deploy"
+    ],
+    "operationId": "system_rollback_bluegreen_slot",
+    "summary": "Rollback bluegreen slot",
+    "description": "Handler: `system::rollback_bluegreen_slot` (crates/panelku-ops/src/system.rs)\n\nRBAC: `websites:manage`",
+    "responses": {
+     "200": {
+      "description": "Successful response (standard PanelKu envelope)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "500": {
+      "$ref": "#/components/responses/InternalError"
+     }
+    },
+    "x-rbac": [
+     "websites:manage"
+    ],
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-handler": "crates/panelku-ops/src/system.rs::rollback_bluegreen_slot"
+   }
+  },
+  "/api/deploy/bluegreen/switch": {
+   "post": {
+    "tags": [
+     "deploy"
+    ],
+    "operationId": "system_switch_bluegreen_slot",
+    "summary": "Switch bluegreen slot",
+    "description": "Handler: `system::switch_bluegreen_slot` (crates/panelku-ops/src/system.rs)\n\nRBAC: `websites:manage`",
+    "responses": {
+     "200": {
+      "description": "Successful response (standard PanelKu envelope)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "500": {
+      "$ref": "#/components/responses/InternalError"
+     }
+    },
+    "x-rbac": [
+     "websites:manage"
+    ],
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-handler": "crates/panelku-ops/src/system.rs::switch_bluegreen_slot"
    }
   },
   "/api/dns/{provider}/zones": {
@@ -32597,6 +32819,16 @@
     "operationId": "system_get_locale",
     "summary": "Get locale",
     "description": "Handler: `system::get_locale` (crates/panelku-ops/src/system.rs)",
+    "parameters": [
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "description": "Successful response (standard PanelKu envelope)",
@@ -32607,6 +32839,9 @@
         }
        }
       }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
      },
      "500": {
       "$ref": "#/components/responses/InternalError"
@@ -34445,6 +34680,153 @@
      }
     ],
     "x-handler": "crates/panelku-ops/src/system.rs::tailscale_up"
+   }
+  },
+  "/api/system/tenants/quotas": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "operationId": "system_list_tenant_quotas",
+    "summary": "List tenant quotas",
+    "description": "Handler: `system::list_tenant_quotas` (crates/panelku-ops/src/system.rs)\n\nRBAC: `settings:read`",
+    "responses": {
+     "200": {
+      "description": "Successful response (standard PanelKu envelope)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "500": {
+      "$ref": "#/components/responses/InternalError"
+     }
+    },
+    "x-rbac": [
+     "settings:read"
+    ],
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-handler": "crates/panelku-ops/src/system.rs::list_tenant_quotas"
+   },
+   "post": {
+    "tags": [
+     "system"
+    ],
+    "operationId": "system_upsert_tenant_quota",
+    "summary": "Upsert tenant quota",
+    "description": "Handler: `system::upsert_tenant_quota` (crates/panelku-ops/src/system.rs)\n\nRBAC: `settings:manage`",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TenantQuotaBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful response (standard PanelKu envelope)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "500": {
+      "$ref": "#/components/responses/InternalError"
+     }
+    },
+    "x-rbac": [
+     "settings:manage"
+    ],
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-handler": "crates/panelku-ops/src/system.rs::upsert_tenant_quota"
+   }
+  },
+  "/api/system/tenants/quotas/{user_id}": {
+   "delete": {
+    "tags": [
+     "system"
+    ],
+    "operationId": "system_delete_tenant_quota",
+    "summary": "Delete tenant quota",
+    "description": "Handler: `system::delete_tenant_quota` (crates/panelku-ops/src/system.rs)\n\nRBAC: `settings:manage`",
+    "parameters": [
+     {
+      "name": "user_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful response (standard PanelKu envelope)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "500": {
+      "$ref": "#/components/responses/InternalError"
+     }
+    },
+    "x-rbac": [
+     "settings:manage"
+    ],
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-handler": "crates/panelku-ops/src/system.rs::delete_tenant_quota"
    }
   },
   "/api/system/topology": {
@@ -41805,6 +42187,35 @@
     ],
     "x-rust-type": "crates/panelku-data/src/database.rs::BackupDbBody"
    },
+   "BlueGreenConfigBody": {
+    "type": "object",
+    "properties": {
+     "domain": {
+      "type": "string"
+     },
+     "activeSlot": {
+      "type": "string"
+     },
+     "bluePort": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "greenPort": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "healthCheckPath": {
+      "type": "string"
+     },
+     "prPreviewPrefix": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "domain"
+    ],
+    "x-rust-type": "crates/panelku-ops/src/system.rs::BlueGreenConfigBody"
+   },
    "BookmarkBody": {
     "type": "object",
     "properties": {
@@ -43325,6 +43736,15 @@
     ],
     "x-rust-type": "crates/panelku-data/src/litestream.rs::LitestreamConfig"
    },
+   "LocaleQuery": {
+    "type": "object",
+    "properties": {
+     "lang": {
+      "type": "string"
+     }
+    },
+    "x-rust-type": "crates/panelku-ops/src/system.rs::LocaleQuery"
+   },
    "LoginRequest": {
     "type": "object",
     "properties": {
@@ -43376,6 +43796,21 @@
      "path"
     ],
     "x-rust-type": "crates/panelku-ops/src/filemanager.rs::MkdirRequest"
+   },
+   "MobilePairingBody": {
+    "type": "object",
+    "properties": {
+     "baseUrl": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     },
+     "tag": {
+      "type": "string"
+     }
+    },
+    "x-rust-type": "crates/panelku-auth/src/parity.rs::MobilePairingBody"
    },
    "ModuleActionBody": {
     "type": "object",
@@ -44956,6 +45391,46 @@
     },
     "x-rust-type": "crates/panelku-plugins/src/advanced.rs::TasksQuery"
    },
+   "TenantQuotaBody": {
+    "type": "object",
+    "properties": {
+     "userId": {
+      "type": "string"
+     },
+     "maxCpuPercent": {
+      "type": "integer",
+      "format": "int32",
+      "minimum": 0
+     },
+     "maxRamMb": {
+      "type": "integer",
+      "format": "int64",
+      "minimum": 0
+     },
+     "maxDiskGb": {
+      "type": "integer",
+      "format": "int64",
+      "minimum": 0
+     },
+     "maxWebsites": {
+      "type": "integer",
+      "format": "int32",
+      "minimum": 0
+     },
+     "maxContainers": {
+      "type": "integer",
+      "format": "int32",
+      "minimum": 0
+     },
+     "billingWebhookUrl": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "userId"
+    ],
+    "x-rust-type": "crates/panelku-ops/src/system.rs::TenantQuotaBody"
+   },
    "ThreatMapQuery": {
     "type": "object",
     "properties": {
@@ -45682,12 +46157,12 @@
   }
  },
  "x-panelku-stats": {
-  "paths": 714,
-  "operations": 829,
-  "authenticated": 809,
-  "rbacGuarded": 776,
-  "withRequestBody": 299,
-  "schemas": 237,
+  "paths": 720,
+  "operations": 837,
+  "authenticated": 817,
+  "rbacGuarded": 783,
+  "withRequestBody": 302,
+  "schemas": 241,
   "unresolvedHandlers": 0
  }
 }
