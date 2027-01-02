@@ -7,7 +7,7 @@ use sqlx::SqlitePool;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::{cron, filemanager, monitor, system, terminal};
+use crate::{cron, filemanager, monitor, observability, system, terminal};
 
 #[derive(Clone)]
 pub struct OpsCtx {

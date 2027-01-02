@@ -132,7 +132,7 @@ pub async fn save_siem_config(
         if trimmed.is_empty() {
             String::new()
         } else {
-            ctx.vault.encrypt_secret(trimmed).map_err(AppError::Internal)?
+            ctx.vault.encrypt(trimmed).map_err(|e| AppError::Internal(e.to_string()))?
         }
     } else {
         existing["authHeaderEnc"].as_str().unwrap_or("").to_string()
@@ -236,13 +236,13 @@ pub async fn test_siem_forwarder(
 async fn get_or_create_audit_keypair(ctx: &SecurityCtx) -> Result<(String, String), AppError> {
     if let Some(cfg) = load_setting_json(&ctx.db, AUDIT_SIGNING_KEY_SETTING).await {
         if let (Some(pk), Some(sk_enc)) = (cfg["publicKey"].as_str(), cfg["secretKeyEnc"].as_str()) {
-            if let Ok(sk) = ctx.vault.decrypt_secret(sk_enc) {
+            if let Ok(sk) = ctx.vault.decrypt(sk_enc) {
                 return Ok((pk.to_string(), sk));
             }
         }
     }
     let (pk, sk) = signing::generate_keypair();
-    let sk_enc = ctx.vault.encrypt_secret(&sk).map_err(AppError::Internal)?;
+    let sk_enc = ctx.vault.encrypt(&sk).map_err(|e| AppError::Internal(e.to_string()))?;
     let val = json!({
         "algorithm": "Ed25519",
         "publicKey": pk,
