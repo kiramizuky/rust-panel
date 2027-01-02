@@ -715,6 +715,17 @@ const ProfilePage = (() => {
     const applyUri = (uri) => {
       if (input) input.value = uri;
       if (copyBtn) copyBtn.disabled = false;
+      const qrBox = document.getElementById('mobilePairingQrBox');
+      const qrImg = document.getElementById('mobilePairingQrImg');
+      if (qrBox && qrImg && window.PanelKuQR) {
+        try {
+          qrImg.src = window.PanelKuQR.toSvgDataUrl(uri, 4, 4);
+          qrBox.style.display = 'block';
+        } catch (err) {
+          qrBox.style.display = 'none';
+          console.warn('QR render skipped:', err);
+        }
+      }
       LP.toast('Mobile pairing link generated', 'success');
     };
     try {

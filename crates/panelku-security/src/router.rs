@@ -344,4 +344,23 @@ where
             "/api/soc/reports/send-now",
             post(soc_live::generate_compliance_summary),
         )
+        // Fase v11-1: SIEM, Signed Audit Export, Container Security Audit & JIT Approvals
+        .route(
+            "/api/soc/siem/config",
+            get(siem_jit::get_siem_config).post(siem_jit::save_siem_config),
+        )
+        .route("/api/soc/siem/test", post(siem_jit::test_siem_forwarder))
+        .route(
+            "/api/soc/audit/signed-export",
+            get(siem_jit::signed_audit_export),
+        )
+        .route("/api/soc/containers/audit", get(siem_jit::audit_containers))
+        .route(
+            "/api/soc/approvals",
+            get(siem_jit::list_approvals).post(siem_jit::create_approval),
+        )
+        .route(
+            "/api/soc/approvals/{id}/decision",
+            post(siem_jit::decide_approval),
+        )
 }

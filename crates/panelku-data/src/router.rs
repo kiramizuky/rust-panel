@@ -182,6 +182,8 @@ where
         .route("/api/backup/incremental/snapshots", get(backup::list_incremental_snapshots))
         .route("/api/backup/dr-drill", post(backup::run_dr_drill))
         .route("/api/backup/dr-drill/history", get(backup::dr_drill_history))
+        .route("/api/backup/verify-all", post(backup::verify_all_backups))
+        .route("/api/database/quick-health", get(backup::database_quick_health))
         // Litestream Continuous SQLite HA Replication (Fase v8-6)
         .route("/api/backup/litestream/status", get(litestream::get_status))
         .route("/api/backup/litestream/config", post(litestream::save_config))

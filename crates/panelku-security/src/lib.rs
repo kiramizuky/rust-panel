@@ -13,6 +13,7 @@ pub mod middleware;
 pub mod ransomware;
 pub mod router;
 pub mod secops;
+pub mod siem_jit;
 pub mod soar;
 pub mod soc_live;
 pub mod updater;

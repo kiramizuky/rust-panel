@@ -337,6 +337,10 @@
                 <input type="text" id="mobilePairingUri" class="lp-input font-mono flex-fill" readonly placeholder="Click Generate Pairing Link to issue a scoped mobile token..." style="min-width:220px;">
                 <button type="button" class="btn-lp btn-lp-ghost" data-lp-click="ProfilePage.copyPairingUri" id="btnCopyPairingUri" disabled style="padding:0 14px; border:1px solid var(--pk-border);"><i class="bi bi-clipboard me-1"></i> Copy</button>
               </div>
+              <div id="mobilePairingQrBox" class="mt-3 p-3 rounded text-center" style="display:none; background:var(--pk-surface-2); border:1px solid var(--pk-border);">
+                <img id="mobilePairingQrImg" src="" alt="PanelKu Mobile Pairing QR" style="background:#ffffff; padding:8px; border-radius:10px; width:196px; height:196px; max-width:100%; object-fit:contain; image-rendering:pixelated;">
+                <div class="text-muted mt-2" style="font-size:11px;">Scan this QR code from <strong>PanelKu Android</strong> &rarr; Fleet &rarr; Add Server &rarr; <strong>Scan QR</strong></div>
+              </div>
               <small class="text-muted d-block mt-2" style="font-size:11px;">Open this <span class="font-mono">panelku://pair?...</span> link on your Android device or tap <strong>Paste Pairing Link</strong> inside Fleet &rarr; Add Server.</small>
             </div>
           </div>
@@ -382,6 +386,7 @@
     }
   });
 </script>
+<script src="/js/qr-mini.js?v={{ assetVersion }}"></script>
 <script src="/js/settings/profile.js?v={{ assetVersion }}"></script>
 
 {% endblock %}
