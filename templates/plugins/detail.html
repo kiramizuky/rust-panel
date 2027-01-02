@@ -423,13 +423,47 @@
 
       if (mode === 'docker_app') {
         const dk = d.docker || {};
+        const discovered = LP.asArray(d.discoveredContainers);
+        const activeName = d.container || pluginId;
         box.innerHTML = `
           <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
             <div>
-              <h5 style="font-size:15px;font-weight:700;margin:0;">Container Configuration (${LP.escHtml(d.container || pluginId)})</h5>
+              <h5 style="font-size:15px;font-weight:700;margin:0;">Container Configuration (${LP.escHtml(activeName)})</h5>
               <small class="text-muted">Persistent Data Directory: <code>${LP.escHtml(d.dataDir || '')}</code> · Status: <strong>${LP.escHtml(dk.status || 'not created')}</strong></small>
             </div>
+            ${dk.exists ? `
+              <div class="d-flex gap-1">
+                <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm dk-act" data-cname="${LP.escHtml(activeName)}" data-act="start">Start</button>
+                <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm dk-act" data-cname="${LP.escHtml(activeName)}" data-act="restart">Restart</button>
+                <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-warning dk-act" data-cname="${LP.escHtml(activeName)}" data-act="stop">Stop</button>
+                <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm dk-logs" data-cname="${LP.escHtml(activeName)}">Logs</button>
+              </div>` : ''}
           </div>
+          ${discovered.length > 0 ? `
+            <div class="mb-3 p-3 rounded" style="background:var(--pk-surface-2);border:1px solid var(--glass-border);">
+              <div class="fw-semibold small mb-2"><i class="bi bi-search text-info me-1"></i> Discovered Docker Containers on Host (${discovered.length})</div>
+              <div class="table-responsive">
+                <table class="lp-table" style="font-size:12px;">
+                  <thead><tr><th>Name</th><th>Image</th><th>Status</th><th>Ports</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    ${discovered.map(c => `
+                      <tr>
+                        <td><strong>${LP.escHtml(c.name)}</strong> ${c.name === activeName ? '<span class="lp-badge lp-badge-success ms-1">Active</span>' : ''}</td>
+                        <td class="font-mono">${LP.escHtml(c.image || '')}</td>
+                        <td>${badgeForStatus(c.running ? 'running' : 'stopped')} <small class="text-muted">${LP.escHtml(c.status || '')}</small></td>
+                        <td class="font-mono" style="font-size:11px;">${LP.escHtml(c.ports || '-')}</td>
+                        <td class="d-flex gap-1 flex-wrap">
+                          ${c.name !== activeName ? `<button type="button" class="btn-lp btn-lp-primary btn-lp-sm dk-attach" data-cname="${LP.escHtml(c.name)}">Attach</button>` : ''}
+                          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm dk-act" data-cname="${LP.escHtml(c.name)}" data-act="${c.running ? 'restart' : 'start'}">${c.running ? 'Restart' : 'Start'}</button>
+                          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-warning dk-act" data-cname="${LP.escHtml(c.name)}" data-act="stop">Stop</button>
+                          <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm dk-logs" data-cname="${LP.escHtml(c.name)}">Logs</button>
+                        </td>
+                      </tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>` : ''}
+          <pre id="dkLogsOut" class="d-none mb-3" style="background:var(--pk-surface-2);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;max-height:240px;overflow:auto;"></pre>
           <div class="row g-3">
             <div class="col-12 col-md-4">
               <label class="lp-label">Host Port Mapping</label>
@@ -454,6 +488,24 @@
           callOp('deploy_configured', {
             port: Number(document.getElementById('dkHostPort').value || 8080),
             envVars: document.getElementById('dkEnvVars').value,
+          });
+        });
+        box.querySelectorAll('.dk-attach').forEach(btn => {
+          btn.addEventListener('click', () => callOp('attach_container', { container: btn.dataset.cname }));
+        });
+        box.querySelectorAll('.dk-act').forEach(btn => {
+          btn.addEventListener('click', () => callOp('container_action', { container: btn.dataset.cname, action: btn.dataset.act }));
+        });
+        box.querySelectorAll('.dk-logs').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const r = await LP.post(`/plugins/${encodeURIComponent(pluginId)}/op`, { op: 'container_logs', params: { container: btn.dataset.cname } });
+            const el = document.getElementById('dkLogsOut');
+            if (el && r?.success) {
+              el.classList.remove('d-none');
+              el.textContent = r.data?.logs || '(no logs)';
+            } else {
+              LP.toast(r?.message || 'Failed loading logs', 'error');
+            }
           });
         });
         return;
@@ -504,7 +556,12 @@
         box.innerHTML = `
           <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
             <h5 style="font-size:15px;font-weight:700;margin:0;"><i class="bi bi-shield-shaded text-danger me-1"></i> WireGuard VPN Peers &amp; Keys</h5>
-            <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="wgGenKeysBtn"><i class="bi bi-key me-1"></i> Generate Keypair</button>
+            <div class="d-flex gap-2 flex-wrap">
+              <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm wg-if-act" data-act="up">Start wg0</button>
+              <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm wg-if-act" data-act="restart">Restart</button>
+              <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-warning wg-if-act" data-act="down">Stop</button>
+              <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="wgGenKeysBtn"><i class="bi bi-key me-1"></i> Generate Keypair</button>
+            </div>
           </div>
           <div id="wgKeyResult" class="mb-3 d-none p-2 rounded font-mono" style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.25);font-size:11.5px;"></div>
           <div class="row g-2 mb-3">
@@ -514,6 +571,9 @@
             <div class="col-12 col-md-2"><button type="button" class="btn-lp btn-lp-primary btn-lp-sm w-100" id="wgAddPeerBtn">Add Peer</button></div>
           </div>
           <pre style="background:var(--pk-surface-2);border-radius:8px;padding:12px;font-family:monospace;font-size:11.5px;max-height:240px;overflow:auto;">${LP.escHtml((d.show || '').trim() || 'WireGuard interface inactive or wg not installed.')}</pre>`;
+        box.querySelectorAll('.wg-if-act').forEach(btn => {
+          btn.addEventListener('click', () => callOp('toggle_interface', { action: btn.dataset.act }));
+        });
         document.getElementById('wgGenKeysBtn')?.addEventListener('click', async () => {
           const r = await LP.post(`/plugins/${encodeURIComponent(pluginId)}/op`, { op: 'gen_keys', params: {} });
           if (r?.success && r.data) {
@@ -534,57 +594,109 @@
 
       if (mode === 'php') {
         const exts = LP.asArray(d.extensions);
+        const versions = LP.asArray(d.versions);
+        const installedVersions = versions.filter(v => v.installed);
         box.innerHTML = `
           <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
             <div>
-              <h5 style="font-size:15px;font-weight:700;margin:0;"><i class="bi bi-filetype-php text-info me-1"></i> PHP &amp; Extensions Manager</h5>
+              <h5 style="font-size:15px;font-weight:700;margin:0;"><i class="bi bi-filetype-php text-info me-1"></i> Multi-PHP &amp; Extensions Manager</h5>
               <small class="text-muted">${LP.escHtml(d.version || 'PHP not detected')}</small>
             </div>
-            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="phpRestartFpmBtn"><i class="bi bi-arrow-repeat me-1"></i> Restart PHP-FPM</button>
+            <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm" id="phpRestartFpmBtn"><i class="bi bi-arrow-repeat me-1"></i> Restart All PHP-FPM</button>
           </div>
-          <div class="d-flex gap-2 mb-3">
+          <div class="table-responsive mb-3">
+            <table class="lp-table" style="font-size:12px;">
+              <thead><tr><th>Version</th><th>Status</th><th>PHP-FPM</th><th>Actions</th></tr></thead>
+              <tbody>
+                ${versions.length === 0 ? '<tr><td colspan="4" class="text-muted text-center py-2">No PHP version matrix available.</td></tr>' : versions.map(v => `
+                  <tr>
+                    <td><strong class="font-mono">PHP ${LP.escHtml(v.version)}</strong> ${v.isDefault ? '<span class="lp-badge lp-badge-primary ms-1">Default CLI</span>' : ''}</td>
+                    <td>${v.installed ? '<span class="lp-badge lp-badge-success">Installed</span>' : '<span class="lp-badge lp-badge-ghost">Not Installed</span>'}</td>
+                    <td>${v.installed ? (v.fpmActive ? '<span class="lp-badge lp-badge-success">Active</span>' : '<span class="lp-badge lp-badge-warning">Inactive</span>') : '-'}</td>
+                    <td class="d-flex gap-1 flex-wrap">
+                      ${v.installed ? `
+                        ${!v.isDefault ? `<button type="button" class="btn-lp btn-lp-ghost btn-lp-sm php-def-btn" data-ver="${LP.escHtml(v.version)}">Set Default</button>` : ''}
+                        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm php-fpm-btn" data-ver="${LP.escHtml(v.version)}" data-act="restart">Restart FPM</button>
+                        <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-danger php-uninst-btn" data-ver="${LP.escHtml(v.version)}">Uninstall</button>
+                      ` : `
+                        <button type="button" class="btn-lp btn-lp-primary btn-lp-sm php-inst-btn" data-ver="${LP.escHtml(v.version)}">Install PHP ${LP.escHtml(v.version)}</button>
+                      `}
+                    </td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+          <div class="d-flex gap-2 mb-3 flex-wrap">
+            <select id="phpExtVer" class="form-control lp-input" style="max-width:150px;">
+              <option value="">Default PHP</option>
+              ${installedVersions.map(v => `<option value="${LP.escHtml(v.version)}">PHP ${LP.escHtml(v.version)}</option>`).join('')}
+            </select>
             <input type="text" id="phpExtInput" class="form-control lp-input" style="max-width:260px;" placeholder="Extension (e.g. intl, imagick, gd)">
             <button type="button" class="btn-lp btn-lp-primary btn-lp-sm" id="phpInstallExtBtn">Install Extension</button>
           </div>
           <div class="d-flex flex-wrap gap-1">
             ${exts.map(e => `<span class="lp-badge lp-badge-ghost font-mono">${LP.escHtml(e)}</span>`).join('') || '<span class="text-muted small">No extensions listed.</span>'}
           </div>`;
-        document.getElementById('phpInstallExtBtn')?.addEventListener('click', () => callOp('install_ext', { extension: document.getElementById('phpExtInput').value }));
+        document.getElementById('phpInstallExtBtn')?.addEventListener('click', () => callOp('install_ext', {
+          extension: document.getElementById('phpExtInput').value,
+          version: document.getElementById('phpExtVer')?.value || '',
+        }));
         document.getElementById('phpRestartFpmBtn')?.addEventListener('click', () => callOp('restart_fpm', {}));
+        box.querySelectorAll('.php-inst-btn').forEach(b => b.addEventListener('click', () => callOp('install_version', { version: b.dataset.ver })));
+        box.querySelectorAll('.php-uninst-btn').forEach(b => b.addEventListener('click', () => {
+          if (confirm(`Uninstall PHP ${b.dataset.ver}?`)) callOp('uninstall_version', { version: b.dataset.ver });
+        }));
+        box.querySelectorAll('.php-def-btn').forEach(b => b.addEventListener('click', () => callOp('set_default_version', { version: b.dataset.ver })));
+        box.querySelectorAll('.php-fpm-btn').forEach(b => b.addEventListener('click', () => callOp('control_fpm', { version: b.dataset.ver, action: b.dataset.act })));
         return;
       }
 
       if (mode === 'pm2') {
         const procs = LP.asArray(d.processes);
+        const users = LP.asArray(d.detectedUsers);
+        const userOpts = users.length > 0 ? users : ['root'];
         box.innerHTML = `
-          <h5 style="font-size:15px;font-weight:700;margin-bottom:12px;"><i class="bi bi-activity text-success me-1"></i> PM2 Process Manager</h5>
+          <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+            <h5 style="font-size:15px;font-weight:700;margin:0;"><i class="bi bi-activity text-success me-1"></i> PM2 Process Manager (Multi-User)</h5>
+            <small class="text-muted">Scanning root &amp; /home/*/.pm2</small>
+          </div>
           <div class="row g-2 mb-3">
-            <div class="col-12 col-md-5"><input type="text" id="pm2Script" class="form-control lp-input" placeholder="/var/www/app/server.js"></div>
-            <div class="col-12 col-md-4"><input type="text" id="pm2Name" class="form-control lp-input" placeholder="App Name"></div>
+            <div class="col-12 col-md-4"><input type="text" id="pm2Script" class="form-control lp-input" placeholder="/var/www/app/server.js"></div>
+            <div class="col-12 col-md-3"><input type="text" id="pm2Name" class="form-control lp-input" placeholder="App Name"></div>
+            <div class="col-12 col-md-2">
+              <select id="pm2User" class="form-control lp-input font-mono">
+                ${userOpts.map(u => `<option value="${LP.escHtml(u)}">${LP.escHtml(u)}</option>`).join('')}
+              </select>
+            </div>
             <div class="col-12 col-md-3"><button type="button" class="btn-lp btn-lp-primary btn-lp-sm w-100" id="pm2StartBtn">Start Process</button></div>
           </div>
           <div class="table-responsive">
             <table class="lp-table" style="font-size:12px;">
-              <thead><tr><th>Name</th><th>PID</th><th>Status</th><th>CPU</th><th>Mem</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Name</th><th>User</th><th>PID</th><th>Status</th><th>CPU</th><th>Mem</th><th>Actions</th></tr></thead>
               <tbody>
-                ${procs.length === 0 ? '<tr><td colspan="6" class="text-center text-muted py-3">No PM2 processes running.</td></tr>' : procs.map(p => `
+                ${procs.length === 0 ? '<tr><td colspan="7" class="text-center text-muted py-3">No PM2 processes running across root or non-root users.</td></tr>' : procs.map(p => `
                   <tr>
                     <td><strong>${LP.escHtml(p.name)}</strong></td>
+                    <td><span class="lp-badge lp-badge-ghost font-mono">${LP.escHtml(p.user || 'root')}</span></td>
                     <td class="font-mono">${p.pid || '-'}</td>
                     <td>${badgeForStatus(p.status)}</td>
                     <td>${p.cpu || 0}%</td>
                     <td>${p.memoryMb || 0} MB</td>
                     <td>
-                      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm pm2-op" data-op="restart_app" data-name="${LP.escHtml(p.name)}">Restart</button>
-                      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-warning pm2-op" data-op="stop_app" data-name="${LP.escHtml(p.name)}">Stop</button>
-                      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-danger pm2-op" data-op="delete_app" data-name="${LP.escHtml(p.name)}">Delete</button>
+                      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm pm2-op" data-op="restart_app" data-name="${LP.escHtml(p.name)}" data-user="${LP.escHtml(p.user || 'root')}">Restart</button>
+                      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-warning pm2-op" data-op="stop_app" data-name="${LP.escHtml(p.name)}" data-user="${LP.escHtml(p.user || 'root')}">Stop</button>
+                      <button type="button" class="btn-lp btn-lp-ghost btn-lp-sm text-danger pm2-op" data-op="delete_app" data-name="${LP.escHtml(p.name)}" data-user="${LP.escHtml(p.user || 'root')}">Delete</button>
                     </td>
                   </tr>`).join('')}
               </tbody>
             </table>
           </div>`;
-        document.getElementById('pm2StartBtn')?.addEventListener('click', () => callOp('start_app', { script: document.getElementById('pm2Script').value, name: document.getElementById('pm2Name').value }));
-        box.querySelectorAll('.pm2-op').forEach(b => b.addEventListener('click', () => callOp(b.dataset.op, { name: b.dataset.name })));
+        document.getElementById('pm2StartBtn')?.addEventListener('click', () => callOp('start_app', {
+          script: document.getElementById('pm2Script').value,
+          name: document.getElementById('pm2Name').value,
+          user: document.getElementById('pm2User')?.value || 'root',
+        }));
+        box.querySelectorAll('.pm2-op').forEach(b => b.addEventListener('click', () => callOp(b.dataset.op, { name: b.dataset.name, user: b.dataset.user || 'root' })));
         return;
       }
 

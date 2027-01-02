@@ -10,12 +10,208 @@ use serde_json::{json, Value};
 
 use panelku_auth::AuthUser;
 use panelku_core::{
-    distro::{pkg_install_cmd, service_control, service_is_active},
-    guard::run_safe_command,
+    distro::{detect_pm, pkg_install_cmd, service_control, service_is_active, PackageManager},
+    guard::{run_safe_command, CommandOutput},
     http::{probe_url, request_json},
     response::ok,
     AppError,
 };
+
+const SUPPORTED_PHP_VERSIONS: &[&str] = &["7.4", "8.0", "8.1", "8.2", "8.3", "8.4"];
+
+fn valid_php_version(v: &str) -> bool {
+    SUPPORTED_PHP_VERSIONS.contains(&v.trim())
+}
+
+fn valid_linux_user(u: &str) -> bool {
+    let s = u.trim();
+    !s.is_empty()
+        && s.len() <= 64
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn docker_plugin_keywords(id: &str) -> (&'static str, u16, &'static [&'static str]) {
+    match id {
+        "adguard-manager" => ("adguard-app", 3000, &["adguard"]),
+        "db-admin-manager" => ("adminer-app", 8082, &["adminer", "phpmyadmin"]),
+        "home-assistant-manager" => ("homeassistant", 8123, &["homeassistant", "home-assistant"]),
+        "media-cloud-manager" => ("jellyfin", 8096, &["jellyfin", "plex", "emby"]),
+        "minio-manager" => ("minio-app", 9001, &["minio"]),
+        "nextcloud-manager" => ("nextcloud-app", 8088, &["nextcloud"]),
+        _ => ("uptime-kuma", 3001, &["uptime-kuma"]),
+    }
+}
+
+async fn discover_matching_containers(keywords: &[&str]) -> Vec<Value> {
+    let out = run_safe_command(
+        "docker",
+        &["ps", "-a", "--format", "{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"],
+        4000,
+    )
+    .await;
+    if !out.ok {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for line in out.stdout.lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() < 4 {
+            continue;
+        }
+        let cid = parts[0].trim();
+        let name = parts[1].trim();
+        let image = parts[2].trim();
+        let status = parts[3].trim();
+        let ports = parts.get(4).map(|s| s.trim()).unwrap_or("");
+        let name_low = name.to_lowercase();
+        let image_low = image.to_lowercase();
+        if keywords
+            .iter()
+            .any(|kw| name_low.contains(kw) || image_low.contains(kw))
+        {
+            let running = status.to_lowercase().starts_with("up");
+            found.push(json!({
+                "id": cid,
+                "name": name,
+                "image": image,
+                "status": status,
+                "running": running,
+                "ports": ports,
+            }));
+        }
+    }
+    found
+}
+
+async fn discover_pm2_homes(cfg: &Value) -> Vec<(String, String)> {
+    let mut homes: Vec<(String, String)> = Vec::new();
+    let mut push_unique = |user: String, home: String| {
+        if valid_linux_user(&user) && !homes.iter().any(|(u, _)| u == &user) {
+            homes.push((user, home));
+        }
+    };
+
+    if std::path::Path::new("/root/.pm2").exists() {
+        push_unique("root".into(), "/root/.pm2".into());
+    }
+    if let Ok(mut rd) = tokio::fs::read_dir("/home").await {
+        let mut users = Vec::new();
+        while let Ok(Some(entry)) = rd.next_entry().await {
+            if entry.path().is_dir() {
+                let u = entry.file_name().to_string_lossy().to_string();
+                let pm2_dir = format!("/home/{u}/.pm2");
+                if valid_linux_user(&u) && std::path::Path::new(&pm2_dir).exists() {
+                    users.push((u, pm2_dir));
+                }
+            }
+        }
+        users.sort_by(|a, b| a.0.cmp(&b.0));
+        for (u, p) in users {
+            push_unique(u, p);
+        }
+    }
+    if let Some(custom_user) = cfg["pm2User"].as_str().map(str::trim) {
+        if valid_linux_user(custom_user) {
+            let p = if custom_user == "root" {
+                "/root/.pm2".to_string()
+            } else {
+                format!("/home/{custom_user}/.pm2")
+            };
+            push_unique(custom_user.to_string(), p);
+        }
+    }
+    if homes.is_empty() {
+        homes.push(("root".into(), "/root/.pm2".into()));
+    }
+    homes
+}
+
+async fn list_linux_home_users() -> Vec<String> {
+    let mut users = vec!["root".to_string()];
+    if let Ok(mut rd) = tokio::fs::read_dir("/home").await {
+        while let Ok(Some(entry)) = rd.next_entry().await {
+            if entry.path().is_dir() {
+                let u = entry.file_name().to_string_lossy().to_string();
+                if valid_linux_user(&u) && !users.contains(&u) {
+                    users.push(u);
+                }
+            }
+        }
+    }
+    users
+}
+
+fn pm2_home_for_user(user: &str) -> String {
+    if user == "root" {
+        "/root/.pm2".to_string()
+    } else {
+        format!("/home/{user}/.pm2")
+    }
+}
+
+async fn run_pm2_as_user(
+    user: &str,
+    pm2_home: &str,
+    pm2_args: &[&str],
+    timeout_ms: u64,
+) -> CommandOutput {
+    if !valid_linux_user(user) {
+        return CommandOutput {
+            ok: false,
+            stdout: String::new(),
+            stderr: "Invalid Linux user".into(),
+            exit_code: 1,
+        };
+    }
+    // Resolve node/pm2 from system PATH, NVM, or npm-global without interpolating untrusted args.
+    let script = r#"
+PM2_HOME="$1"; shift
+export PM2_HOME
+export PATH="/usr/local/bin:/usr/bin:/bin:$HOME/.npm-global/bin:$PATH"
+for d in "$HOME"/.nvm/versions/node/*/bin /root/.nvm/versions/node/*/bin; do
+  if [ -d "$d" ]; then export PATH="$d:$PATH"; fi
+done
+if ! command -v pm2 >/dev/null 2>&1; then
+  echo "pm2 binary not found" >&2
+  exit 127
+fi
+exec pm2 "$@"
+"#;
+    if user == "root" {
+        let mut args: Vec<&str> = vec!["-c", script, "_", pm2_home];
+        args.extend_from_slice(pm2_args);
+        run_safe_command("sh", &args, timeout_ms).await
+    } else {
+        let mut args: Vec<&str> = vec!["-s", "/bin/sh", user, "-c", script, "_", pm2_home];
+        args.extend_from_slice(pm2_args);
+        run_safe_command("su", &args, timeout_ms).await
+    }
+}
+
+async fn detect_rclone_conf_path() -> String {
+    let root_conf = "/root/.config/rclone/rclone.conf";
+    if std::path::Path::new(root_conf).exists() {
+        return root_conf.to_string();
+    }
+    if let Ok(mut rd) = tokio::fs::read_dir("/home").await {
+        let mut found = Vec::new();
+        while let Ok(Some(entry)) = rd.next_entry().await {
+            if entry.path().is_dir() {
+                let u = entry.file_name().to_string_lossy().to_string();
+                let candidate = format!("/home/{u}/.config/rclone/rclone.conf");
+                if valid_linux_user(&u) && std::path::Path::new(&candidate).exists() {
+                    found.push(candidate);
+                }
+            }
+        }
+        found.sort();
+        if let Some(first) = found.into_iter().next() {
+            return first;
+        }
+    }
+    root_conf.to_string()
+}
 
 use crate::router::PluginsCtx;
 
@@ -92,23 +288,14 @@ fn fixed_config_path(id: &str) -> Option<&'static str> {
 }
 
 async fn detect_php_ini_path() -> String {
-    if let Ok(mut rd) = tokio::fs::read_dir("/etc/php").await {
-        let mut versions = Vec::new();
-        while let Ok(Some(e)) = rd.next_entry().await {
-            if e.path().is_dir() {
-                versions.push(e.file_name().to_string_lossy().to_string());
-            }
+    for v in SUPPORTED_PHP_VERSIONS.iter().rev() {
+        let fpm_ini = format!("/etc/php/{v}/fpm/php.ini");
+        if std::path::Path::new(&fpm_ini).exists() {
+            return fpm_ini;
         }
-        versions.sort();
-        if let Some(v) = versions.pop() {
-            let fpm_ini = format!("/etc/php/{v}/fpm/php.ini");
-            if std::path::Path::new(&fpm_ini).exists() {
-                return fpm_ini;
-            }
-            let cli_ini = format!("/etc/php/{v}/cli/php.ini");
-            if std::path::Path::new(&cli_ini).exists() {
-                return cli_ini;
-            }
+        let cli_ini = format!("/etc/php/{v}/cli/php.ini");
+        if std::path::Path::new(&cli_ini).exists() {
+            return cli_ini;
         }
     }
     "/etc/php.ini".to_string()
@@ -191,6 +378,8 @@ pub async fn get_plugin_workspace(
     let mut cfg_path = fixed_config_path(&id).map(String::from);
     if id == "php-manager" {
         cfg_path = Some(detect_php_ini_path().await);
+    } else if id == "rclone-manager" || id == "rclone-backuper" {
+        cfg_path = Some(detect_rclone_conf_path().await);
     }
     let cfg_content = match &cfg_path {
         Some(p) => tokio::fs::read_to_string(p).await.unwrap_or_default(),
@@ -199,7 +388,17 @@ pub async fn get_plugin_workspace(
 
     let (mode, data) = match id.as_str() {
         "adguard-manager" => {
-            let docker = docker_inspect_summary("adguard-app").await;
+            let (_, _, keywords) = docker_plugin_keywords("adguard-manager");
+            let discovered = discover_matching_containers(keywords).await;
+            let configured_name = cfg["containerName"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let mut active_container = configured_name.unwrap_or("adguard-app").to_string();
+            let mut docker = docker_inspect_summary(&active_container).await;
+            if !docker["exists"].as_bool().unwrap_or(false) {
+                if let Some(first_name) = discovered.first().and_then(|c| c["name"].as_str()) {
+                    active_container = first_name.to_string();
+                    docker = docker_inspect_summary(&active_container).await;
+                }
+            }
             let status_res = adguard_api_req(&ctx, &cfg, "GET", "/control/status", None).await;
             let stats_res = adguard_api_req(&ctx, &cfg, "GET", "/control/stats", None).await;
             let dns_res = adguard_api_req(&ctx, &cfg, "GET", "/control/dns_info", None).await;
@@ -225,6 +424,8 @@ pub async fn get_plugin_workspace(
             (
                 "adguard",
                 json!({
+                    "container": active_container,
+                    "discoveredContainers": discovered,
                     "docker": docker,
                     "apiReachable": api_reachable,
                     "needsAuth": needs_auth,
@@ -248,23 +449,29 @@ pub async fn get_plugin_workspace(
         | "minio-manager"
         | "nextcloud-manager"
         | "uptime-kuma-manager" => {
-            let (container, default_port) = match id.as_str() {
-                "db-admin-manager" => ("adminer-app", 8082),
-                "home-assistant-manager" => ("homeassistant", 8123),
-                "media-cloud-manager" => ("jellyfin", 8096),
-                "minio-manager" => ("minio-app", 9001),
-                "nextcloud-manager" => ("nextcloud-app", 8088),
-                _ => ("uptime-kuma", 3001),
-            };
-            let docker = docker_inspect_summary(container).await;
+            let (default_container, default_port, keywords) = docker_plugin_keywords(&id);
+            let discovered = discover_matching_containers(keywords).await;
+            let configured_name = cfg["containerName"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let mut active_container = configured_name.unwrap_or(default_container).to_string();
+            let mut docker = docker_inspect_summary(&active_container).await;
+            if !docker["exists"].as_bool().unwrap_or(false) {
+                if let Some(first_name) = discovered.first().and_then(|c| c["name"].as_str()) {
+                    active_container = first_name.to_string();
+                    docker = docker_inspect_summary(&active_container).await;
+                }
+            }
             (
                 "docker_app",
                 json!({
-                    "container": container,
-                    "defaultPort": cfg["port"].as_u64().unwrap_or(default_port),
+                    "container": active_container,
+                    "defaultPort": cfg["port"].as_u64().unwrap_or(default_port as u64),
                     "dataDir": cfg["dataDir"].as_str().unwrap_or(&format!("/opt/panelku-plugins/{id}")),
                     "envVars": cfg["envVars"].as_str().unwrap_or(""),
                     "docker": docker,
+                    "discoveredContainers": discovered,
                 }),
             )
         }
@@ -335,6 +542,17 @@ pub async fn get_plugin_workspace(
         }
         "php-manager" => {
             let ver = run_safe_command("php", &["-v"], 2000).await;
+            let default_ver = if ver.ok {
+                let out = run_safe_command(
+                    "php",
+                    &["-r", "echo PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION;"],
+                    2000,
+                )
+                .await;
+                out.stdout.trim().to_string()
+            } else {
+                String::new()
+            };
             let mods = run_safe_command("php", &["-m"], 2000).await;
             let extensions: Vec<&str> = mods
                 .stdout
@@ -342,45 +560,83 @@ pub async fn get_plugin_workspace(
                 .map(str::trim)
                 .filter(|l| !l.is_empty() && !l.starts_with('['))
                 .collect();
+
+            let mut versions = Vec::new();
+            for v in SUPPORTED_PHP_VERSIONS {
+                let bin_path = format!("/usr/bin/php{v}");
+                let etc_path = format!("/etc/php/{v}");
+                let installed =
+                    std::path::Path::new(&bin_path).exists() || std::path::Path::new(&etc_path).exists();
+                let fpm_svc = format!("php{v}-fpm");
+                let (_, fpm_active, _) = if installed {
+                    service_is_active(&fpm_svc).await
+                } else {
+                    (false, false, String::new())
+                };
+                let fpm_ini = format!("/etc/php/{v}/fpm/php.ini");
+                let cli_ini = format!("/etc/php/{v}/cli/php.ini");
+                let ini_path = if std::path::Path::new(&fpm_ini).exists() {
+                    fpm_ini
+                } else if std::path::Path::new(&cli_ini).exists() {
+                    cli_ini
+                } else {
+                    String::new()
+                };
+                versions.push(json!({
+                    "version": v,
+                    "installed": installed,
+                    "isDefault": !default_ver.is_empty() && default_ver == *v,
+                    "fpmService": fpm_svc,
+                    "fpmActive": fpm_active,
+                    "iniPath": ini_path,
+                }));
+            }
+
             (
                 "php",
                 json!({
-                    "installed": ver.ok,
+                    "installed": ver.ok || versions.iter().any(|x| x["installed"].as_bool().unwrap_or(false)),
                     "version": ver.stdout.lines().next().unwrap_or(""),
+                    "defaultVersion": default_ver,
+                    "versions": versions,
                     "extensions": extensions,
                     "iniPath": cfg_path,
                 }),
             )
         }
         "pm2-manager" => {
-            let installed = run_safe_command("which", &["pm2"], 2000).await.ok;
-            let jlist = if installed {
-                run_safe_command("pm2", &["jlist"], 4000).await
-            } else {
-                panelku_core::guard::CommandOutput {
-                    ok: false,
-                    stdout: "[]".into(),
-                    stderr: String::new(),
-                    exit_code: 1,
+            let homes = discover_pm2_homes(&cfg).await;
+            let detected_users = list_linux_home_users().await;
+            let mut processes: Vec<Value> = Vec::new();
+            let mut any_pm2 = false;
+            for (u, pm2_home) in &homes {
+                let jlist = run_pm2_as_user(u, pm2_home, &["jlist"], 5000).await;
+                if jlist.ok || jlist.stdout.trim_start().starts_with('[') {
+                    any_pm2 = true;
                 }
-            };
-            let raw_procs: Vec<Value> = serde_json::from_str(&jlist.stdout).unwrap_or_default();
-            let processes: Vec<Value> = raw_procs
-                .into_iter()
-                .map(|p| {
-                    json!({
+                let raw_procs: Vec<Value> = serde_json::from_str(&jlist.stdout).unwrap_or_default();
+                for p in raw_procs {
+                    processes.push(json!({
+                        "user": u,
+                        "pm2Home": pm2_home,
                         "name": p["name"].as_str().unwrap_or(""),
                         "pid": p["pid"].as_u64().unwrap_or(0),
                         "status": p["pm2_env"]["status"].as_str().unwrap_or("unknown"),
                         "restarts": p["pm2_env"]["restart_time"].as_u64().unwrap_or(0),
                         "cpu": p["monit"]["cpu"].as_f64().unwrap_or(0.0),
                         "memoryMb": ((p["monit"]["memory"].as_f64().unwrap_or(0.0)) / 1024.0 / 1024.0 * 10.0).round() / 10.0,
-                    })
-                })
-                .collect();
+                    }));
+                }
+            }
+            let installed = any_pm2 || run_safe_command("which", &["pm2"], 2000).await.ok;
             (
                 "pm2",
-                json!({ "installed": installed, "processes": processes }),
+                json!({
+                    "installed": installed,
+                    "processes": processes,
+                    "detectedUsers": detected_users,
+                    "scannedHomes": homes.iter().map(|(u, p)| json!({ "user": u, "pm2Home": p })).collect::<Vec<_>>(),
+                }),
             )
         }
         "lvm-manager" => {
@@ -401,10 +657,15 @@ pub async fn get_plugin_workspace(
         }
         "rclone-manager" | "rclone-backuper" => {
             let installed = run_safe_command("which", &["rclone"], 2000).await.ok;
+            let rclone_conf = detect_rclone_conf_path().await;
             let remotes_out = if installed {
-                run_safe_command("rclone", &["listremotes"], 3000).await
+                if std::path::Path::new(&rclone_conf).exists() {
+                    run_safe_command("rclone", &["listremotes", "--config", &rclone_conf], 3000).await
+                } else {
+                    run_safe_command("rclone", &["listremotes"], 3000).await
+                }
             } else {
-                panelku_core::guard::CommandOutput {
+                CommandOutput {
                     ok: false,
                     stdout: String::new(),
                     stderr: String::new(),
@@ -421,6 +682,7 @@ pub async fn get_plugin_workspace(
                 "rclone",
                 json!({
                     "installed": installed,
+                    "configPath": rclone_conf,
                     "remotes": remotes,
                     "profiles": cfg["profiles"].as_array().cloned().unwrap_or_default(),
                 }),
@@ -433,8 +695,9 @@ pub async fn get_plugin_workspace(
             for mut r in saved_repos {
                 let path = r["path"].as_str().unwrap_or("").trim().to_string();
                 if !path.is_empty() {
-                    let log = run_safe_command("git", &["-C", &path, "log", "-1", "--oneline"], 3000).await;
-                    let branch = run_safe_command("git", &["-C", &path, "rev-parse", "--abbrev-ref", "HEAD"], 2000).await;
+                    let safe_dir = format!("safe.directory={path}");
+                    let log = run_safe_command("git", &["-c", &safe_dir, "-C", &path, "log", "-1", "--oneline"], 3000).await;
+                    let branch = run_safe_command("git", &["-c", &safe_dir, "-C", &path, "rev-parse", "--abbrev-ref", "HEAD"], 2000).await;
                     if let Some(o) = r.as_object_mut() {
                         o.insert("lastCommit".into(), json!(log.stdout.trim()));
                         o.insert("currentBranch".into(), json!(branch.stdout.trim()));
@@ -534,6 +797,8 @@ pub async fn save_plugin_config(
     if let Some(content) = body["configFileContent"].as_str() {
         let target_path = if id == "php-manager" {
             Some(detect_php_ini_path().await)
+        } else if id == "rclone-manager" || id == "rclone-backuper" {
+            Some(detect_rclone_conf_path().await)
         } else {
             fixed_config_path(&id).map(String::from)
         };
@@ -575,7 +840,15 @@ pub async fn save_plugin_config(
                 let _ = service_control("wg-quick@wg0", "restart").await;
             }
             "php-manager" => {
-                for svc in ["php8.3-fpm", "php8.2-fpm", "php8.1-fpm", "php-fpm"] {
+                for svc in [
+                    "php8.4-fpm",
+                    "php8.3-fpm",
+                    "php8.2-fpm",
+                    "php8.1-fpm",
+                    "php8.0-fpm",
+                    "php7.4-fpm",
+                    "php-fpm",
+                ] {
                     let _ = run_safe_command("systemctl", &["reload", svc], 3000).await;
                 }
             }
@@ -683,6 +956,84 @@ pub async fn run_plugin_op(
                 return Err(AppError::BadRequest(format!("AdGuard API returned HTTP {st}: {resp}")));
             }
             Ok(ok(json!({ "reset": true }), "AdGuard stats cleared"))
+        }
+
+        // ---- Docker App Container Attach / Control / Logs ----
+        (
+            "adguard-manager"
+            | "db-admin-manager"
+            | "home-assistant-manager"
+            | "media-cloud-manager"
+            | "minio-manager"
+            | "nextcloud-manager"
+            | "uptime-kuma-manager",
+            "attach_container",
+        ) => {
+            let cname = body.params["container"].as_str().unwrap_or("").trim();
+            if !valid_safe_token(cname) {
+                return Err(AppError::BadRequest("Nama kontainer tidak valid".into()));
+            }
+            let mut next_cfg = cfg;
+            if let Some(obj) = next_cfg.as_object_mut() {
+                obj.insert("containerName".into(), json!(cname));
+            }
+            save_cfg(&ctx, &id, &next_cfg).await?;
+            Ok(ok(json!({ "attached": true, "container": cname }), "Container attached to plugin"))
+        }
+        (
+            "adguard-manager"
+            | "db-admin-manager"
+            | "home-assistant-manager"
+            | "media-cloud-manager"
+            | "minio-manager"
+            | "nextcloud-manager"
+            | "uptime-kuma-manager",
+            "container_action",
+        ) => {
+            let (default_cname, _, _) = docker_plugin_keywords(&id);
+            let cname = body.params["container"]
+                .as_str()
+                .or_else(|| cfg["containerName"].as_str())
+                .unwrap_or(default_cname)
+                .trim();
+            let action = body.params["action"].as_str().unwrap_or("").trim();
+            if !valid_safe_token(cname) || !matches!(action, "start" | "stop" | "restart") {
+                return Err(AppError::BadRequest("Kontainer atau aksi Docker tidak valid".into()));
+            }
+            let out = run_safe_command("docker", &[action, cname], 15_000).await;
+            if !out.ok {
+                return Err(AppError::Internal(out.stderr));
+            }
+            Ok(ok(json!({ "container": cname, "action": action }), "Container action executed"))
+        }
+        (
+            "adguard-manager"
+            | "db-admin-manager"
+            | "home-assistant-manager"
+            | "media-cloud-manager"
+            | "minio-manager"
+            | "nextcloud-manager"
+            | "uptime-kuma-manager",
+            "container_logs",
+        ) => {
+            let (default_cname, _, _) = docker_plugin_keywords(&id);
+            let cname = body.params["container"]
+                .as_str()
+                .or_else(|| cfg["containerName"].as_str())
+                .unwrap_or(default_cname)
+                .trim();
+            if !valid_safe_token(cname) {
+                return Err(AppError::BadRequest("Nama kontainer tidak valid".into()));
+            }
+            let out = run_safe_command("docker", &["logs", "--tail", "100", cname], 8_000).await;
+            let combined = if out.stdout.is_empty() {
+                out.stderr
+            } else if out.stderr.is_empty() {
+                out.stdout
+            } else {
+                format!("{}\n{}", out.stdout, out.stderr)
+            };
+            Ok(ok(json!({ "container": cname, "logs": combined }), "Container logs fetched"))
         }
 
         // ---- Other Docker App Plugins ----
@@ -817,21 +1168,133 @@ pub async fn run_plugin_op(
             Ok(ok(json!({ "added": true, "publicKey": pub_key }), "WireGuard peer added to wg0.conf"))
         }
 
-        // ---- PHP Manager ----
+        ("wireguard-manager", "toggle_interface") => {
+            let act = body.params["action"].as_str().unwrap_or("restart").trim();
+            let svc_act = match act {
+                "up" | "start" => "start",
+                "down" | "stop" => "stop",
+                "restart" => "restart",
+                _ => return Err(AppError::BadRequest("Aksi WireGuard tidak valid".into())),
+            };
+            let out = service_control("wg-quick@wg0", svc_act).await;
+            Ok(ok(json!({ "action": svc_act, "ok": out.ok, "output": out.stdout }), "WireGuard interface updated"))
+        }
+
+        // ---- PHP Manager (Multi-PHP) ----
+        ("php-manager", "install_version") => {
+            let v = body.params["version"].as_str().unwrap_or("").trim();
+            if !valid_php_version(v) {
+                return Err(AppError::BadRequest("Versi PHP tidak didukung (7.4 - 8.4)".into()));
+            }
+            let pm = detect_pm().await;
+            let v_nodot = v.replace('.', "");
+            let script = match pm {
+                PackageManager::Apt => format!(
+                    "set -e; export DEBIAN_FRONTEND=noninteractive; \
+apt-get update -y && apt-get install -y ca-certificates lsb-release apt-transport-https curl gnupg; \
+if [ -f /etc/os-release ] && grep -qi 'ubuntu' /etc/os-release; then \
+  apt-get install -y software-properties-common && add-apt-repository -y ppa:ondrej/php; \
+else \
+  curl -fsSL https://packages.sury.org/php/apt.gpg -o /etc/apt/trusted.gpg.d/php.gpg && \
+  echo \"deb https://packages.sury.org/php/ $(lsb_release -sc) main\" > /etc/apt/sources.list.d/php.list; \
+fi; \
+apt-get update -y && apt-get install -y php{v} php{v}-fpm php{v}-cli php{v}-common php{v}-mysql php{v}-xml php{v}-mbstring php{v}-curl php{v}-zip && \
+systemctl enable --now php{v}-fpm"
+                ),
+                PackageManager::Dnf | PackageManager::Yum => format!(
+                    "set -e; dnf install -y php{v_nodot}-php-fpm php{v_nodot}-php-cli php{v_nodot}-php-mbstring php{v_nodot}-php-xml php{v_nodot}-php-mysqlnd php{v_nodot}-php-curl php{v_nodot}-php-zip || yum install -y php{v_nodot}-php-fpm php{v_nodot}-php-cli"
+                ),
+                _ => {
+                    return Err(AppError::BadRequest(
+                        "Package manager belum mendukung instalasi multi-PHP otomatis di distro ini".into(),
+                    ))
+                }
+            };
+            let lock = ctx.locks.try_acquire_owned(&format!("php_ver:{v}")).map_err(AppError::Conflict)?;
+            let pid = ctx
+                .processes
+                .spawn_command(format!("Install PHP {v}"), "sh", vec!["-c".into(), script], Some(lock))
+                .await;
+            Ok(ok(json!({ "started": true, "processId": pid, "version": v }), "Multi-PHP installation started"))
+        }
+        ("php-manager", "uninstall_version") => {
+            let v = body.params["version"].as_str().unwrap_or("").trim();
+            if !valid_php_version(v) {
+                return Err(AppError::BadRequest("Versi PHP tidak valid".into()));
+            }
+            let pm = detect_pm().await;
+            let v_nodot = v.replace('.', "");
+            let script = match pm {
+                PackageManager::Apt => format!(
+                    "systemctl stop php{v}-fpm 2>/dev/null || true; DEBIAN_FRONTEND=noninteractive apt-get remove -y 'php{v}*'"
+                ),
+                PackageManager::Dnf | PackageManager::Yum => format!(
+                    "systemctl stop php{v_nodot}-php-fpm 2>/dev/null || true; dnf remove -y 'php{v_nodot}-*' || yum remove -y 'php{v_nodot}-*'"
+                ),
+                _ => return Err(AppError::BadRequest("Package manager tidak didukung".into())),
+            };
+            let lock = ctx.locks.try_acquire_owned(&format!("php_ver:{v}")).map_err(AppError::Conflict)?;
+            let pid = ctx
+                .processes
+                .spawn_command(format!("Uninstall PHP {v}"), "sh", vec!["-c".into(), script], Some(lock))
+                .await;
+            Ok(ok(json!({ "started": true, "processId": pid, "version": v }), "PHP removal started"))
+        }
+        ("php-manager", "set_default_version") => {
+            let v = body.params["version"].as_str().unwrap_or("").trim();
+            if !valid_php_version(v) {
+                return Err(AppError::BadRequest("Versi PHP tidak valid".into()));
+            }
+            let bin = format!("/usr/bin/php{v}");
+            if !std::path::Path::new(&bin).exists() {
+                return Err(AppError::BadRequest(format!("Binary {bin} tidak ditemukan")));
+            }
+            let out = run_safe_command("update-alternatives", &["--set", "php", &bin], 4000).await;
+            if !out.ok {
+                return Err(AppError::Internal(out.stderr));
+            }
+            Ok(ok(json!({ "defaultVersion": v }), "Default PHP CLI version updated"))
+        }
+        ("php-manager", "control_fpm") => {
+            let v = body.params["version"].as_str().unwrap_or("").trim();
+            let act = body.params["action"].as_str().unwrap_or("restart").trim();
+            if !valid_php_version(v) || !matches!(act, "start" | "stop" | "restart" | "reload") {
+                return Err(AppError::BadRequest("Versi PHP atau aksi FPM tidak valid".into()));
+            }
+            let svc = format!("php{v}-fpm");
+            let out = service_control(&svc, act).await;
+            Ok(ok(json!({ "service": svc, "action": act, "ok": out.ok }), "PHP-FPM action executed"))
+        }
         ("php-manager", "install_ext") => {
             let ext = body.params["extension"].as_str().unwrap_or("").trim().trim_start_matches("php-");
             if !ext.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || ext.is_empty() {
                 return Err(AppError::BadRequest("Nama ekstensi PHP tidak valid".into()));
             }
-            let pkg = format!("php-{ext}");
+            let ver_opt = body.params["version"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let pkg = if let Some(v) = ver_opt {
+                if !valid_php_version(v) {
+                    return Err(AppError::BadRequest("Versi PHP tidak valid".into()));
+                }
+                format!("php{v}-{ext}")
+            } else {
+                format!("php-{ext}")
+            };
             let cmd = pkg_install_cmd(&pkg).await;
-            let lock = ctx.locks.try_acquire_owned(&format!("php_ext:{ext}")).map_err(AppError::Conflict)?;
+            let lock = ctx.locks.try_acquire_owned(&format!("php_ext:{pkg}")).map_err(AppError::Conflict)?;
             let pid = ctx.processes.spawn_command(format!("Install {pkg}"), "sh", vec!["-c".into(), cmd], Some(lock)).await;
-            Ok(ok(json!({ "started": true, "processId": pid }), "PHP extension installation started"))
+            Ok(ok(json!({ "started": true, "processId": pid, "package": pkg }), "PHP extension installation started"))
         }
         ("php-manager", "restart_fpm") => {
             let mut restarted = Vec::new();
-            for svc in ["php8.3-fpm", "php8.2-fpm", "php8.1-fpm", "php-fpm"] {
+            for svc in [
+                "php8.4-fpm",
+                "php8.3-fpm",
+                "php8.2-fpm",
+                "php8.1-fpm",
+                "php8.0-fpm",
+                "php7.4-fpm",
+                "php-fpm",
+            ] {
                 if run_safe_command("systemctl", &["restart", svc], 4000).await.ok {
                     restarted.push(svc);
                 }
@@ -839,34 +1302,38 @@ pub async fn run_plugin_op(
             Ok(ok(json!({ "restarted": restarted }), "PHP-FPM reload/restart completed"))
         }
 
-        // ---- PM2 ----
+        // ---- PM2 (Multi-User) ----
         ("pm2-manager", "start_app") => {
             let script = body.params["script"].as_str().unwrap_or("").trim();
             let name = body.params["name"].as_str().unwrap_or("app").trim();
-            if !valid_safe_token(script) || !valid_safe_token(name) {
-                return Err(AppError::BadRequest("Script atau name PM2 tidak valid".into()));
+            let user = body.params["user"].as_str().unwrap_or("root").trim();
+            if !valid_safe_token(script) || !valid_safe_token(name) || !valid_linux_user(user) {
+                return Err(AppError::BadRequest("Script, name, atau user PM2 tidak valid".into()));
             }
-            let out = run_safe_command("pm2", &["start", script, "--name", name], 8000).await;
+            let pm2_home = pm2_home_for_user(user);
+            let out = run_pm2_as_user(user, &pm2_home, &["start", script, "--name", name], 10_000).await;
             if !out.ok {
                 return Err(AppError::Internal(out.stderr));
             }
-            Ok(ok(json!({ "started": true, "name": name }), "PM2 app started"))
+            Ok(ok(json!({ "started": true, "name": name, "user": user }), "PM2 app started"))
         }
         ("pm2-manager", "restart_app" | "stop_app" | "delete_app") => {
             let name = body.params["name"].as_str().unwrap_or("").trim();
-            if !valid_safe_token(name) {
-                return Err(AppError::BadRequest("Nama proses PM2 tidak valid".into()));
+            let user = body.params["user"].as_str().unwrap_or("root").trim();
+            if !valid_safe_token(name) || !valid_linux_user(user) {
+                return Err(AppError::BadRequest("Nama proses atau user PM2 tidak valid".into()));
             }
             let act = match op {
                 "restart_app" => "restart",
                 "stop_app" => "stop",
                 _ => "delete",
             };
-            let out = run_safe_command("pm2", &[act, name], 5000).await;
+            let pm2_home = pm2_home_for_user(user);
+            let out = run_pm2_as_user(user, &pm2_home, &[act, name], 6000).await;
             if !out.ok {
                 return Err(AppError::Internal(out.stderr));
             }
-            Ok(ok(json!({ "action": act, "name": name }), "PM2 action executed"))
+            Ok(ok(json!({ "action": act, "name": name, "user": user }), "PM2 action executed"))
         }
 
         // ---- LVM ----
@@ -890,7 +1357,12 @@ pub async fn run_plugin_op(
             if remote.is_empty() || !valid_safe_token(remote) {
                 return Err(AppError::BadRequest("Remote path tidak valid".into()));
             }
-            let out = run_safe_command("rclone", &["lsjson", remote], 10_000).await;
+            let conf = detect_rclone_conf_path().await;
+            let out = if std::path::Path::new(&conf).exists() {
+                run_safe_command("rclone", &["lsjson", "--config", &conf, remote], 10_000).await
+            } else {
+                run_safe_command("rclone", &["lsjson", remote], 10_000).await
+            };
             if !out.ok {
                 return Err(AppError::Internal(out.stderr));
             }
@@ -903,13 +1375,19 @@ pub async fn run_plugin_op(
             if !valid_safe_token(src) || !valid_safe_token(dst) {
                 return Err(AppError::BadRequest("Source atau destination rclone tidak valid".into()));
             }
+            let conf = detect_rclone_conf_path().await;
+            let mut rclone_args = vec!["sync".into(), src.into(), dst.into(), "-v".into()];
+            if std::path::Path::new(&conf).exists() {
+                rclone_args.push("--config".into());
+                rclone_args.push(conf);
+            }
             let lock = ctx.locks.try_acquire_owned("rclone:sync").map_err(AppError::Conflict)?;
             let pid = ctx
                 .processes
                 .spawn_command(
                     format!("Rclone Sync {src} -> {dst}"),
                     "rclone",
-                    vec!["sync".into(), src.into(), dst.into(), "-v".into()],
+                    rclone_args,
                     Some(lock),
                 )
                 .await;
@@ -961,7 +1439,8 @@ pub async fn run_plugin_op(
             if !path.starts_with('/') || path.contains("..") || !valid_safe_token(branch) {
                 return Err(AppError::BadRequest("Path atau branch tidak valid".into()));
             }
-            let out = run_safe_command("git", &["-C", path, "pull", "--", "origin", branch], 20_000).await;
+            let safe_dir = format!("safe.directory={path}");
+            let out = run_safe_command("git", &["-c", &safe_dir, "-C", path, "pull", "--", "origin", branch], 20_000).await;
             if !out.ok {
                 return Err(AppError::Internal(out.stderr));
             }
