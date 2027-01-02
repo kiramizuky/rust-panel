@@ -1290,8 +1290,15 @@ const FMPage = (() => {
     });
   }
 
-  // ── Editor: Theme Toggle ───────────────────────────
-  let _editorTheme = localStorage.getItem('lp_fm_editor_theme') || 'dark';
+  // ── Editor: Theme Toggle (syncs with global Light/Dark theme) ──
+  function getPanelTheme() {
+    const attr = document.documentElement.getAttribute('data-theme');
+    if (attr === 'light') return 'light';
+    if (attr === 'dark' || attr === 'high-contrast') return 'dark';
+    return localStorage.getItem('lp_theme') === 'light' ? 'light' : 'dark';
+  }
+
+  let _editorTheme = localStorage.getItem('lp_fm_editor_theme') || getPanelTheme();
 
   function toggleEditorTheme() {
     _editorTheme = _editorTheme === 'dark' ? 'light' : 'dark';
@@ -1309,9 +1316,9 @@ const FMPage = (() => {
       splitContainer.classList.remove('fm-editor-light');
     }
 
-    // Update CodeMirror theme
+    // Update CodeMirror theme ('default' is light, 'material-darker' is dark)
     if (_cm) {
-      _cm.setOption('theme', _editorTheme === 'light' ? 'material' : 'material-darker');
+      _cm.setOption('theme', _editorTheme === 'light' ? 'default' : 'material-darker');
       _cm.refresh();
     }
 
@@ -1326,6 +1333,22 @@ const FMPage = (() => {
     if (btn) {
       btn.title = _editorTheme === 'light' ? 'Switch to Dark Theme' : 'Switch to Light Theme';
     }
+  }
+
+  // Keep editor theme in sync when the global navbar theme toggles
+  if (typeof MutationObserver !== 'undefined') {
+    const _fmThemeObserver = new MutationObserver(() => {
+      const next = getPanelTheme();
+      if (_editorTheme !== next) {
+        _editorTheme = next;
+        localStorage.setItem('lp_fm_editor_theme', _editorTheme);
+        applyEditorTheme();
+      }
+    });
+    _fmThemeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
   }
 
   // ── Drag & Drop from Tree to Editor ──────────────
@@ -1786,7 +1809,7 @@ const FMPage = (() => {
       tabSize: 2,
       indentWithTabs: false,
       lineWrapping: false,
-      theme: _editorTheme === 'light' ? 'material' : 'material-darker',
+      theme: _editorTheme === 'light' ? 'default' : 'material-darker',
       styleActiveLine: true,
       matchBrackets: true,
       autoCloseBrackets: true,
@@ -1824,6 +1847,9 @@ const FMPage = (() => {
 
     // Init drop target for tree-to-editor drag & drop
     initEditorDropTarget();
+
+    // Apply current light/dark theme immediately on init
+    applyEditorTheme();
 
     // Initial stats
     updateCodeMirrorStats();
